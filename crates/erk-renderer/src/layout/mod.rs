@@ -405,7 +405,9 @@ pub(crate) fn layout(
         });
     }
     for (index, node) in nodes.iter().enumerate().skip(reserved) {
-        let block = node.anonymous_parent.and_then(|parent| at.get(parent));
+        let block = node
+            .anonymous_parent
+            .and_then(|parent| at.get(parent as usize));
         if let (Some(&block), Some(shaped)) = (block, text[index].take())
             && let Some(block) = boxes.get_mut(block as usize)
         {
@@ -826,18 +828,16 @@ struct BoxData {
     /// What few boxes have: images, controls, absolutely positioned
     /// elements. `None` for the rest.
     rare: Option<Box<Rare>>,
-    /// For an anonymous paragraph box, the arena index of its block.
-    anonymous_parent: Option<usize>,
+    /// For an anonymous paragraph box, the arena index of its block. An
+    /// index fits in four bytes: the arena's are `u32`s.
+    anonymous_parent: Option<u32>,
     /// The element whose box this slot holds, when it was built.
     element: Option<NodeId>,
     /// The box that holds it in the layout tree.
-    parent: Option<usize>,
+    parent: Option<u32>,
     /// When its box was built: the blocks its build went on to, each with
-    /// its containing block, and the absolutely positioned elements it gave
-    /// a containing block (box, block). A box taken as it is does the same
-    /// from these.
+    /// its containing block. A box taken as it is goes on to them again.
     pushed: Vec<(NodeId, NodeId)>,
-    found: Vec<(usize, usize)>,
     /// Which box this is from frame to frame (M5.4).
     key: Option<BoxKey>,
     /// A paragraph's text as the result gives it, and the size of the
@@ -878,12 +878,23 @@ struct Rare {
     /// label of each of its options and the room before it, which the box
     /// is as wide as the widest of, as Chrome sizes a select (M5.10).
     option_labels: Vec<(Paragraph, f32)>,
+    /// When the box was built: the absolutely positioned elements it gave
+    /// a containing block (box, block). A box taken as it is gives them
+    /// again. On B16's page of 10 000 cards none does; held in each box
+    /// the list was 24 bytes in each of its 30 000 (M5.13).
+    found: Vec<(usize, usize)>,
 }
 
 impl BoxData {
     /// The box's rare fields, made when one is first written.
     fn rare_mut(&mut self) -> &mut Rare {
         self.rare.get_or_insert_with(Box::default)
+    }
+
+    /// The absolutely positioned elements the box's build gave a
+    /// containing block.
+    fn found(&self) -> &[(usize, usize)] {
+        self.rare.as_ref().map_or(&[], |rare| &rare.found)
     }
 
     fn replaced(&self) -> Option<&Replaced> {
@@ -1191,7 +1202,7 @@ impl<'a> Builder<'a> {
         for child in &children {
             let child = usize::from(*child);
             self.attached[child] = true;
-            self.nodes[child].parent = Some(parent);
+            self.nodes[child].parent = Some(parent as u32);
         }
         self.nodes[parent].children = children;
     }
@@ -1204,7 +1215,7 @@ impl<'a> Builder<'a> {
         self.nodes[container]
             .children
             .push(taffy::NodeId::from(element));
-        self.nodes[element].parent = Some(container);
+        self.nodes[element].parent = Some(container as u32);
         self.attached[element] = true;
     }
 
@@ -1220,12 +1231,15 @@ impl<'a> Builder<'a> {
                 let pushed = self.stack[before..].to_vec();
                 let node = &mut self.nodes[parent.index() as usize];
                 node.pushed = pushed;
-                node.found = found;
+                // Built from nothing above: a box finding none holds none.
+                if !found.is_empty() {
+                    node.rare_mut().found = found;
+                }
             } else {
                 // Taken as it was: what building it did elsewhere is done
                 // again, and what it holds is visited the same way.
                 let at = parent.index() as usize;
-                for (element, container) in self.nodes[at].found.clone() {
+                for (element, container) in self.nodes[at].found().to_vec() {
                     if self.built[container] {
                         self.give(element, container);
                     }
@@ -1634,7 +1648,7 @@ impl<'a> Builder<'a> {
                 shape_key(parent, &paragraph),
             )),
             paragraph: Some(Arc::new(paragraph)),
-            anonymous_parent: Some(parent.index() as usize),
+            anonymous_parent: Some(parent.index()),
             ..BoxData::default()
         }));
         self.set_children(anonymous, atoms);
@@ -1868,7 +1882,7 @@ impl<'a> Builder<'a> {
             let mut up = self.nodes[index].parent;
             // Its ancestors are built too (the changes reach them), and
             // their links up were written this frame.
-            while let Some(parent) = up {
+            while let Some(parent) = up.map(|parent| parent as usize) {
                 if dirty[parent] {
                     break;
                 }
