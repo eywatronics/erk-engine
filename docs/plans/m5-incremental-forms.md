@@ -1602,6 +1602,19 @@ On yedinci PR: yuvarlanmış yerleşim karenin.
 | Mutasyonlar | 3 mutasyonun 3'ü yakalandı: yalnızca bu kare yerleşen kutuların yuvarlanması (yeni test ve 63 test daha), alanın kutuya geri konması (yeni testin boyut sınırı), mutlak piksele oturtmanın yazmaması (`positions_snap_to_absolute_pixels`) |
 | Kalan | `BoxData` 448 bayt: yuvarlanmamış `Layout` 92, önbellek ~120, `BoxKey` 32, `found` 24 (kartlı sayfada hep boş), iki `Option<usize>` 32. Parley 27,9 MB (`ClusterData`, yapısal), DOM 17,9, Erk'in metni 13,6, stiller 9,1 |
 
+On sekizinci PR: `found` seyrek alanlarda, kutu dizinleri dört bayt.
+
+| Konu | Not |
+|---|---|
+| Bulgu | `BoxData`'daki `found` listesi (kutunun kuruluşunda kapsayan blok verdiği mutlak konumlu elemanlar) 24 bayt; kartlı sayfada hiçbir kutuda dolu değil. `parent` ve `anonymous_parent` `Option<usize>`, ikisi 32 bayt; ama gösterdikleri arena yuvası `u32` |
+| Değişiklik | `found`, `Rare`'e taşındı: yalnızca bir şey bulan kutu `Rare` açıyor; kutu her kuruluşta sıfırdan alındığı için boş bulan kutuda temizlenecek bir şey yok. `parent` ve `anonymous_parent` `Option<u32>`. `BoxData` 448 → 408 bayt |
+| Muhafız | `a_block_taken_as_it_is_gives_its_absolute_element_again`: kapsayan blok bir çocuk kazanıp yeniden kuruluyor, mutlak elemanı bulan blok olduğu gibi alınıyor; eleman yine aynı yerde ve boyda, baştan yerleşimle aynı; `BoxData` ≤ 408 bayt. Bu yeniden verme yolunu daha önce hiçbir birim testi korumuyordu |
+| Yığın (B16, kartlı sayfa) | 104,4 → 103,3 MB; Erk'in yerleşimi 30,0 → 28,8 MB. Eleman başına 3,5 KB |
+| Süre (A/B, `mod.rs` `main`'inkiyle değiştirilerek, sıra her turda değişerek, beş tur) | B1 medyan: seyrekte 26,6 ms, kutuda 26,4. B14 medyan: seyrekte 900 ms (862–1103), kutuda 875 ms (837–991); seyrek 5 turun 2'sini kazandı. Değişen yol (olduğu gibi alınan kutu) B14'ün ilk açılışında hiç çalışmıyor; aralıklar örtüşüyor, açık bir gerileme yok |
+| Karşılaştırma (`main`'deki üç PR ve bu PR birlikte) | `erk-10000.html` GPU kapalı: Erk 143,3 MB, Electron 199,7 (%72). DX12: 228,7 / 225,0 (%102). `m2-demo.html` kapalı %26. Electron'un kendi ölçümü bir önceki koşudan bu yana 174,1 → 199,7 ve 190,5 → 225,0 oynadı; oranın bir kısmı ondan. Çıta (%50) tutmuyor |
+| Mutasyonlar | 3 mutasyonun 3'ü yeni testle yakalandı: `found`'un saklanmaması, `found()`'un hep boş okuması, kutuya 24 baytlık bir alanın geri konması (boyut sınırı) |
+| Kalan | `BoxData` 408 bayt: yuvarlanmamış `Layout` 92, önbellek ~120, `BoxKey` 32, `pushed` 24. Parley 27,9 MB (`ClusterData`, yapısal), Erk'in metni 13,6, DOM 13,2, stiller 9,1 |
+
 On dokuzuncu PR: paragrafın sonucu paragrafı okur, kopyalamaz.
 
 | Konu | Not |
