@@ -168,20 +168,18 @@ pub(crate) struct AnonymousText {
 /// backgrounds of its inline elements, all relative to the paragraph's
 /// content box.
 pub(crate) struct ShapedText {
-    pub(crate) text: String,
-    /// Each text node and its range of `text`.
-    pub(crate) sources: Vec<(NodeId, std::ops::Range<usize>)>,
+    /// The paragraph laid out: its text, where each text node's went, the
+    /// spaces `white-space` keeps, its disclosure marker. The box's own,
+    /// not a copy: copies of the text and its sources were 72 bytes and
+    /// two blocks more for each of the card page's 20 000 paragraphs
+    /// (M5.13).
+    paragraph: Arc<Paragraph>,
     /// Each text node's colour (its element's) when the text was laid out:
     /// where it changes, glyph runs split.
     pub(crate) colours: Vec<Rgba>,
     /// How far each relatively positioned inline element moves what it
     /// holds, as [`crate::text::TextBrush::relative`] counts them.
     pub(crate) relative: Vec<(f32, f32)>,
-    /// The spaces `white-space` keeps.
-    pub(crate) preserved: Vec<std::ops::Range<usize>>,
-    /// A disclosure marker at the start of the text, and whether it is
-    /// open (see [`crate::text::Paragraph::marker`]).
-    pub(crate) marker: Option<bool>,
     /// The ids of the inline boxes that are atomic inlines, not edges.
     pub(crate) atom_boxes: Vec<u64>,
     /// The layout the box holds and the shape cache keeps: one per paragraph.
@@ -190,6 +188,54 @@ pub(crate) struct ShapedText {
     /// Where its text may paint or take the pointer, from the top of the
     /// content box down (`display::text_band`).
     pub(crate) band: (f32, f32),
+}
+
+impl ShapedText {
+    pub(crate) fn new(
+        paragraph: Arc<Paragraph>,
+        colours: Vec<Rgba>,
+        relative: Vec<(f32, f32)>,
+        layout: Arc<InlineLayout>,
+    ) -> Self {
+        let decorations = layout.decorations(&paragraph);
+        let atom_boxes = paragraph
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| matches!(item.kind, crate::text::InlineItemKind::Atom(..)))
+            .map(|(id, _)| id as u64)
+            .collect();
+        Self {
+            band: crate::display::text_band(&layout, &relative, &decorations),
+            paragraph,
+            colours,
+            relative,
+            atom_boxes,
+            layout,
+            decorations,
+        }
+    }
+
+    /// The paragraph's text.
+    pub(crate) fn text(&self) -> &str {
+        &self.paragraph.text
+    }
+
+    /// Each text node and its range of the text.
+    pub(crate) fn sources(&self) -> &[(NodeId, std::ops::Range<usize>)] {
+        &self.paragraph.sources
+    }
+
+    /// The spaces `white-space` keeps.
+    pub(crate) fn preserved(&self) -> &[std::ops::Range<usize>] {
+        &self.paragraph.preserved
+    }
+
+    /// A disclosure marker at the start of the text, and whether it is
+    /// open (see [`crate::text::Paragraph::marker`]).
+    pub(crate) fn marker(&self) -> Option<bool> {
+        self.paragraph.marker
+    }
 }
 
 impl Layouts {
@@ -254,7 +300,7 @@ impl Layouts {
             .flat_map(|laid_out| &laid_out.anonymous)
             .map(|text| &text.text);
         own.chain(anonymous).all(|shaped| {
-            let now = source_colours(doc, styles, &shaped.sources);
+            let now = source_colours(doc, styles, shaped.sources());
             now.len() == shaped.colours.len()
                 && now
                     .windows(2)
@@ -365,26 +411,12 @@ pub(crate) fn layout(
                 return Some(kept.clone());
             }
             let layout = node.shaped.clone()?;
-            let relative = relative_offsets(paragraph, content);
-            let decorations = layout.decorations(paragraph);
-            let shaped = Arc::new(ShapedText {
-                band: crate::display::text_band(&layout, &relative, &decorations),
-                relative,
-                text: paragraph.text.clone(),
-                sources: paragraph.sources.clone(),
-                colours: source_colours(doc, styles, &paragraph.sources),
-                preserved: paragraph.preserved.clone(),
-                marker: paragraph.marker,
-                atom_boxes: paragraph
-                    .items
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, item)| matches!(item.kind, crate::text::InlineItemKind::Atom(..)))
-                    .map(|(id, _)| id as u64)
-                    .collect(),
-                decorations,
+            let shaped = Arc::new(ShapedText::new(
+                paragraph.clone(),
+                source_colours(doc, styles, &paragraph.sources),
+                relative_offsets(paragraph, content),
                 layout,
-            });
+            ));
             node.result = Some((content, shaped.clone()));
             Some(shaped)
         })

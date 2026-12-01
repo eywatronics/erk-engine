@@ -1171,7 +1171,7 @@ fn inline_content(
     let colors = |range: &std::ops::Range<usize>, laid_out: Rgba| -> Rgba {
         // Most often the text node the run starts in, found by its start:
         // the sources are in text order.
-        let sources = &shaped.sources;
+        let sources = &shaped.sources();
         let at = sources.partition_point(|(_, source)| source.start <= range.start);
         if let Some(at) = at.checked_sub(1)
             && sources[at].1.contains(&range.start)
@@ -1190,7 +1190,7 @@ fn inline_content(
             }
         };
         shaped
-            .sources
+            .sources()
             .iter()
             .zip(&shaped.colours)
             .filter(|(_, colour)| **colour == laid_out)
@@ -1501,7 +1501,7 @@ fn select_arrow(
 /// border draws it, the others transparent: the border's trapezoid with no
 /// inner box is a triangle.
 fn disclosure_marker(shaped: &ShapedText, origin: (f32, f32), color: Rgba) -> Option<DisplayItem> {
-    let open = shaped.marker?;
+    let open = shaped.marker()?;
     let layout = &shaped.layout.layout;
     let edge = |index| {
         parley::layout::Cursor::from_byte_index(layout, index, parley::layout::Affinity::Downstream)
@@ -1656,11 +1656,11 @@ fn text_fragments(
         let then_a_box = then_a_box || starts_with_atom(index + 1);
         // Zero-width spaces Erk adds (see `Paragraph::flush`, `<br>`) are
         // nobody's text.
-        clusters.retain(|cluster| shaped.text.get(cluster.text.clone()) != Some("\u{200B}"));
+        clusters.retain(|cluster| shaped.text().get(cluster.text.clone()) != Some("\u{200B}"));
         // White space at the end of a line hangs past it in CSS; before an
         // inline box (an inline-block, an image) it is not at the end. A
         // space `white-space` keeps hangs too, but is text all the same.
-        let kept = |at: usize| shaped.preserved.iter().any(|range| range.contains(&at));
+        let kept = |at: usize| shaped.preserved().iter().any(|range| range.contains(&at));
         if !then_a_box {
             while clusters
                 .last()
@@ -1669,7 +1669,7 @@ fn text_fragments(
                 clusters.pop();
             }
         }
-        for (node, range) in &shaped.sources {
+        for (node, range) in shaped.sources() {
             let mine = clusters
                 .iter()
                 .filter(|cluster| cluster.text.start < range.end && range.start < cluster.text.end);
@@ -1719,7 +1719,7 @@ pub(crate) fn glyph_runs(
     colors: &dyn Fn(&std::ops::Range<usize>, Rgba) -> Rgba,
     view: Option<Frame>,
 ) -> Vec<DisplayItem> {
-    let (text, shaped) = (&paragraph.text, &paragraph.layout);
+    let (text, shaped) = (&paragraph.text(), &paragraph.layout);
     let mut runs = Vec::new();
     for (index, line) in shaped.layout.lines().enumerate() {
         let shift = shaped.shifts.get(index).copied().unwrap_or(0.0);

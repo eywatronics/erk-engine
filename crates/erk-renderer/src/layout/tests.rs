@@ -88,6 +88,43 @@ fn a_paragraph_s_lines_are_held_once() {
     assert!(text.keeps_paragraph(held));
 }
 
+/// The text a paragraph draws reads the paragraph its box holds, not
+/// copies of its text and text nodes (M5.13: they were 72 bytes and two
+/// blocks more in each of the card page's 20 000 paragraphs).
+#[test]
+fn a_paragraph_s_text_is_held_once() {
+    let doc = Document::parse_html("<body><p>bir <b>iki</b> üç</p></body>");
+    let styles = StyleEngine::with_font_metrics(
+        WIDTH,
+        HEIGHT,
+        std::sync::Arc::new(crate::text::EmbeddedFontMetrics),
+    )
+    .style(&doc);
+    let (layouts, state) = layout(
+        &doc,
+        &styles,
+        &crate::resources::Resources::default(),
+        &mut TextEngine::new(),
+        (WIDTH, HEIGHT),
+        None,
+    );
+    let p = all(&doc, &local_name!("p"))[0];
+    let drawn = layouts.text(p).expect("the paragraph's text");
+    let held = state.nodes[p.index() as usize]
+        .paragraph
+        .as_ref()
+        .expect("a paragraph");
+    assert_eq!(drawn.text(), "bir iki üç");
+    assert_eq!(drawn.sources().len(), 3);
+    assert!(std::ptr::eq(drawn.text(), held.text.as_str()));
+    assert!(std::ptr::eq(drawn.sources(), held.sources.as_slice()));
+    assert!(
+        size_of::<super::ShapedText>() <= 120,
+        "a paragraph's text is {} bytes",
+        size_of::<super::ShapedText>()
+    );
+}
+
 /// Elements with the given tag, in tree order.
 fn all(doc: &Document, tag: &LocalName) -> Vec<NodeId> {
     let mut found = Vec::new();
@@ -309,7 +346,7 @@ fn text_beside_blocks_gets_anonymous_boxes() {
     let (doc, layouts) = lay_out(r#"<div>önce<p style="margin: 0">blok</p>sonra</div>"#);
     let div = all(&doc, &local_name!("div"))[0];
     let anonymous = layouts.anonymous(div);
-    let texts: Vec<&str> = anonymous.iter().map(|a| a.text.text.as_str()).collect();
+    let texts: Vec<&str> = anonymous.iter().map(|a| a.text.text()).collect();
     assert_eq!(texts, ["önce", "sonra"]);
 
     // Anonymous box, paragraph, anonymous box: stacked in tree order.
@@ -344,7 +381,11 @@ fn runs(layouts: &Layouts, id: NodeId) -> Vec<(String, bool, [u8; 4])> {
         });
         for (run, range) in glyph_runs.zip(ranges) {
             let bold = crate::text::is_bold_face(run.run().font());
-            runs.push((shaped.text[range].to_owned(), bold, run.style().brush.color));
+            runs.push((
+                shaped.text()[range].to_owned(),
+                bold,
+                run.style().brush.color,
+            ));
         }
     }
     runs
@@ -354,7 +395,7 @@ fn runs(layouts: &Layouts, id: NodeId) -> Vec<(String, bool, [u8; 4])> {
 fn an_inline_element_keeps_its_own_weight() {
     let (doc, layouts) = lay_out("<p>a <b>kalın</b> c</p>");
     let p = all(&doc, &local_name!("p"))[0];
-    assert_eq!(layouts.text(p).unwrap().text, "a kalın c");
+    assert_eq!(layouts.text(p).unwrap().text(), "a kalın c");
     let runs = runs(&layouts, p);
     let bold: Vec<&str> = runs
         .iter()
@@ -645,7 +686,7 @@ fn raises(layouts: &Layouts, id: NodeId) -> Vec<(String, f32)> {
             parley::PositionedLayoutItem::InlineBox(_) => None,
         });
         for (run, range) in glyph_runs.zip(ranges) {
-            runs.push((shaped.text[range].to_owned(), run.style().brush.raise));
+            runs.push((shaped.text()[range].to_owned(), run.style().brush.raise));
         }
     }
     runs
@@ -831,7 +872,7 @@ fn an_absolute_element_does_not_split_its_paragraph() {
         lay_out(r#"<p>önce <span style="position: absolute; top: 0">x</span>sonra</p>"#);
     let p = all(&doc, &local_name!("p"))[0];
     let shaped = layouts.text(p).expect("still one paragraph");
-    assert_eq!(shaped.text, "önce sonra");
+    assert_eq!(shaped.text(), "önce sonra");
     assert!(layouts.anonymous(p).is_empty());
     // The span has a box of its own, its text in an anonymous paragraph.
     let span = all(&doc, &local_name!("span"))[0];
@@ -951,7 +992,7 @@ fn an_absolute_inline_sits_at_its_place_in_the_line() {
     assert_eq!(span.location.y, 0.0);
     // The line is not broken around it.
     let p = all(&doc, &local_name!("p"))[0];
-    assert_eq!(layouts.text(p).unwrap().text, "abcd");
+    assert_eq!(layouts.text(p).unwrap().text(), "abcd");
 }
 
 #[test]
@@ -1044,13 +1085,10 @@ fn a_block_inside_an_inline_element_splits_it_into_anonymous_boxes() {
     let (doc, layouts) = lay_out("<div><span>önce<p style='margin: 0'>blok</p>sonra</span></div>");
     let div = all(&doc, &local_name!("div"))[0];
     let anonymous = layouts.anonymous(div);
-    let texts: Vec<&str> = anonymous.iter().map(|a| a.text.text.as_str()).collect();
+    let texts: Vec<&str> = anonymous.iter().map(|a| a.text.text()).collect();
     assert_eq!(texts, ["önce", "sonra"]);
     let p_id = all(&doc, &local_name!("p"))[0];
-    assert_eq!(
-        layouts.text(p_id).map(|text| text.text.as_str()),
-        Some("blok")
-    );
+    assert_eq!(layouts.text(p_id).map(|text| text.text()), Some("blok"));
     // Relative to the div, the nearest box above it: the span has none.
     let p = *layouts.get(p_id).expect("the block has a box");
     let (before, after) = (anonymous[0].layout, anonymous[1].layout);
@@ -1086,7 +1124,7 @@ fn a_block_deep_inside_inline_elements_splits_each_of_them() {
     let texts: Vec<&str> = layouts
         .anonymous(outer)
         .iter()
-        .map(|a| a.text.text.as_str())
+        .map(|a| a.text.text())
         .collect();
     assert_eq!(texts, ["bir iki", "dört beş"]);
     // The text after the block keeps the bold of the `b` it is in.
@@ -1106,7 +1144,7 @@ fn a_block_deep_inside_inline_elements_splits_each_of_them() {
                 .collect::<Vec<_>>()
         })
         .collect();
-    assert_eq!(bold, [true, false], "{:?}", after.text);
+    assert_eq!(bold, [true, false], "{:?}", after.text());
 }
 
 #[test]
@@ -1153,10 +1191,7 @@ fn a_hidden_element_inside_an_inline_element_neither_shows_nor_splits_it() {
     let (doc, layouts) =
         lay_out("<div><span>a<b style='display: none'>gizli<div>blok</div></b>c</span></div>");
     let outer = all(&doc, &local_name!("div"))[0];
-    assert_eq!(
-        layouts.text(outer).map(|text| text.text.as_str()),
-        Some("ac")
-    );
+    assert_eq!(layouts.text(outer).map(|text| text.text()), Some("ac"));
 }
 
 #[test]
@@ -1171,7 +1206,7 @@ fn a_block_level_control_inside_a_label_gets_its_box() {
     let texts: Vec<&str> = layouts
         .anonymous(body)
         .iter()
-        .map(|a| a.text.text.as_str())
+        .map(|a| a.text.text())
         .collect();
     assert_eq!(texts, ["etiket"]);
 }
@@ -1189,7 +1224,7 @@ fn a_block_level_image_inside_an_inline_element_is_on_a_line_of_its_own() {
     let outer = all(&doc, &local_name!("div"))[0];
     let after = &layouts.anonymous(outer)[0];
     assert_eq!(
-        (after.text.text.as_str(), after.layout.location.y),
+        (after.text.text(), after.layout.location.y),
         ("sonra", 20.0)
     );
 }
