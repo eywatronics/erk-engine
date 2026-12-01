@@ -1601,3 +1601,16 @@ On yedinci PR: yuvarlanmış yerleşim karenin.
 | Karşılaştırma | `erk-10000.html` GPU kapalı: Erk 148,5 MB (önce 151,6), Electron 174,1 (%85). DX12: 263,4 / 190,5 (%138). `m2-demo.html` kapalı %27. Çıta (%50) tutmuyor |
 | Mutasyonlar | 3 mutasyonun 3'ü yakalandı: yalnızca bu kare yerleşen kutuların yuvarlanması (yeni test ve 63 test daha), alanın kutuya geri konması (yeni testin boyut sınırı), mutlak piksele oturtmanın yazmaması (`positions_snap_to_absolute_pixels`) |
 | Kalan | `BoxData` 448 bayt: yuvarlanmamış `Layout` 92, önbellek ~120, `BoxKey` 32, `found` 24 (kartlı sayfada hep boş), iki `Option<usize>` 32. Parley 27,9 MB (`ClusterData`, yapısal), DOM 17,9, Erk'in metni 13,6, stiller 9,1 |
+
+On dokuzuncu PR: paragrafın sonucu paragrafı okur, kopyalamaz.
+
+| Konu | Not |
+|---|---|
+| Bulgu | `layout()`'un doğrudan ayırdığı 10 MB'ın çoğu paragraf başına `ShapedText`: paragrafın metnini, metin düğümlerini (`sources`), korunan boşlukları ve açılır işaretini her seferinde kopyalıyordu; oysa paragraf kutuda ve şekil önbelleğinde zaten bir `Arc` |
+| Değişiklik | `ShapedText` kutunun `Arc<Paragraph>`'ını tutuyor; `text()`, `sources()`, `preserved()`, `marker()` ondan okuyor. Kurulum `ShapedText::new`'da; seçicinin satırları da ondan geçiyor. `ShapedText` 192 → 120 bayt, paragraf başına iki blok eksik. On sekizinci PR'dan (#132) bağımsız, `main`'den |
+| Muhafız | `a_paragraph_s_text_is_held_once`: sonucun metni ve metin düğümleri kutunun paragrafındakilerle aynı adreste; `ShapedText` ≤ 120 bayt |
+| Yığın (B16, kartlı sayfa, dhat sonu) | 104,5 → 101,8 MB, canlı blok 540 851 → 500 849 (paragraf başına iki); Erk'in yerleşimi 30,0 → 27,3 MB |
+| Süre (A/B, üç dosya `main`'inkiyle değiştirilerek, sıra her turda değişerek) | İlk koşu, beş tur: B14 medyanı paylaşılanda 1022 ms (838–1406), kopyalayanda 942 (835–1168); paylaşılan yalnız bir turu kazandı. Makine çok gürültülüydü; yalnız B14 ile yedi tur yeniden: 832 ms (741–1068) / 833,5 ms (740–1016), paylaşılan 7 turun 3'ünü kazandı. B1 ilk koşuda 25,3 / 21,9 ms. İş azalıyor (iki kopya yok), artan yol yok; açık bir gerileme yok |
+| Karşılaştırma (bu PR `main`'in üzerinde, #132 olmadan) | `erk-10000.html` GPU kapalı: Erk 147,0 MB, Electron 200,2 (%73). DX12: 261,6 / 222,4 (%118). `m2-demo.html` kapalı %26. DX12'de Erk'in özel baytları koşudan koşuya 228–262 MB oynuyor; çıta (%50) tutmuyor |
+| Mutasyonlar | 3 mutasyonun 3'ü yeni testle yakalandı: paragrafın bir kopyasının tutulması (adres), metnin bir kopyasının sonuca geri konması (boyut sınırı), `sources()`'ın hep boş okuması |
+| Kalan | Parley'in kutuda tuttuğu yerleşim 27,9 MB (`ClusterData` 20 MB, paragraf başına ~1 KB): çizim, satır kırma ve imleç ondan okuyor; küçültmek yapısal. Stilin yuva tablosu 7,2 MB (metin düğümleri dahil her arena yuvası), `Paragraph` 288 bayt (kartlarda çoğu boş yedi `Vec`), `LaidOut` 136 bayt |

@@ -59,20 +59,13 @@ pub(crate) fn picker_layout(
         )];
         let paragraph = Paragraph::new(&tokens, &style, &language);
         let layout = text.shape(&paragraph, None, &[]);
-        let decorations = layout.decorations(&paragraph);
-        let relative = Vec::new();
-        Arc::new(ShapedText {
-            band: crate::display::text_band(&layout, &relative, &decorations),
-            relative,
-            text: paragraph.text.clone(),
-            sources: paragraph.sources.clone(),
-            colours: source_colours(doc, styles, &paragraph.sources),
-            preserved: paragraph.preserved.clone(),
-            marker: None,
-            atom_boxes: Vec::new(),
-            decorations,
+        let colours = source_colours(doc, styles, &paragraph.sources);
+        Arc::new(ShapedText::new(
+            Arc::new(paragraph),
+            colours,
+            Vec::new(),
             layout,
-        })
+        ))
     };
     let mut rows = Vec::new();
     let element = |id: NodeId| doc.node(id).and_then(|node| node.as_element());
