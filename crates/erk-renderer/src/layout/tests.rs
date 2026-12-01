@@ -1713,3 +1713,76 @@ fn a_box_not_laid_out_again_is_rounded_again() {
         size_of::<super::BoxData>()
     );
 }
+
+/// A block taken as it is gives its absolutely positioned descendants to
+/// the containing block built again above it, from what its build found;
+/// the list lives with the fields few boxes have (M5.13: on B16's page of
+/// 10 000 cards no box has one).
+#[test]
+fn a_block_taken_as_it_is_gives_its_absolute_element_again() {
+    let html = "<body style='margin: 0'>\
+                <div id=c style='position: relative; padding: 4px'>\
+                <div id=p style='height: 10px'>\
+                <div id=x style='position: absolute; left: 5px; top: 6px; \
+                width: 7px; height: 8px'></div></div></div></body>";
+    let mut doc = Document::parse_html(html);
+    let by_id = |doc: &Document, id: &str| {
+        let mut stack = vec![doc.root()];
+        while let Some(node) = stack.pop() {
+            if doc
+                .node(node)
+                .and_then(|node| node.as_element())
+                .is_some_and(|element| element.attr(&local_name!("id")) == Some(id))
+            {
+                return node;
+            }
+            stack.extend(doc.children(node));
+        }
+        panic!("no #{id}");
+    };
+    let (c, x) = (by_id(&doc, "c"), by_id(&doc, "x"));
+    let mut text = TextEngine::new();
+    let mut frame = |doc: &Document, previous: Option<(super::LayoutState, Vec<NodeId>)>| {
+        let styles = StyleEngine::with_font_metrics(
+            WIDTH,
+            HEIGHT,
+            std::sync::Arc::new(crate::text::EmbeddedFontMetrics),
+        )
+        .style(doc);
+        let touched = previous.as_ref().map(|(_, shallow)| super::Touched {
+            deep: Vec::new(),
+            shallow: shallow.clone(),
+        });
+        layout(
+            doc,
+            &styles,
+            &crate::resources::Resources::default(),
+            &mut text,
+            (WIDTH, HEIGHT),
+            previous.map(|(state, _)| state).zip(touched.as_ref()),
+        )
+    };
+    let (first, state) = frame(&doc, None);
+    let at_x = *first.get(x).unwrap();
+    // Placed from its parent in the DOM, which sits in the padding.
+    assert_eq!((at_x.location.x, at_x.location.y), (1.0, 2.0));
+    assert_eq!((at_x.size.width, at_x.size.height), (7.0, 8.0));
+
+    // The containing block gains a child: it is built again, the block
+    // that found the element is not.
+    let more = doc.create_element("div").unwrap();
+    doc.set_attr(more, "style", "height: 3px").unwrap();
+    doc.append(c, more);
+    let (second, _) = frame(&doc, Some((state, vec![c])));
+    assert!(second.laid_out < first.laid_out, "{}", second.laid_out);
+    // Its place among the containing block's children moves on by one.
+    let place = |layout: &Layout| (layout.location, layout.size);
+    assert_eq!(second.get(x).map(place), Some(place(&at_x)));
+    let (whole, _) = frame(&doc, None);
+    assert_eq!(whole.get(x).map(place), Some(place(&at_x)));
+    assert!(
+        size_of::<super::BoxData>() <= 408,
+        "a box is {} bytes",
+        size_of::<super::BoxData>()
+    );
+}
