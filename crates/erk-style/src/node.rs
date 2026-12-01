@@ -327,7 +327,7 @@ impl Element for ErkNode<'_> {
         pseudo_class: &NonTSPseudoClass,
         _context: &mut MatchingContext<Self::Impl>,
     ) -> bool {
-        let state = self.slot().state;
+        let state = self.slot().state();
         match *pseudo_class {
             NonTSPseudoClass::Active => state.contains(ElementState::ACTIVE),
             NonTSPseudoClass::AnyLink => state.intersects(ElementState::VISITED_OR_UNVISITED),
@@ -403,8 +403,7 @@ impl Element for ErkNode<'_> {
 
     fn has_id(&self, id: &AtomIdent, case_sensitivity: CaseSensitivity) -> bool {
         self.slot()
-            .id_attr
-            .as_ref()
+            .id_attr()
             .is_some_and(|own| case_sensitivity.eq_atom(own, &id.0))
     }
 
@@ -479,13 +478,12 @@ impl<'a> TElement for ErkNode<'a> {
 
     fn style_attribute(&self) -> Option<ArcBorrow<'_, Locked<PropertyDeclarationBlock>>> {
         self.slot()
-            .style_attribute
-            .as_ref()
+            .style_attribute()
             .map(|block| block.borrow_arc())
     }
 
     fn state(&self) -> ElementState {
-        self.slot().state
+        self.slot().state()
     }
 
     fn has_part_attr(&self) -> bool {
@@ -497,7 +495,7 @@ impl<'a> TElement for ErkNode<'a> {
     }
 
     fn id(&self) -> Option<&Atom> {
-        self.slot().id_attr.as_ref()
+        self.slot().id_attr()
     }
 
     fn each_class<F>(&self, mut callback: F)
@@ -527,7 +525,7 @@ impl<'a> TElement for ErkNode<'a> {
     }
 
     fn has_snapshot(&self) -> bool {
-        self.slot().has_snapshot
+        self.slot().has_snapshot()
     }
 
     fn handled_snapshot(&self) -> bool {

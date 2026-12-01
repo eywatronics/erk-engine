@@ -21,7 +21,7 @@ use std::ops::Deref;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use erk_dom::{Document, ElementData, NodeId, local_name};
+use erk_dom::{Document, ElementData, Node, NodeData, NodeId, local_name};
 use selectors::matching::ElementSelectorFlags;
 use style::Atom;
 use style::context::QuirksMode;
@@ -33,6 +33,7 @@ use style::stylesheets::{CssRuleType, UrlExtraData};
 use style_dom::ElementState;
 
 /// What styling keeps of one arena slot, from frame to frame.
+#[derive(Default)]
 pub(crate) struct Slot {
     /// The node this slot belongs to; `None` while it belongs to none.
     pub(crate) owner: Option<NodeId>,
@@ -41,25 +42,31 @@ pub(crate) struct Slot {
     /// Whether the node was outside the root element at the last frame,
     /// where styling does not reach.
     pub(crate) outside: bool,
+    /// What only an element keeps, and the document and fragments, whose
+    /// children mark them: text and comments, two of every three slots on
+    /// a page of cards, have none.
+    element: Option<Box<ElementSlot>>,
+}
+
+/// What styling keeps of an element: Stylo's data, the flags matching
+/// left, and what its attributes and state give.
+struct ElementSlot {
     data: ElementDataWrapper,
     has_data: AtomicBool,
     dirty_descendants: AtomicBool,
     /// Whether the element has a snapshot this frame (set before the
     /// traversal), and whether the traversal used it.
-    pub(crate) has_snapshot: bool,
+    has_snapshot: bool,
     handled_snapshot: AtomicBool,
     selector_flags: AtomicUsize,
-    pub(crate) state: ElementState,
-    pub(crate) id_attr: Option<Atom>,
-    pub(crate) style_attribute: Option<Arc<Locked<PropertyDeclarationBlock>>>,
+    state: ElementState,
+    id_attr: Option<Atom>,
+    style_attribute: Option<Arc<Locked<PropertyDeclarationBlock>>>,
 }
 
-impl Default for Slot {
+impl Default for ElementSlot {
     fn default() -> Self {
         Self {
-            owner: None,
-            parent: None,
-            outside: false,
             data: ElementDataWrapper::default(),
             has_data: AtomicBool::new(false),
             dirty_descendants: AtomicBool::new(false),
@@ -74,12 +81,23 @@ impl Default for Slot {
 }
 
 impl Slot {
-    /// A slot for `id`, with nothing styled yet.
-    pub(crate) fn new(id: NodeId) -> Self {
+    /// A slot for `node`, with nothing styled yet.
+    pub(crate) fn new(id: NodeId, node: &Node) -> Self {
+        let parent = matches!(
+            node.data,
+            NodeData::Element(_) | NodeData::Document | NodeData::DocumentFragment
+        );
         Self {
             owner: Some(id),
+            element: parent.then(Box::default),
             ..Self::default()
         }
+    }
+
+    /// Whether the slot keeps an element's state.
+    #[cfg(test)]
+    pub(crate) fn keeps_element(&self) -> bool {
+        self.element.is_some()
     }
 
     /// Read what styling takes from `element`'s attributes: its `id` and
@@ -90,8 +108,11 @@ impl Slot {
         url: &UrlExtraData,
         guard: &SharedRwLock,
     ) {
-        self.id_attr = element.attr(&local_name!("id")).map(Atom::from);
-        self.style_attribute = element.attr(&local_name!("style")).map(|css| {
+        let Some(slot) = self.element.as_deref_mut() else {
+            return;
+        };
+        slot.id_attr = element.attr(&local_name!("id")).map(Atom::from);
+        slot.style_attribute = element.attr(&local_name!("style")).map(|css| {
             Arc::new(guard.wrap(parse_style_attribute(
                 css,
                 url,
@@ -102,57 +123,116 @@ impl Slot {
         });
     }
 
+    pub(crate) fn state(&self) -> ElementState {
+        self.element
+            .as_ref()
+            .map_or(ElementState::empty(), |slot| slot.state)
+    }
+
+    pub(crate) fn set_state(&mut self, state: ElementState) {
+        if let Some(slot) = self.element.as_deref_mut() {
+            slot.state = state;
+        }
+    }
+
+    pub(crate) fn id_attr(&self) -> Option<&Atom> {
+        self.element.as_ref()?.id_attr.as_ref()
+    }
+
+    pub(crate) fn style_attribute(&self) -> Option<&Arc<Locked<PropertyDeclarationBlock>>> {
+        self.element.as_ref()?.style_attribute.as_ref()
+    }
+
+    /// Stylo styles elements only, and every element's slot keeps their
+    /// state: this one is an element's.
+    fn styled(&self) -> &ElementSlot {
+        self.element
+            .as_deref()
+            .expect("Stylo styles elements, and an element's slot keeps its state")
+    }
+
     pub(crate) fn ensure_data(&self) -> ElementDataMut<'_> {
-        self.has_data.store(true, Ordering::Relaxed);
-        self.data.borrow_mut()
+        let slot = self.styled();
+        slot.has_data.store(true, Ordering::Relaxed);
+        slot.data.borrow_mut()
     }
 
     pub(crate) fn clear_data(&self) {
-        *self.data.borrow_mut() = Default::default();
-        self.has_data.store(false, Ordering::Relaxed);
+        if let Some(slot) = &self.element {
+            *slot.data.borrow_mut() = Default::default();
+            slot.has_data.store(false, Ordering::Relaxed);
+        }
     }
 
     pub(crate) fn has_data(&self) -> bool {
-        self.has_data.load(Ordering::Relaxed)
+        self.element
+            .as_ref()
+            .is_some_and(|slot| slot.has_data.load(Ordering::Relaxed))
     }
 
     pub(crate) fn borrow_data(&self) -> Option<ElementDataRef<'_>> {
-        self.has_data().then(|| self.data.borrow())
+        self.has_data().then(|| self.styled().data.borrow())
     }
 
     pub(crate) fn mutate_data(&self) -> Option<ElementDataMut<'_>> {
-        self.has_data().then(|| self.data.borrow_mut())
+        self.has_data().then(|| self.styled().data.borrow_mut())
     }
 
     pub(crate) fn dirty_descendants(&self) -> bool {
-        self.dirty_descendants.load(Ordering::Relaxed)
+        self.element
+            .as_ref()
+            .is_some_and(|slot| slot.dirty_descendants.load(Ordering::Relaxed))
     }
 
     pub(crate) fn set_dirty_descendants(&self, dirty: bool) {
-        self.dirty_descendants.store(dirty, Ordering::Relaxed);
+        if let Some(slot) = &self.element {
+            slot.dirty_descendants.store(dirty, Ordering::Relaxed);
+        }
+    }
+
+    pub(crate) fn has_snapshot(&self) -> bool {
+        self.element.as_ref().is_some_and(|slot| slot.has_snapshot)
+    }
+
+    pub(crate) fn set_has_snapshot(&mut self) {
+        if let Some(slot) = self.element.as_deref_mut() {
+            slot.has_snapshot = true;
+        }
     }
 
     pub(crate) fn handled_snapshot(&self) -> bool {
-        self.handled_snapshot.load(Ordering::Relaxed)
+        self.element
+            .as_ref()
+            .is_some_and(|slot| slot.handled_snapshot.load(Ordering::Relaxed))
     }
 
     pub(crate) fn set_handled_snapshot(&self) {
-        self.handled_snapshot.store(true, Ordering::Relaxed);
+        if let Some(slot) = &self.element {
+            slot.handled_snapshot.store(true, Ordering::Relaxed);
+        }
     }
 
     /// Ready for a new frame: no snapshot yet, none handled.
     pub(crate) fn start_frame(&mut self) {
-        self.has_snapshot = false;
-        *self.handled_snapshot.get_mut() = false;
+        if let Some(slot) = self.element.as_deref_mut() {
+            slot.has_snapshot = false;
+            *slot.handled_snapshot.get_mut() = false;
+        }
     }
 
     pub(crate) fn selector_flags(&self) -> ElementSelectorFlags {
-        ElementSelectorFlags::from_bits_retain(self.selector_flags.load(Ordering::Relaxed))
+        self.element
+            .as_ref()
+            .map_or(ElementSelectorFlags::empty(), |slot| {
+                ElementSelectorFlags::from_bits_retain(slot.selector_flags.load(Ordering::Relaxed))
+            })
     }
 
     pub(crate) fn insert_selector_flags(&self, flags: ElementSelectorFlags) {
-        self.selector_flags
-            .fetch_or(flags.bits(), Ordering::Relaxed);
+        if let Some(slot) = &self.element {
+            slot.selector_flags
+                .fetch_or(flags.bits(), Ordering::Relaxed);
+        }
     }
 }
 
@@ -230,11 +310,14 @@ pub(crate) fn fresh_slots(
     let mut stack = vec![doc.root()];
     while let Some(id) = stack.pop() {
         stack.extend(doc.children(id));
+        let Some(node) = doc.node(id) else {
+            continue;
+        };
         let slot = &mut slots[id.index() as usize];
-        *slot = Slot::new(id);
-        if let Some(element) = doc.node(id).and_then(|node| node.as_element()) {
+        *slot = Slot::new(id, node);
+        if let Some(element) = node.as_element() {
             slot.read_attributes(element, url, guard);
-            slot.state = states[id.index() as usize];
+            slot.set_state(states[id.index() as usize]);
         }
     }
     slots
