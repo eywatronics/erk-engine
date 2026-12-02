@@ -10,45 +10,66 @@
 ```
 
 **Erk** is an embeddable HTML/CSS UI engine for desktop applications, written
-in Rust. Your application owns the logic and drives the document; Erk styles
-it, lays it out, paints it and reports what the user did. The goal is the
-space Sciter has proven, as an open-source engine built on standard CSS.
+in Rust. You design the interface in standard HTML and CSS; your application,
+in its own language, owns the logic and drives the document. Erk styles it,
+lays it out, paints it and reports what the user did. There is no WebView,
+no browser process and no JavaScript engine inside it, ever.
 
 ![A page rendered by Erk: a highlighted phrase and an inline-block button](docs/images/example.png)
 
 *Rendered by Erk, not a browser: `cargo run -p erk-renderer --example png`.*
 
-> **Erk is early.** It renders pages to a window or a PNG, reacts to input
-> (pointer, wheel, keys), and can be embedded from Rust or C: load a page,
-> find nodes, build and change the document (one call at a time or in
-> batches), subscribe to events. A TodoMVC with its host in Rust runs on it
-> (`cargo run -p erk --example todomvc`). It renders incrementally: a change
-> restyles, lays out and repaints only what it touches. Text fields
-> (`input`, `textarea`) are drawn and editable, with a blinking caret;
-> selection, the clipboard, IME and the other form controls are still to
-> come (M5). See [current limitations](#current-limitations).
+## At a glance
 
-## The Vision: Built for Embedded Systems & the AI Era
+Private memory of the whole process tree, each page in an 800 × 600 window
+(`tests/memory-compare/compare.ps1`, Windows 11, Electron 45.4.1, measured
+2026-12-02):
 
-Modern UI frameworks often bundle an entire web browser just to draw a simple interface. This bloat is incompatible with the next generation of hardware and software development. Erk Engine is built with a clear vision for the future:
+| Page | Rendering | Erk | Electron | Erk / Electron |
+|---|---|---:|---:|---:|
+| `examples/m2-demo.html`, a small UI | CPU | 26.8 MB | 107.6 MB | **25%** |
+| `examples/erk-10000.html`, 10,000 cards | CPU | 137.9 MB | 198.5 MB | **70%** |
+| `examples/m2-demo.html`, a small UI | GPU (DX12) | 152.7 MB | 115.7 MB | 132% |
+| `examples/erk-10000.html`, 10,000 cards | GPU (DX12) | 251.7 MB | 187.2 MB | 134% |
 
-- **Targeting Embedded and Low-RAM Devices:** Industrial panels, medical devices, kiosks, and Raspberry Pis are short on memory, and a WebView or a JavaScript engine brings a browser's worth of it. By leaving JavaScript out and rendering standard HTML/CSS directly from Rust, Erk aims at smooth, native-speed UIs on constrained hardware. Measured today on a desktop CPU: scrolling a 10,000-card page takes at most 7.3 ms a frame (p95), one changed text among 10,000 elements about 19 ms, and a text field's blinking caret about 4 ms, because a change restyles, lays out and repaints only what it touches. Memory is the open front: a small page takes 23.7 MB of private memory and a 10,000-element page about 470 MB, so a memory diet (M5.13) comes before M5 is done. Erk has not been measured on embedded hardware yet (see [Measurements](#measurements)). It is an alternative to expensive or complex C++ GUI libraries, with its own API (Rust and a C ABI), not a drop-in replacement.
-- **The Perfect Architecture for AI-Assisted Coding:** As LLMs write more of our code, they often hallucinate or fail when tangled in npm packages, bundler configs, and complex JavaScript framework lifecycles. However, AI is exceptionally good at writing standard HTML/CSS and pure system code (Rust/C/Go). Erk's zero-boilerplate architecture—separating a "dumb" HTML/CSS UI from a compiled, native backend—provides the most deterministic, AI-friendly environment for rapid app generation.
-- **A Return to Sanity (Dumb UI, Smart Core):** We reject the trend of forcing system logic, state, and routing into the view layer. In Erk, the interface is just markup and styling. The intelligence lives where it belongs: in your compiled, I/O-capable system code, running without IPC bridges or garbage collection pauses.
+- **Drawn on the CPU, Erk takes a quarter of Electron's memory on a small
+  page** and less than three quarters on a page of 10,000 cards.
+- **Drawn on the GPU, it takes more than Electron.** Most of that is a fixed
+  cost of the DX12 path: 114–126 MB more than the CPU path on both pages,
+  the small one included. `--gl` draws through OpenGL instead,
+  with less memory. Bringing the GPU path down is open work.
+- **The project's own bar is half of Electron's memory in the worst case,
+  with the GPU and without. It is not met yet.** A memory diet (M5.13) took
+  the 10,000-card page from 437 MB of live heap to 93 MB, and its private
+  memory from 472 MB to 138 MB on the CPU and from 793 MB to 252 MB on the
+  GPU; it goes on.
+
+> **Erk is early.** It renders pages to a window or a PNG; takes pointer,
+> wheel, keyboard and IME input; and can be embedded from Rust or C. A host
+> loads a page, finds nodes, builds and changes the document (one call at a
+> time or in batches) and subscribes to events. Rendering is incremental: a
+> change restyles, lays out and repaints only what it touches. Text fields
+> with selection and the clipboard, checkboxes, radio buttons, buttons,
+> `select`, `<details>`, `<dialog>` and popovers work, as do an
+> accessibility tree for screen readers and CSS transitions. A TodoMVC with
+> its host in Rust runs on it (`cargo run -p erk --example todomvc`). See
+> [current limitations](#current-limitations).
 
 ## Why Erk?
 
-- **No WebView, no JavaScript engine, ever.** Erk is the renderer: the
-  same page draws the same pixels on every machine, and `<script>` in HTML
-  is never run. Content cannot execute code.
+- **No WebView, no JavaScript engine, ever.** Erk is the renderer: the same
+  page draws the same pixels on every machine, and `<script>` in HTML is
+  never run. Content cannot execute code. CI fails if a JavaScript engine
+  enters the dependency tree.
 - **Your language drives the UI.** Rust and a C ABI today; Python, Go and
   JavaScript/TypeScript (Node.js and Bun) are planned, every one of them
-  through the C ABI. JavaScript drives Erk from outside, like any other
-  host language. The host addresses the document by opaque node ids and sends
+  through the C ABI. JavaScript drives Erk from outside, like any other host
+  language. The host addresses the document by opaque node ids and sends
   batched changes; Erk sends back events.
 - **A core that cannot reach your system.** The engine core does no file,
   network or process I/O and reads no clock or environment variable.
-  Resources and time come from the host. CI enforces this.
+  Resources and time come from the host. No telemetry, no network. CI
+  enforces this.
 - **Standard CSS, measured.** A clearly bounded subset of CSS, styled by
   Stylo (Firefox's style engine). What is supported, planned or never
   planned is listed in [docs/css-support.md](docs/css-support.md), every
@@ -57,29 +78,43 @@ Modern UI frameworks often bundle an entire web browser just to draw a simple in
 - **Built on mature Rust components**, with original work where none of
   them reach: html5ever, Stylo, Taffy, Parley and Vello; Erk's own inline
   layout, embedding API, incremental rendering and form controls.
+- **Small enough to aim at small machines.** Industrial panels, kiosks and
+  boards are short on memory, and a WebView brings a browser's worth of it.
+  Erk has not been measured on embedded hardware yet; the numbers above are
+  from a desktop.
+
+## What Erk is not
+
+- **Not a browser.** It does not run websites, JavaScript, WebGL, WebRTC
+  or `<video>`, and never will run scripts.
+- **Not a drop-in Electron or Tauri replacement.** It has its own API, and
+  the host writes the logic in Rust or C today; `erk-shell` is a
+  development shell, and packaging comes with M8.
+- **Not all of CSS.** Floats, tables, multi-column layout and print are
+  never planned; see [docs/css-support.md](docs/css-support.md).
 
 ## How Erk compares
 
 Each of these is a good tool; they make different trade-offs.
 
-| | Erk | Tauri | Sciter | Blitz |
-|---|---|---|---|---|
-| Renderer | Its own: Stylo, Taffy, Parley, Vello | The operating system's WebView (WebView2, WKWebView, WebKitGTK) | Its own, in C++ | Its own: Stylo, Taffy, Parley, Vello |
-| Scripting | None, ever; `<script>` is never run | JavaScript (any web framework) | Built in (JavaScript) | None; driven from Rust (Dioxus) |
-| Host languages | Rust, C ABI; Python, Go, JavaScript/TypeScript (Node.js, Bun) planned | Rust backend, web frontend | C API, many bindings | Rust |
-| CSS | Standard, a documented subset | The WebView's full web platform | Standard CSS plus its own extensions | Standard |
-| Same pixels on every OS | Yes (embedded fonts, one CPU renderer) | No: each WebView renders differently | Own renderer; graphics backend varies by platform | Own renderer |
-| Licence | MIT OR Apache-2.0 | MIT OR Apache-2.0 | Proprietary | MIT OR Apache-2.0 |
-| Maturity | Early | Production | Production | Pre-release |
+| | Erk | Electron | Tauri | Sciter | Blitz |
+|---|---|---|---|---|---|
+| Renderer | Its own: Stylo, Taffy, Parley, Vello | Chromium | The operating system's WebView (WebView2, WKWebView, WebKitGTK) | Its own, in C++ | Its own: Stylo, Taffy, Parley, Vello |
+| Scripting | None, ever; `<script>` is never run | JavaScript (Node.js and V8) | JavaScript (any web framework) | Built in (JavaScript) | None; driven from Rust (Dioxus) |
+| Host languages | Rust, C ABI; Python, Go, JavaScript/TypeScript (Node.js, Bun) planned | JavaScript | Rust backend, web frontend | C API, many bindings | Rust |
+| CSS | Standard, a documented subset | The full web platform | The WebView's full web platform | Standard CSS plus its own extensions | Standard |
+| Same pixels on every OS | Yes (embedded fonts, one CPU renderer) | Largely: one Chromium, each OS's fonts and text rendering | No: each WebView renders differently | Own renderer; graphics backend varies by platform | Own renderer |
+| Licence | MIT OR Apache-2.0 | MIT | MIT OR Apache-2.0 | Proprietary | MIT OR Apache-2.0 |
+| Maturity | Early | Production | Production | Production | Pre-release |
 
-- **Choose Tauri** to build the UI with the web ecosystem (React, Vue, npm)
-  and accept the platform WebView.
+- **Choose Electron or Tauri** to build the UI with the web ecosystem
+  (React, Vue, npm).
 - **Choose Sciter** if you need a mature embedded HTML engine today.
 - **Choose Blitz** to write the UI in Rust with Dioxus.
 - **Erk is for** an HTML/CSS interface driven from Rust, C, Python, Go or
-  JavaScript/TypeScript,
-  without a WebView or a JavaScript stack: installers, launchers, tray and
-  settings panels, internal tools, industrial panels. Once it is ready.
+  JavaScript/TypeScript, without a WebView or a JavaScript stack:
+  installers, launchers, tray and settings panels, internal tools,
+  industrial panels. Once it is ready.
 
 Erk shares Blitz's foundation and adapts parts of its code (MIT OR
 Apache-2.0); the differences are the embedding contract, the host-driven
@@ -94,9 +129,9 @@ host application (Rust; C, Python, Go planned)   logic, state, files
         ▼   │
 erk (Rust API) ── erk-ffi (C ABI, erk.h)
         │
-engine core: erk-dom · erk-style · erk-renderer   no I/O, no clock
+engine core: erk-dom · erk-invalidation · erk-style · erk-renderer   no I/O, no clock
         │
-window: winit + softbuffer
+window: winit; vello_cpu + softbuffer, or wgpu + vello_hybrid
 ```
 
 The document lives on the UI thread; rasterizing runs on its own thread and
@@ -150,16 +185,12 @@ cargo run -p erk-shell -- examples/m2-demo.html
 
 Today Erk does **not**:
 
-- show form controls other than text fields (`select`, checkboxes, radio
-  buttons, `button` as a native control), select text in a field, copy and
-  paste, or take IME input (M5);
 - decode images other than PNG and JPEG, or load stylesheets and fonts
   from the host (later);
 - draw dotted, dashed or double borders (drawn solid), or inset shadows;
 - take a paragraph's direction from CSS `direction`: right-to-left text
   is drawn, but a paragraph's direction comes from its first letter;
-- keep its memory small on large pages: about 15 KB an element today
-  (M5.13 measures where it goes and cuts it).
+- stay within half of Electron's memory: see [At a glance](#at-a-glance).
 
 Never planned: floats, table layout, multi-column, print, `<script>` and
 any browser-compatible JavaScript environment. The full list is in
@@ -178,24 +209,24 @@ every frame checked against a full recompute in the tests:
 | One text changes among 10,000 elements (B1) | 18.6 ms median a frame; 454 ms at p95 before M5 |
 | A text field's caret blinks on a 5000-element page (B17) | 3.8 ms median, 4.7 ms p95: no styling, no layout, only the changed tiles repainted |
 | Repaint after a change | only the 32 px tiles that changed: about 2 ms of raster for one changed text |
-| Private memory | 23.7 MB for a small page (`examples/m2-demo.html`), 472 MB for 10,000 elements (about 15 KB an element); the GPU path takes more. M5.13 cuts it |
-| Release binary, default profile (Windows) | 16.2 MB (measured at M3; the Linux binary is held under a 34.2 MB budget in CI) |
+| Memory | See [At a glance](#at-a-glance). Live heap of the 10,000-card page (B16, `cargo run --release -p erk --example memory`): 93 MB, about 3.2 KB an element (437 MB before M5.13) |
+| Release binary, default profile (Windows) | 16.2 MB (measured at M3; the Linux binary is held under a 42.2 MB budget in CI) |
 
 The [Web Platform Tests](https://web-platform-tests.org/) reftests run in
-CI against a recorded baseline: 69.4 % of `css/CSS2/normal-flow` (518 of
-746), 59.5 % of `css/css-flexbox` (602 of 1012), 24.3 % of `css/css-text`
-(362 of 1489) and 20.3 % of `css/css-position` (51 of 251) pass today. Most
-failing tests use something Erk does not support yet (external stylesheets,
-web fonts, block-in-inline) or never will (tables, floats, script). A result
-that falls needs a written reason. Fuzz jobs feed the renderer random pages
-and the API random sequences of host calls on every change, and check every
-frame against the page recomputed from nothing.
+CI against a recorded baseline: 1,559 of the 3,498 tests Erk runs pass
+(44.6 %): 72.1 % of `css/CSS2/normal-flow` (538 of 746), 59.3 % of
+`css/css-flexbox` (600 of 1012), 24.4 % of `css/css-text` (364 of 1489) and
+22.7 % of `css/css-position` (57 of 251). Most failing tests use something
+Erk does not support yet (external stylesheets, web fonts, block-in-inline)
+or never will (tables, floats, script). A result that falls needs a written
+reason. Fuzz jobs feed the renderer random pages and the API random
+sequences of host calls on every change, and check every frame against the
+page recomputed from nothing.
 
-The Linux release binary is held under a size budget in CI. Similarity to
-Chrome 155 on the reference pages: every element box matches within 1 CSS
-pixel on all 24 pages, and pixel scores range from 48 % on text-heavy
-pages (glyph antialiasing differs) to 100 % on boxes; the scores are in
-[expectations.txt](crates/erk-renderer/tests/reference/expectations.txt)
+Similarity to Chrome 157 on the reference pages: every element box matches
+within 1 CSS pixel on all 30 pages, and pixel scores range from 48 % on
+text-heavy pages (glyph antialiasing differs) to 100 % on boxes; the scores
+are in [expectations.txt](crates/erk-renderer/tests/reference/expectations.txt)
 and may only rise unless a written reason says otherwise.
 
 ## Roadmap
@@ -208,7 +239,7 @@ and may only rise unless a written reason says otherwise.
 | M2 | Input, hit testing, scrolling, GPU rendering; the counter demo | Done |
 | M3 | Rust API and C ABI | Done |
 | M4 | Mutable DOM and events, gradients, 2D transforms; TodoMVC | Done |
-| M5 | Incremental rendering, forms, IME, accessibility | In progress: incremental rendering done (M5.0–M5.6); focus, cancellable defaults and form values (M5.7); text fields underway (M5.8: drawn, editable, blinking caret); then selection and IME, the other controls, accessibility, transitions and a memory diet |
+| M5 | Incremental rendering, forms, IME, accessibility | In progress: incremental rendering, focus and form values, text fields with selection, the clipboard and IME, the top layer (`<details>`, `<dialog>`, popovers), checkboxes, radio buttons, buttons and `select`, an accessibility tree and transitions are done; the memory diet (M5.13) is underway, then acceptance |
 | M6 | Bindings: Python, Go, JavaScript/TypeScript (Node.js, Bun) | Planned |
 | M7 | Developer tools, written with Erk | Planned |
 | M8 | Packaging, ABI 1.0 | Planned |
@@ -221,11 +252,12 @@ project gives no dates. Full roadmap: [roadmap.md](docs/plans/roadmap.md)
 ## Design philosophy
 
 - **A rule not enforced by CI does not exist.** Architectural rules (no
-  `unsafe` outside named crates, no I/O in the core, plain-data messages
-  between threads) are checked by guard scripts, each tried against a
-  deliberate violation.
+  `unsafe` outside named crates, no I/O in the core, no JavaScript engine,
+  plain-data messages between threads) are checked by guard scripts, each
+  tried against a deliberate violation.
 - **Tests, not eyes.** Rendering is checked by golden images and by
-  comparison with Chrome; a test must break when what it protects breaks.
+  comparison with Chrome; a test must break when what it protects breaks,
+  and every new test is tried against a mutation that breaks it.
 - **Measure before promising.** Size, memory and frame-time numbers come
   from measurements on a named machine, never from targets.
 - **A subset, not a dialect.** Erk leaves out parts of CSS, but what it
