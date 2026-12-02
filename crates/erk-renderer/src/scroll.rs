@@ -24,6 +24,7 @@
 //! box they are in.
 
 use std::collections::HashMap;
+use std::num::NonZeroU32;
 
 use erk_dom::{Document, NodeId};
 use erk_style::Styles;
@@ -63,15 +64,41 @@ pub(crate) struct Scope {
     reach: (f32, f32),
 }
 
+/// Where a box is: one for every arena slot, text nodes too, so it is
+/// kept to 16 bytes, and to 16 in an `Option` as well.
 #[derive(Clone, Copy)]
 struct Placed {
     /// The border box's corner, unscrolled.
     x: f32,
     y: f32,
-    /// The scope the box is painted in; `None` for a fixed box.
-    scope: Option<usize>,
+    /// The scope the box is painted in; none for a fixed box.
+    scope: ScopeIn,
     /// The scope its content is painted in: its own, if it opens one.
-    inner: Option<usize>,
+    inner: ScopeIn,
+}
+
+/// A scope's index, or none, in four bytes that never hold zero, which
+/// leaves `Option<Placed>` a value to mean "no box": the index plus two,
+/// and one for none.
+#[derive(Clone, Copy)]
+struct ScopeIn(NonZeroU32);
+
+impl ScopeIn {
+    fn new(scope: Option<usize>) -> Self {
+        let value = scope.map_or(1, |index| {
+            u32::try_from(index)
+                .ok()
+                .and_then(|index| index.checked_add(2))
+                .expect("fewer scopes than boxes, and fewer boxes than a u32 counts")
+        });
+        Self(NonZeroU32::new(value).expect("one or more"))
+    }
+
+    fn get(self) -> Option<usize> {
+        (self.0.get() - 1)
+            .checked_sub(1)
+            .map(|index| index as usize)
+    }
 }
 
 pub(crate) struct Scrolling {
@@ -194,7 +221,7 @@ impl Scrolling {
     /// container but the document.
     pub(crate) fn position(&self, id: NodeId) -> Option<(f32, f32)> {
         let placed = self.placed(id)?;
-        let shift = self.shift(placed.scope);
+        let shift = self.shift(placed.scope.get());
         Some((placed.x - shift.0, placed.y - shift.1))
     }
 
@@ -202,18 +229,18 @@ impl Scrolling {
     /// moved by its own scroll offset when it scrolls.
     pub(crate) fn content_origin(&self, id: NodeId) -> Option<(f32, f32)> {
         let placed = self.placed(id)?;
-        let shift = self.shift(placed.inner);
+        let shift = self.shift(placed.inner.get());
         Some((placed.x - shift.0, placed.y - shift.1))
     }
 
     /// The scope `id`'s box is painted in.
     pub(crate) fn scope(&self, id: NodeId) -> Option<usize> {
-        self.placed(id)?.scope
+        self.placed(id)?.scope.get()
     }
 
     /// The scope `id`'s content is painted in.
     pub(crate) fn inner_scope(&self, id: NodeId) -> Option<usize> {
-        self.placed(id)?.inner
+        self.placed(id)?.inner.get()
     }
 
     /// The viewport, in CSS pixels.
@@ -353,7 +380,12 @@ impl Walk<'_> {
             inner = Some(self.scrolling.scopes.len() - 1);
             active.extend(inner);
         }
-        self.scrolling.boxes[id.index() as usize] = Some(Placed { x, y, scope, inner });
+        self.scrolling.boxes[id.index() as usize] = Some(Placed {
+            x,
+            y,
+            scope: ScopeIn::new(scope),
+            inner: ScopeIn::new(inner),
+        });
 
         // Its text, its own or in anonymous boxes, is its content: as far as
         // the lines go.
@@ -446,4 +478,75 @@ fn line_field(doc: &Document, id: NodeId) -> bool {
         crate::layout::text_field(doc, id),
         None | Some(crate::layout::TextField::Area)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use erk_dom::local_name;
+    use erk_style::StyleEngine;
+
+    use super::*;
+    use crate::resources::Resources;
+    use crate::text::{EmbeddedFontMetrics, TextEngine};
+
+    #[test]
+    fn every_box_keeps_its_scopes_in_sixteen_bytes() {
+        // A box in the viewport, a fixed box in none, a scroller that opens
+        // the second scope and a nested one that opens the third, and the
+        // text in them, which has no box.
+        let html = "<body style='margin: 0'>\
+             <p id=flow>akış</p>\
+             <div id=fixed style='position: fixed; top: 0'>sabit</div>\
+             <div id=outer style='overflow: auto; height: 50px'>\
+               <div id=inner style='overflow: hidden; height: 20px'>\
+                 <p id=deep>derin</p>\
+               </div>\
+             </div>";
+        let doc = Document::parse_html(html);
+        let styles =
+            StyleEngine::with_font_metrics(400.0, 300.0, Arc::new(EmbeddedFontMetrics)).style(&doc);
+        let resources = Resources::default();
+        let layouts = crate::layout::layout(
+            &doc,
+            &styles,
+            &resources,
+            &mut TextEngine::with_fonts(resources.fonts()),
+            (400.0, 300.0),
+            None,
+        )
+        .0;
+        let scrolling = Scrolling::new(&doc, &styles, &layouts, (400.0, 300.0), &Offsets::new());
+
+        let mut found = HashMap::new();
+        let mut texts = Vec::new();
+        let mut stack = vec![doc.root()];
+        while let Some(id) = stack.pop() {
+            stack.extend(doc.children(id));
+            let node = doc.node(id).expect("a node the walk reached");
+            if node.as_text().is_some() {
+                texts.push(id);
+            }
+            if let Some(name) = node.as_element().and_then(|e| e.attr(&local_name!("id"))) {
+                found.insert(name.to_owned(), id);
+            }
+        }
+        let scopes = |name: &str| {
+            let id = found[name];
+            (scrolling.scope(id), scrolling.inner_scope(id))
+        };
+        assert_eq!(scopes("flow"), (Some(VIEWPORT), Some(VIEWPORT)));
+        assert_eq!(scopes("fixed"), (None, None));
+        assert_eq!(scopes("outer"), (Some(VIEWPORT), Some(1)));
+        assert_eq!(scopes("inner"), (Some(1), Some(2)));
+        assert_eq!(scopes("deep"), (Some(2), Some(2)));
+        assert_eq!(scrolling.scopes[2].parent, Some(1));
+        assert!(!texts.is_empty());
+        for text in texts {
+            assert_eq!(scrolling.position(text), None, "text has no box");
+        }
+        assert!(scrolling.position(found["flow"]).is_some());
+        assert!(size_of::<Option<Placed>>() <= 16);
+    }
 }
