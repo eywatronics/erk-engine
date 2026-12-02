@@ -248,4 +248,17 @@ mod tests {
         assert_eq!(size_of::<NodeId>(), 8);
         assert_eq!(size_of::<Option<NodeId>>(), 8);
     }
+
+    #[test]
+    fn a_document_s_slot_holds_an_element_s_name_and_no_more() {
+        // Every node takes a slot, text included: 120 bytes while a
+        // doctype's three strings, a processing instruction's two and an
+        // element's attributes and template contents sat in every one
+        // (M5.13).
+        assert!(
+            size_of::<Slot<crate::Node>>() <= 88,
+            "a slot is {} bytes",
+            size_of::<Slot<crate::Node>>()
+        );
+    }
 }

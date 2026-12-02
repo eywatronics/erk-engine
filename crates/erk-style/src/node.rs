@@ -514,7 +514,7 @@ impl<'a> TElement for ErkNode<'a> {
         F: FnMut(&style::LocalName),
     {
         if let Some(element) = self.element() {
-            for attr in &element.attrs {
+            for attr in element.attrs() {
                 callback(&GenericAtomIdent(attr.name.local.clone()));
             }
         }
@@ -740,7 +740,7 @@ fn presentational_hints(
     element: &erk_dom::ElementData,
     push: &mut impl FnMut(PropertyDeclaration),
 ) {
-    for attr in &element.attrs {
+    for attr in element.attrs() {
         let value = attr.value.as_str();
         if attr.name.local == local_name!("bgcolor")
             && let Some((r, g, b)) = parse_hex_color(value)

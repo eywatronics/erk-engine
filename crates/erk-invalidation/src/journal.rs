@@ -52,7 +52,7 @@ impl State {
             NodeData::Element(element) => (
                 None,
                 element
-                    .attrs
+                    .attrs()
                     .iter()
                     .map(|attr| (attr.name.local.to_string(), attr.value.clone()))
                     .collect(),

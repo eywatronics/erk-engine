@@ -188,7 +188,7 @@ impl Restyler {
                     element
                         .map(|element| {
                             element
-                                .attrs
+                                .attrs()
                                 .iter()
                                 .map(|attr| attribute(&attr.name.local, &attr.value))
                                 .collect()
