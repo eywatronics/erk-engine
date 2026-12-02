@@ -869,9 +869,12 @@ struct BoxData {
     parent: Option<u32>,
     /// When its box was built: the blocks its build went on to, each with
     /// its containing block. A box taken as it is goes on to them again.
-    pushed: Vec<(NodeId, NodeId)>,
-    /// Which box this is from frame to frame (M5.4).
-    key: Option<BoxKey>,
+    /// A boxed slice: most boxes push none, and a slice is 16 bytes, a
+    /// `Vec` 24 (M5.13).
+    pushed: Box<[(NodeId, NodeId)]>,
+    /// Which box this is from frame to frame (M5.4), without the shape
+    /// key an anonymous box's holds, which `shape_key` has: [`Self::key`].
+    kind: BoxKind,
     /// A paragraph's text as the result gives it, and the size of the
     /// content box it was made for: a box not laid out again whose content
     /// box has that size gives the same (M5.4). The text is placed from the
@@ -885,7 +888,51 @@ struct BoxData {
     /// compared with the next frame's must not have been reused.
     style_source: Option<StyleArc>,
     cache: BoxCache,
-    unrounded: Layout,
+    unrounded: Unrounded,
+}
+
+/// Of a box's unrounded layout, what is rounded into one Erk reads: where
+/// it is, its size, border, padding and margin. Taffy writes the rest too
+/// (its order, its scrollbars, the overflow `content_size` measures, which
+/// `stylo_taffy` turns on), and only rounding reads them back; Erk reads
+/// none. Held whole it was 92 bytes in each box, 64 like this (M5.13).
+#[derive(Clone, Copy)]
+struct Unrounded {
+    location: Point<f32>,
+    size: Size<f32>,
+    border: taffy::Rect<f32>,
+    padding: taffy::Rect<f32>,
+    margin: taffy::Rect<f32>,
+}
+
+impl Unrounded {
+    fn of(layout: &Layout) -> Self {
+        Self {
+            location: layout.location,
+            size: layout.size,
+            border: layout.border,
+            padding: layout.padding,
+            margin: layout.margin,
+        }
+    }
+
+    /// The layout Taffy rounds: what it wrote and is kept, the rest empty.
+    fn layout(&self) -> Layout {
+        Layout {
+            location: self.location,
+            size: self.size,
+            border: self.border,
+            padding: self.padding,
+            margin: self.margin,
+            ..Layout::new()
+        }
+    }
+}
+
+impl Default for Unrounded {
+    fn default() -> Self {
+        Self::of(&Layout::new())
+    }
 }
 
 /// The fields of a box few boxes have, held apart: on B16's page of
@@ -1006,6 +1053,35 @@ enum BoxKey {
     Element,
     Anonymous(u64, ShapeKey),
     Placeholder(u64),
+}
+
+/// What a box holds of its [`BoxKey`]: an anonymous box's shape key is its
+/// `shape_key`, held once. The key held whole was 32 bytes in each box,
+/// this 16 (M5.13).
+#[derive(Clone, Copy, Default)]
+enum BoxKind {
+    /// No key yet: a box not in the tree, or not built this frame.
+    #[default]
+    Unkeyed,
+    Element,
+    /// An anonymous paragraph box, by its block.
+    Anonymous(u64),
+    /// An absolutely positioned element's placeholder, by the element.
+    Placeholder(u64),
+}
+
+impl BoxData {
+    /// Which box this is from frame to frame.
+    fn key(&self) -> Option<BoxKey> {
+        match self.kind {
+            BoxKind::Unkeyed => None,
+            BoxKind::Element => Some(BoxKey::Element),
+            BoxKind::Anonymous(block) => {
+                self.shape_key.map(|shape| BoxKey::Anonymous(block, shape))
+            }
+            BoxKind::Placeholder(element) => Some(BoxKey::Placeholder(element)),
+        }
+    }
 }
 
 /// The layout tree of the last frame that was laid out, kept for the next
@@ -1260,7 +1336,7 @@ impl<'a> Builder<'a> {
             if self.builds(parent) {
                 let before = self.stack.len();
                 let found = self.build(parent, outer_container);
-                let pushed = self.stack[before..].to_vec();
+                let pushed = Box::from(&self.stack[before..]);
                 let node = &mut self.nodes[parent.index() as usize];
                 node.pushed = pushed;
                 // Built from nothing above: a box finding none holds none.
@@ -1276,8 +1352,7 @@ impl<'a> Builder<'a> {
                         self.give(element, container);
                     }
                 }
-                let pushed = self.nodes[at].pushed.clone();
-                self.stack.extend(pushed);
+                self.stack.extend(self.nodes[at].pushed.iter().copied());
             }
         }
         self.finish_built(resources);
@@ -1566,7 +1641,7 @@ impl<'a> Builder<'a> {
                                 ..Style::DEFAULT
                             }
                             .into(),
-                            key: Some(BoxKey::Placeholder(child.to_bits())),
+                            kind: BoxKind::Placeholder(child.to_bits()),
                             ..BoxData::default()
                         }));
                         self.write(child).rare_mut().static_position =
@@ -1675,10 +1750,7 @@ impl<'a> Builder<'a> {
             }
             .into(),
             shape_key: Some(shape_key(parent, &paragraph)),
-            key: Some(BoxKey::Anonymous(
-                parent.to_bits(),
-                shape_key(parent, &paragraph),
-            )),
+            kind: BoxKind::Anonymous(parent.to_bits()),
             paragraph: Some(Arc::new(paragraph)),
             anonymous_parent: Some(parent.index()),
             ..BoxData::default()
@@ -1748,7 +1820,7 @@ impl<'a> Builder<'a> {
                 continue;
             }
             if let Some(id) = self.nodes[index].element.filter(|_| index < self.slots) {
-                self.nodes[index].key = Some(BoxKey::Element);
+                self.nodes[index].kind = BoxKind::Element;
                 self.nodes[index].style_source = styles.computed(id);
                 if is_replaced(doc, id) {
                     self.replace(id, resources);
@@ -1852,7 +1924,7 @@ impl<'a> Builder<'a> {
             for child in &old.children {
                 let child = usize::from(*child);
                 if child >= self.slots
-                    && let Some(key) = self.nodes[child].key
+                    && let Some(key) = self.nodes[child].key()
                 {
                     by_key.insert(key, child);
                 }
@@ -1865,7 +1937,7 @@ impl<'a> Builder<'a> {
             if index < first_new {
                 Some(index)
             } else {
-                nodes[index].key.and_then(|key| by_key.get(&key).copied())
+                nodes[index].key().and_then(|key| by_key.get(&key).copied())
             }
         };
         let rebuilt: Vec<usize> = (0..self.nodes.len())
@@ -2933,7 +3005,7 @@ impl LayoutPartialTree for LayoutTree<'_> {
     }
 
     fn set_unrounded_layout(&mut self, id: taffy::NodeId, layout: &Layout) {
-        self.node_mut(id).unrounded = *layout;
+        self.node_mut(id).unrounded = Unrounded::of(layout);
     }
 
     fn compute_child_layout(&mut self, id: taffy::NodeId, inputs: LayoutInput) -> LayoutOutput {
@@ -3027,7 +3099,7 @@ impl LayoutGridContainer for LayoutTree<'_> {
 
 impl RoundTree for LayoutTree<'_> {
     fn get_unrounded_layout(&self, id: taffy::NodeId) -> Layout {
-        self.node(id).unrounded
+        self.node(id).unrounded.layout()
     }
 
     fn set_final_layout(&mut self, id: taffy::NodeId, layout: &Layout) {
