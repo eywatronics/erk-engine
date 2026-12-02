@@ -107,7 +107,7 @@ fn attributes_are_set_replaced_and_removed() {
         doc.node(p)
             .and_then(|node| node.as_element())
             .unwrap()
-            .attrs
+            .attrs()
             .iter()
             .map(|attr| (attr.name.local.to_string(), attr.value.clone()))
             .collect()

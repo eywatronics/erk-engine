@@ -167,3 +167,33 @@ fn documents_are_parsed_as_with_scripting_disabled() {
         r#"body(p("a"),script("document.title = 'x'"),p("kaldı"))"#
     );
 }
+
+#[test]
+fn the_doctype_and_an_integration_point_are_kept() {
+    // The doctype is boxed, and an annotation-xml's integration point is
+    // held apart from the element, as few have one (M5.13).
+    let doc = Document::parse_html(
+        "<!DOCTYPE html PUBLIC 'kamu' 'sistem'><body>\
+         <math><annotation-xml encoding='text/html'><div>iç</div></annotation-xml></math>\
+         <math><annotation-xml><div>dış</div></annotation-xml></math>",
+    );
+    let first = doc.children(doc.root()).next().unwrap();
+    let NodeData::Doctype(doctype) = &doc.node(first).unwrap().data else {
+        panic!("the first node is the doctype");
+    };
+    assert_eq!(
+        (
+            doctype.name.as_str(),
+            doctype.public_id.as_str(),
+            doctype.system_id.as_str()
+        ),
+        ("html", "kamu", "sistem")
+    );
+    // A `div` stays in an integration point, and leaves math elsewhere.
+    let root = tree(&doc, doc.root());
+    let start = root.find("body").unwrap();
+    assert_eq!(
+        &root[start..root.len() - 2],
+        r#"body(math(annotation-xml(div("iç"))),math(annotation-xml),div("dış"))"#
+    );
+}

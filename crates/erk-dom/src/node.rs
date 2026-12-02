@@ -65,51 +65,110 @@ impl Node {
 // Text is stored as String rather than html5ever's StrTendril: tendrils are
 // not Send, and Stylo's parallel traversal needs a DOM it can share across
 // threads.
+//
+// Every node is one arena slot, text included, so a slot is as large as the
+// largest of these. A document has one doctype and seldom a processing
+// instruction: they are boxed, and an element is its name and one box
+// (M5.13).
 pub enum NodeData {
     Document,
     DocumentFragment,
-    Doctype {
-        name: String,
-        public_id: String,
-        system_id: String,
-    },
+    Doctype(Box<Doctype>),
     Element(ElementData),
     Text(String),
     Comment(String),
-    ProcessingInstruction {
-        target: String,
-        data: String,
-    },
+    ProcessingInstruction(Box<ProcessingInstruction>),
+}
+
+pub struct Doctype {
+    pub name: String,
+    pub public_id: String,
+    pub system_id: String,
+}
+
+pub struct ProcessingInstruction {
+    pub target: String,
+    pub data: String,
 }
 
 pub struct ElementData {
     pub name: QualName,
-    pub attrs: Vec<Attribute>,
+    /// Its attributes and what few elements have, in one box: `None` for an
+    /// element with neither. Inline they took 32 bytes of every arena slot,
+    /// text included, and left the node's kind no spare value to be told by:
+    /// a slot was 120 bytes, 88 like this (M5.13).
+    extra: Option<Box<ElementExtra>>,
+}
+
+#[derive(Default)]
+struct ElementExtra {
+    attrs: Vec<Attribute>,
     /// The document fragment holding a `<template>`'s contents.
-    pub(crate) template_contents: Option<NodeId>,
-    pub(crate) mathml_annotation_xml_integration_point: bool,
+    template_contents: Option<NodeId>,
+    mathml_annotation_xml_integration_point: bool,
 }
 
 impl ElementData {
     pub(crate) fn new(name: QualName, attrs: Vec<Attribute>) -> Self {
-        Self {
-            name,
-            attrs,
-            template_contents: None,
-            mathml_annotation_xml_integration_point: false,
+        let extra = (!attrs.is_empty()).then(|| {
+            Box::new(ElementExtra {
+                attrs,
+                ..ElementExtra::default()
+            })
+        });
+        Self { name, extra }
+    }
+
+    fn extra_mut(&mut self) -> &mut ElementExtra {
+        self.extra.get_or_insert_with(Box::default)
+    }
+
+    /// Its attributes, in the order they were set.
+    pub fn attrs(&self) -> &[Attribute] {
+        self.extra.as_deref().map_or(&[], |extra| &extra.attrs)
+    }
+
+    pub(crate) fn attrs_mut(&mut self) -> &mut Vec<Attribute> {
+        &mut self.extra_mut().attrs
+    }
+
+    /// Give back the box when it no longer holds anything.
+    pub(crate) fn tidy(&mut self) {
+        if self.extra.as_deref().is_some_and(|extra| {
+            extra.attrs.is_empty()
+                && extra.template_contents.is_none()
+                && !extra.mathml_annotation_xml_integration_point
+        }) {
+            self.extra = None;
         }
+    }
+
+    pub(crate) fn set_template_contents(&mut self, contents: NodeId) {
+        self.extra_mut().template_contents = Some(contents);
+    }
+
+    pub(crate) fn set_mathml_annotation_xml_integration_point(&mut self) {
+        self.extra_mut().mathml_annotation_xml_integration_point = true;
+    }
+
+    pub(crate) fn is_mathml_annotation_xml_integration_point(&self) -> bool {
+        self.extra
+            .as_deref()
+            .is_some_and(|extra| extra.mathml_annotation_xml_integration_point)
     }
 
     /// The value of an attribute in no namespace, such as `id` or `class`.
     pub fn attr(&self, local: &LocalName) -> Option<&str> {
-        self.attrs
+        self.attrs()
             .iter()
             .find(|attr| attr.name.ns == ns!() && attr.name.local == *local)
             .map(|attr| attr.value.as_str())
     }
 
     pub fn template_contents(&self) -> Option<NodeId> {
-        self.template_contents
+        self.extra
+            .as_deref()
+            .and_then(|extra| extra.template_contents)
     }
 }
 
@@ -124,5 +183,48 @@ impl From<html5ever::Attribute> for Attribute {
             name: attr.name,
             value: attr.value.to_string(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Document;
+
+    #[test]
+    fn an_element_boxes_only_what_it_has() {
+        let mut doc = Document::parse_html("<p>yalın</p><p id=a class=b>nitelikli</p>");
+        let html = doc.children(doc.root()).last().unwrap();
+        let body = doc.children(html).last().unwrap();
+        let mut ps = doc.children(body);
+        let (bare, attributed) = (ps.next().unwrap(), ps.next().unwrap());
+        let boxed = |doc: &Document, id| {
+            doc.node(id)
+                .and_then(|node| node.as_element())
+                .unwrap()
+                .extra
+                .is_some()
+        };
+        assert!(!boxed(&doc, bare), "an element with no attributes");
+        assert!(boxed(&doc, attributed));
+
+        // Its last attribute gone, the box goes; a new one brings it back.
+        doc.remove_attr(attributed, "id").unwrap();
+        assert!(boxed(&doc, attributed), "one attribute is left");
+        doc.remove_attr(attributed, "class").unwrap();
+        assert!(!boxed(&doc, attributed));
+        doc.set_attr(bare, "title", "başlık").unwrap();
+        assert!(boxed(&doc, bare));
+        assert_eq!(
+            doc.node(bare).unwrap().as_element().unwrap().attrs()[0].value,
+            "başlık"
+        );
+
+        // A template keeps its box for its contents with no attributes.
+        let template = doc.create_element("template").unwrap();
+        doc.set_attr(template, "lang", "tr").unwrap();
+        doc.remove_attr(template, "lang").unwrap();
+        assert!(boxed(&doc, template), "its contents are in the box");
+        let element = doc.node(template).unwrap().as_element().unwrap();
+        assert!(element.template_contents().is_some());
     }
 }

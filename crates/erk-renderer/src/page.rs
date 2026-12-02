@@ -2252,7 +2252,7 @@ impl Page {
             .and_then(|node| node.as_element())
             .map(|element| {
                 element
-                    .attrs
+                    .attrs()
                     .iter()
                     .map(|attr| (attr.name.local.to_string(), attr.value.clone()))
                     .collect()

@@ -5,7 +5,7 @@ use html5ever::tendril::{StrTendril, TendrilSink};
 use html5ever::tree_builder::{ElementFlags, NodeOrText, QuirksMode, TreeBuilderOpts, TreeSink};
 use html5ever::{Attribute as HtmlAttribute, ParseOpts, QualName, parse_document};
 
-use crate::{Document, ElementData, NodeData, NodeId};
+use crate::{Doctype, Document, ElementData, NodeData, NodeId, ProcessingInstruction};
 
 /// How documents are parsed: as a browser with scripting disabled does
 /// (HTML §13.2.4.1), because Erk never runs scripts (p1-embedded §3.3).
@@ -111,10 +111,12 @@ impl TreeSink for Sink {
     ) -> NodeId {
         let mut doc = self.doc.borrow_mut();
         let mut element = ElementData::new(name, attrs.into_iter().map(Into::into).collect());
-        element.mathml_annotation_xml_integration_point =
-            flags.mathml_annotation_xml_integration_point;
+        if flags.mathml_annotation_xml_integration_point {
+            element.set_mathml_annotation_xml_integration_point();
+        }
         if flags.template {
-            element.template_contents = Some(doc.create(NodeData::DocumentFragment));
+            let contents = doc.create(NodeData::DocumentFragment);
+            element.set_template_contents(contents);
         }
         doc.create(NodeData::Element(element))
     }
@@ -128,10 +130,12 @@ impl TreeSink for Sink {
     fn create_pi(&self, target: StrTendril, data: StrTendril) -> NodeId {
         self.doc
             .borrow_mut()
-            .create(NodeData::ProcessingInstruction {
-                target: target.to_string(),
-                data: data.to_string(),
-            })
+            .create(NodeData::ProcessingInstruction(Box::new(
+                ProcessingInstruction {
+                    target: target.to_string(),
+                    data: data.to_string(),
+                },
+            )))
     }
 
     fn append(&self, parent: &NodeId, child: NodeOrText<NodeId>) {
@@ -169,11 +173,11 @@ impl TreeSink for Sink {
         system_id: StrTendril,
     ) {
         let mut doc = self.doc.borrow_mut();
-        let doctype = doc.create(NodeData::Doctype {
+        let doctype = doc.create(NodeData::Doctype(Box::new(Doctype {
             name: name.to_string(),
             public_id: public_id.to_string(),
             system_id: system_id.to_string(),
-        });
+        })));
         let root = doc.root();
         doc.append(root, doctype);
     }
@@ -183,7 +187,7 @@ impl TreeSink for Sink {
             .borrow()
             .get(*target)
             .as_element()
-            .and_then(|element| element.template_contents)
+            .and_then(|element| element.template_contents())
             .expect("get_template_contents called on a non-template element")
     }
 
@@ -221,11 +225,11 @@ impl TreeSink for Sink {
         };
         for attr in attrs {
             if !element
-                .attrs
+                .attrs()
                 .iter()
                 .any(|existing| existing.name == attr.name)
             {
-                element.attrs.push(attr.into());
+                element.attrs_mut().push(attr.into());
             }
         }
     }
@@ -246,7 +250,7 @@ impl TreeSink for Sink {
             .borrow()
             .get(*handle)
             .as_element()
-            .is_some_and(|element| element.mathml_annotation_xml_integration_point)
+            .is_some_and(|element| element.is_mathml_annotation_xml_integration_point())
     }
 }
 

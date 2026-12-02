@@ -138,7 +138,8 @@ impl Document {
         let template = name.local == local_name!("template");
         let mut element = ElementData::new(name, Vec::new());
         if template {
-            element.template_contents = Some(self.create(NodeData::DocumentFragment));
+            let contents = self.create(NodeData::DocumentFragment);
+            element.set_template_contents(contents);
         }
         Ok(self.create(NodeData::Element(element)))
     }
@@ -208,12 +209,12 @@ impl Document {
         let element = self.element_mut(id)?;
         let local = LocalName::from(name.to_ascii_lowercase());
         match element
-            .attrs
+            .attrs_mut()
             .iter_mut()
             .find(|attr| attr.name.ns == ns!() && attr.name.local == local)
         {
             Some(attr) => value.clone_into(&mut attr.value),
-            None => element.attrs.push(Attribute {
+            None => element.attrs_mut().push(Attribute {
                 name: QualName::new(None, ns!(), local),
                 value: value.to_owned(),
             }),
@@ -225,11 +226,14 @@ impl Document {
     pub fn remove_attr(&mut self, id: NodeId, name: &str) -> Result<bool, MutationError> {
         let element = self.element_mut(id)?;
         let local = LocalName::from(name.to_ascii_lowercase());
-        let before = element.attrs.len();
-        element
-            .attrs
-            .retain(|attr| !(attr.name.ns == ns!() && attr.name.local == local));
-        Ok(element.attrs.len() != before)
+        let before = element.attrs().len();
+        if before > 0 {
+            element
+                .attrs_mut()
+                .retain(|attr| !(attr.name.ns == ns!() && attr.name.local == local));
+            element.tidy();
+        }
+        Ok(element.attrs().len() != before)
     }
 
     fn element_mut(&mut self, id: NodeId) -> Result<&mut ElementData, MutationError> {
@@ -282,7 +286,7 @@ impl Document {
                 child = self.nodes.get(id).and_then(|node| node.next_sibling);
             }
             if let NodeData::Element(element) = removed.data {
-                stack.extend(element.template_contents);
+                stack.extend(element.template_contents());
             }
         }
         true
