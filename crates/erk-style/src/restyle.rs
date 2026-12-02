@@ -219,7 +219,7 @@ impl Restyler {
             }
         }
         for opaque in frame.snapshots.keys() {
-            self.slots[opaque.0].has_snapshot = true;
+            self.slots[opaque.0].set_has_snapshot();
         }
         for id in frame.reach {
             mark_ancestors(doc, &self.slots, id);
@@ -299,7 +299,10 @@ impl Restyler {
             present[at] = true;
             let slot = &mut self.slots[at];
             slot.start_frame();
-            let element = doc.node(id).and_then(|node| node.as_element());
+            let Some(node) = doc.node(id) else {
+                continue;
+            };
+            let element = node.as_element();
             let fresh = slot.owner != Some(id);
             if fresh && slot.owner.is_some() {
                 gone[at] = true;
@@ -309,12 +312,12 @@ impl Restyler {
                     // What it holds is another node's.
                     self.computed[at] = None;
                 }
-                *slot = Slot::new(id);
+                *slot = Slot::new(id, node);
                 slot.parent = parent;
                 slot.outside = !inside;
                 if let Some(element) = element {
                     slot.read_attributes(element, &self.engine.url, &self.engine.guard);
-                    slot.state = states[at];
+                    slot.set_state(states[at]);
                     if inside {
                         frame.reach.push(id);
                     }
@@ -331,9 +334,9 @@ impl Restyler {
                 frame.hints.push((id, RestyleHint::restyle_subtree()));
                 frame.moved.push(id);
             }
-            if slot.state != states[at] {
-                frame.snapshot(id).state = Some(slot.state);
-                slot.state = states[at];
+            if slot.state() != states[at] {
+                frame.snapshot(id).state = Some(slot.state());
+                slot.set_state(states[at]);
             }
         }
         for (at, slot) in self.slots.iter_mut().enumerate() {
@@ -521,4 +524,65 @@ fn invalidation(old: Option<&ComputedValues>, new: Option<&ComputedValues>) -> I
         bits |= Invalidation::TEXT_SHAPE;
     }
     bits
+}
+
+#[cfg(test)]
+mod tests {
+    use erk_dom::{Document, NodeData, local_name};
+    use erk_invalidation::journal::Changes;
+
+    use super::Restyler;
+    use crate::side::{Slot, fresh_slots};
+    use crate::{Interaction, StyleEngine, states};
+
+    /// Text and comments, two of every three nodes on a page of cards, keep
+    /// no element state; elements, and the document their flags reach, do.
+    /// A full style's slots and a restyler's are made alike.
+    #[test]
+    fn only_elements_and_the_document_keep_element_state() {
+        let doc = Document::parse_html(
+            "<p id=a style='color: red'>bir <b>iki</b> üç</p><!-- yok --><p>dört</p>",
+        );
+        let interaction = Interaction::default();
+        let mut restyler = Restyler::new(StyleEngine::new(800.0, 600.0));
+        let changes = Changes {
+            everything: true,
+            ..Changes::default()
+        };
+        let styles = restyler.restyle(&doc, &interaction, &changes);
+        let engine = &restyler.engine;
+        let fresh = fresh_slots(
+            &doc,
+            &engine.url,
+            &engine.guard,
+            &states(&doc, &interaction),
+        );
+        let (mut text, mut others) = (0, 0);
+        let mut stack = vec![doc.root()];
+        while let Some(id) = stack.pop() {
+            stack.extend(doc.children(id));
+            let node = doc.node(id).expect("in the document");
+            let keeps = matches!(node.data, NodeData::Element(_) | NodeData::Document);
+            match node.data {
+                NodeData::Text(_) | NodeData::Comment(_) => text += 1,
+                _ => others += 1,
+            }
+            for slots in [&restyler.slots, &fresh] {
+                let slot = &slots[id.index() as usize];
+                assert_eq!(slot.keeps_element(), keeps, "{id:?}");
+                assert_eq!(slot.owner, Some(id));
+            }
+            if node
+                .as_element()
+                .is_some_and(|element| element.attr(&local_name!("id")) == Some("a"))
+            {
+                let slot = &restyler.slots[id.index() as usize];
+                assert_eq!(slot.id_attr().map(|atom| &**atom), Some("a"));
+                assert!(slot.style_attribute().is_some());
+                assert!(styles.computed(id).is_some());
+            }
+        }
+        assert_eq!((text, others), (5, 7));
+        assert!(size_of::<Slot>() <= 32, "{}", size_of::<Slot>());
+    }
 }
