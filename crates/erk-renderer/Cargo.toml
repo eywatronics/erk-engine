@@ -57,6 +57,9 @@ vello_hybrid = { version = "=0.2.0", optional = true }
 wgpu = { version = "=29.0.3", optional = true }
 # For the image ids vello_hybrid hands out; the version both vellos use.
 vello_common = { version = "=0.2.0", optional = true }
+# A paragraph's lists, eight bytes each and nothing allocated while empty
+# (M5.13). MIT OR Apache-2.0; the version Stylo uses, already in the tree.
+thin-vec = "=0.2.20"
 
 [features]
 gpu = ["dep:vello_hybrid", "dep:wgpu", "dep:vello_common"]
