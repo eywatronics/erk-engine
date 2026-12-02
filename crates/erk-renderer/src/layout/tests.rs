@@ -1557,6 +1557,92 @@ fn only_the_boxes_that_have_rare_fields_hold_them() {
 }
 
 #[test]
+fn a_box_holds_its_key_and_unrounded_layout_in_less_room() {
+    // Two anonymous paragraph boxes in one block, one in another, and an
+    // absolutely positioned element's placeholder.
+    let (_, state) = tree_of(
+        "<body><div>bir<div>iki</div>üç</div><div>dört<p>beş</p></div>\
+         <div style='position: relative'><p>altı</p>\
+         <span style='position: absolute; display: block'>yedi</span></div></body>",
+    );
+    let (mut anonymous, mut placeholders, mut elements) = (Vec::new(), 0, 0);
+    for node in &state.nodes {
+        match (node.kind, node.key()) {
+            (super::BoxKind::Anonymous(block), key) => {
+                let shape = node.shape_key.expect("an anonymous box's shape key");
+                assert_eq!(key, Some(super::BoxKey::Anonymous(block, shape)));
+                anonymous.push(key);
+            }
+            (super::BoxKind::Placeholder(element), key) => {
+                assert_eq!(key, Some(super::BoxKey::Placeholder(element)));
+                placeholders += 1;
+            }
+            (super::BoxKind::Element, key) => {
+                assert_eq!(key, Some(super::BoxKey::Element));
+                elements += 1;
+            }
+            (super::BoxKind::Unkeyed, key) => assert_eq!(key, None),
+        }
+    }
+    assert!(anonymous.len() >= 3, "{} anonymous boxes", anonymous.len());
+    assert_eq!(placeholders, 1);
+    assert!(elements >= 6, "{elements} element boxes");
+    // Each anonymous box is told apart by its block and its text.
+    let distinct: std::collections::HashSet<_> = anonymous.iter().collect();
+    assert_eq!(distinct.len(), anonymous.len());
+
+    // What Taffy rounds is what it wrote, but for what Erk never reads.
+    let side = |base: f32| taffy::Rect {
+        left: base,
+        right: base + 1.0,
+        top: base + 2.0,
+        bottom: base + 3.0,
+    };
+    let written = Layout {
+        order: 7,
+        location: taffy::Point { x: 1.5, y: 2.25 },
+        size: taffy::Size {
+            width: 30.75,
+            height: 40.5,
+        },
+        scrollbar_size: taffy::Size {
+            width: 9.0,
+            height: 9.0,
+        },
+        border: side(1.0),
+        padding: side(5.0),
+        margin: side(9.0),
+        ..Layout::new()
+    };
+    let read = super::Unrounded::of(&written).layout();
+    assert_eq!(
+        (
+            read.location,
+            read.size,
+            read.border,
+            read.padding,
+            read.margin
+        ),
+        (
+            written.location,
+            written.size,
+            written.border,
+            written.padding,
+            written.margin
+        )
+    );
+    assert_eq!((read.order, read.scrollbar_size), (0, taffy::Size::ZERO));
+
+    // 408 bytes with the whole unrounded layout, the whole key and a `Vec`
+    // of the blocks it pushed.
+    assert!(
+        size_of::<super::BoxData>() <= 352,
+        "a box is {} bytes",
+        size_of::<super::BoxData>()
+    );
+}
+
+#[test]
 fn room_made_for_the_arena_holds_no_box() {
     // The arena outgrew the room kept: the anonymous boxes move up, and
     // the slots between stay empty; the boxes keep naming their children.

@@ -1654,3 +1654,17 @@ Yirmi birinci PR: kaydırma tablosunda kapsamlar dört bayt.
 | Karşılaştırma | `erk-10000.html` GPU kapalı: Erk 139,0 MB, Electron 175,2 (%79). DX12: 258,3 / 192,3 (%134). `m2-demo.html` kapalı %28, DX12 %134. Çıta (%50) tutmuyor |
 | Mutasyonlar | 4 mutasyonun 4'ü yeni testle yakalandı: okumanın iki kaydırmayı unutması, kapsamsızın görünüm alanı olarak yazılması, içeriğin kapsamı yerine kutununkinin yazılması, kapsamın boş değerini kaybetmesi (`u32`, 20 bayt; boyut sınırı) |
 | Kalan | Parley 27,9 MB (yapısal), `BoxData` 12,2 MB, DOM arenası 10,8 MB (her yuva 120 bayt, metin düğümleri dahil), `Arc<Paragraph>` 6,1 MB, `LaidOut` 4,1 MB. DX12'de Erk'in özel baytlarının çoğu sürücünün; GPU kapalı oran %79 |
+
+Yirmi ikinci PR: kutu yalnızca okunanı tutuyor.
+
+| Konu | Not |
+|---|---|
+| Bulgu | `BoxData` 408 bayt, kartlı sayfada 30 004 kutu, 12,2 MB. Üç alan okunmayanı da tutuyordu: yuvarlanmamış `Layout` 92 bayt (sırası, kaydırma çubukları ve `content_size`'ın taşma dikdörtgeni yalnızca yuvarlamaya geri okunuyor, Erk hiçbirini okumuyor), `Option<BoxKey>` 32 bayt (anonim kutunun şekil anahtarı `shape_key`'de zaten duruyor), `pushed` 24 baytlık bir `Vec` (kutuların çoğu hiçbir şey itmiyor) |
+| Değişiklik | Yuvarlanmamış düzen `Unrounded`: konum, boyut, kenarlık, dolgu, kenar boşluğu, 64 bayt. Taffy `get_unrounded_layout`'ta değer istiyor; gerisi boş bir `Layout`'la tamamlanıyor. Anahtar `BoxKind` (16 bayt): anonim kutu yalnızca bloğunu tutuyor, `key()` şekil anahtarını `shape_key`'den ekliyor. `pushed` kutulu dilim (16 bayt). `BoxData` 408 → 352 bayt |
+| Reddedilen | Taffy'nin `content_size` özelliğini kapatmak `Layout`'u ve önbellekteki `LayoutOutput`'u 16'şar bayt küçültürdü, ama `stylo_taffy` onu koşulsuz açıyor. Önbellekteki son düzenden taşma dikdörtgenini atmak 16 bayt daha kazandırırdı, ama önbellek o zaman Taffy'ninkinden farklı cevap verirdi; önbellek testi ikisini aynı cevaplara bağlıyor |
+| Muhafız | `a_box_holds_its_key_and_unrounded_layout_in_less_room`: anonim kutuların, yer tutucunun ve elemanların anahtarı eskisi gibi; anonim kutular birbirinden ayrılıyor; Taffy'nin yuvarladığı düzen yazdığı düzen (okunmayan alanlar boş); `BoxData` ≤ 352 bayt. Eski sınır (≤ 888) kaldırılmadı, bu daha sıkı |
+| Yığın (B16, kartlı sayfa) | 96,3 → 94,7 MB; kutular 12,24 → 10,56 MB; Erk'in yerleşimi 26,1 → 24,5 MB; canlı blok sayısı değişmedi (530 858) |
+| Süre (iki ikili bir kez derlenip sırayla koşularak, makine çok yüklü) | İlk on tur: B14 medyanı yenide 1225 ms, `main`'de 870; ilk iki turda ikisi de 1500 ms'nin üstündeydi. Yalnız B14 ile on iki tur yeniden: 916 / 938 ms, yeni 12 turun 5'ini kazandı. B1 ve B15 birlikte on iki tur: B1 23,1 / 23,8 ms, B15 10,6 / 10,9 ms (B15 kutulara dokunmuyor; bu makinede normalde ~6 ms). Açık bir gerileme yok |
+| Karşılaştırma | `erk-10000.html` GPU kapalı: Erk 133,2 MB, Electron 177,4 (%75). DX12: 265,5 / 217,5 (%122). `m2-demo.html` kapalı %27, DX12 %120. Çıta (%50) tutmuyor |
+| Mutasyonlar | 5 mutasyonun 5'i yeni testle yakalandı: anonim anahtarın bloğu unutması, anonim kutunun anahtarsız kalması, yuvarlamanın kenar boşluğunu okumaması, dolgunun tutulmaması, kutuya 8 bayt geri konması (boyut sınırı) |
+| Kalan | Parley 27,9 MB (yapısal), DOM arenası 10,8 MB (her yuva 120 bayt, metin düğümleri dahil), `BoxData` 10,6 MB (önbellek 120, yuvarlanmamış düzen 64), `Arc<Paragraph>` 6,1 MB, `LaidOut` 4,1 MB |
