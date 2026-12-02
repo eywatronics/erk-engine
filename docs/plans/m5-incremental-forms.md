@@ -1640,3 +1640,17 @@ Yirminci PR: stil yuvasında elemanın durumu yalnızca elemanlarda.
 | Karşılaştırma | `erk-10000.html` GPU kapalı: Erk 140,9 MB (#133'ün koşusunda 147,0), Electron 173,5 (%81; Electron'un kendi ölçümü bir önceki koşudan bu yana 200,2 → 173,5 oynadı). DX12: 257,9 / 186,3 (%138). `m2-demo.html` kapalı %27. Çıta (%50) tutmuyor |
 | Mutasyonlar | 4 mutasyonun 4'ü yeni testle yakalandı: her yuvanın kutu açması, belgenin kutusuz kalması, yuvaya 24 baytlık bir alanın geri konması (boyut sınırı), özniteliklerin okunmaması |
 | Kalan | Parley 27,9 MB (yapısal), `BoxData` 30 005 × 408 = 12,2 MB, DOM arenası 10,8 MB (her yuva 120 bayt, metin düğümleri dahil), `Arc<Paragraph>` 304 bayt × 20 001 = 6,1 MB, `LaidOut` 136 × 30 005 = 4,1 MB, kaydırma tablosu her arena yuvasına 40 bayt = 3,6 MB (`Option<usize>` kapsamlar, metin düğümleri dahil) |
+
+Yirmi birinci PR: kaydırma tablosunda kapsamlar dört bayt.
+
+| Konu | Not |
+|---|---|
+| Bulgu | `Scrolling::boxes` her arena yuvasına bir `Option<Placed>` veriyordu: iki `f32` köşe ve iki `Option<usize>` kapsam, 40 bayt; kartlı sayfada 90 022 yuva, 3,6 MB. Kutusu olmayan metin düğümleri de yuva tutuyor; kapsam sayısı kutu sayısını, kutu sayısı `u32`'yi geçemiyor |
+| Değişiklik | Kapsam `ScopeIn(NonZeroU32)`: dizin artı iki, kapsamsız (sabit kutu) için bir. Sıfır hiç kullanılmadığı için `Option<Placed>` "kutu yok"u o değerde tutuyor: `Placed` ve `Option<Placed>` 16 bayt. Dışarıya açılan `scope()`, `inner_scope()` yine `Option<usize>` döndürüyor; değişiklik yalnızca `scroll.rs`'te |
+| Reddedilen | Kutuları yalnızca kutusu olan düğümler için bir haritada tutmak metin düğümlerinin 60 000 × 16 baytını (~1 MB) da kurtarırdı, ama her kutunun her boyanışına bir karma araması koyardı. İki kapsamı `Option<NonZeroU32>` yapmak `Option<Placed>`'a dört bayt ekliyordu (20 bayt) |
+| Muhafız | `every_box_keeps_its_scopes_in_sixteen_bytes`: akıştaki kutu görünüm alanında, sabit kutu kapsamsız, iç içe iki kaydırıcının kutusu ve içeriği doğru kapsamda (1 ve 2), metin düğümlerinin kutusu yok; `Option<Placed>` ≤ 16 bayt |
+| Yığın (B16, kartlı sayfa) | 98,4 → 96,3 MB; kaydırma tablosu 3,60 → 1,44 MB (`Scrolling::new`'un tek bloğu), canlı blok sayısı değişmedi (530 858) |
+| Süre (iki ikili bir kez derlenip sırayla koşularak) | On tur: B1 medyanı 14,5 / 16,1 ms, B14 781 / 773 ms, B15 7,6 / 7,0 ms (paketlide üç turda ~10 ms'lik sıçrama). B15 yalnız on iki tur yeniden: medyan 6,16 / 6,22 ms, p95 medyanı 7,53 / 7,88 ms, paketli 12 turun 6'sını kazandı. Belgenin kaydırılması tabloyu yeniden kurmuyor; açık bir gerileme yok |
+| Karşılaştırma | `erk-10000.html` GPU kapalı: Erk 139,0 MB, Electron 175,2 (%79). DX12: 258,3 / 192,3 (%134). `m2-demo.html` kapalı %28, DX12 %134. Çıta (%50) tutmuyor |
+| Mutasyonlar | 4 mutasyonun 4'ü yeni testle yakalandı: okumanın iki kaydırmayı unutması, kapsamsızın görünüm alanı olarak yazılması, içeriğin kapsamı yerine kutununkinin yazılması, kapsamın boş değerini kaybetmesi (`u32`, 20 bayt; boyut sınırı) |
+| Kalan | Parley 27,9 MB (yapısal), `BoxData` 12,2 MB, DOM arenası 10,8 MB (her yuva 120 bayt, metin düğümleri dahil), `Arc<Paragraph>` 6,1 MB, `LaidOut` 4,1 MB. DX12'de Erk'in özel baytlarının çoğu sürücünün; GPU kapalı oran %79 |
