@@ -1147,6 +1147,7 @@ dependencies = [
  "skrifa",
  "stylo_taffy",
  "taffy",
+ "thin-vec",
  "vello_common",
  "vello_cpu",
  "vello_hybrid",

@@ -125,6 +125,30 @@ fn a_paragraph_s_text_is_held_once() {
     );
 }
 
+#[test]
+fn a_paragraph_holds_no_room_it_does_not_use() {
+    // A card's line: one text node, no styled range, no inline box,
+    // decoration, raised or relatively positioned element, no kept space.
+    let (doc, state) = tree_of("<div>bir kartın satırı, biraz uzunca</div>");
+    let div = all(&doc, &local_name!("div"))[0];
+    let held = state.nodes[div.index() as usize]
+        .paragraph
+        .as_ref()
+        .expect("a paragraph");
+    assert_eq!(held.text, "bir kartın satırı, biraz uzunca");
+    assert_eq!(held.text.capacity(), held.text.len(), "the text's room");
+    assert_eq!(held.sources.len(), 1);
+    assert_eq!(held.sources.capacity(), 1, "the sources' room");
+    // The lists it leaves empty hold nothing.
+    assert_eq!(held.list_rooms(), [0; 7]);
+    // 288 bytes with `Vec`s.
+    assert!(
+        size_of::<crate::text::Paragraph>() <= 160,
+        "a paragraph is {} bytes",
+        size_of::<crate::text::Paragraph>()
+    );
+}
+
 /// Elements with the given tag, in tree order.
 fn all(doc: &Document, tag: &LocalName) -> Vec<NodeId> {
     let mut found = Vec::new();
