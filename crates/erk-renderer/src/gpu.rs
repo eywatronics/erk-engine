@@ -210,6 +210,29 @@ fn device_descriptor(adapter: &wgpu::Limits) -> wgpu::DeviceDescriptor<'static> 
 /// images, many to a page, and costs 2 MB.
 const VIEW_BINDINGS: u32 = 65_536;
 
+/// Which adapter Erk draws with: none is asked for, so wgpu takes the
+/// backend's first, on DX12 the one DXGI lists first: Windows' default GPU,
+/// on a laptop with two the power-saving one, as for Chrome and Electron
+/// (whose GPU process drew through D3D11 on the integrated GPU). Windows'
+/// graphics settings can give an app the other.
+///
+/// `HighPerformance` took the discrete GPU. Measured on a laptop with an
+/// NVIDIA GTX 1650 and an Intel UHD (the shell's window on DX12, same run,
+/// 2026-12-08, M5.13), the process held 155.4 MB on a small page and
+/// 211.7 MB on a page of 10 000 cards there, 122.3 and 182.5 MB on the
+/// integrated GPU: most of DX12's share is the driver's, NVIDIA's larger.
+/// Painting a whole small page takes 12–14 ms there against 6–7 ms (both
+/// within a 60 Hz frame); the card page 4–6 ms against 4.
+fn adapter_options<'a, 'b>(
+    surface: Option<&'a wgpu::Surface<'b>>,
+) -> wgpu::RequestAdapterOptions<'a, 'b> {
+    wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::None,
+        compatible_surface: surface,
+        force_fallback_adapter: false,
+    }
+}
+
 /// The formats vello_hybrid writes as they are: its colours are already
 /// sRGB-encoded, so an `…Srgb` format would encode them twice.
 const FORMATS: [wgpu::TextureFormat; 2] = [
@@ -249,12 +272,8 @@ impl Gpu {
     pub(crate) fn for_surface(surface: WindowSurface) -> Result<Self, String> {
         caught(|| {
             let WindowSurface { instance, surface } = surface;
-            let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: Some(&surface),
-                force_fallback_adapter: false,
-            }))
-            .map_err(|error| format!("no adapter: {error}"))?;
+            let adapter = block_on(instance.request_adapter(&adapter_options(Some(&surface))))
+                .map_err(|error| format!("no adapter: {error}"))?;
             let capabilities = surface.get_capabilities(&adapter);
             let format = capabilities
                 .formats
@@ -292,12 +311,8 @@ impl Gpu {
             backends,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
-        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: None,
-            force_fallback_adapter: false,
-        }))
-        .map_err(|error| format!("no adapter: {error}"))?;
+        let adapter = block_on(instance.request_adapter(&adapter_options(None)))
+            .map_err(|error| format!("no adapter: {error}"))?;
         Self::new(
             &adapter,
             wgpu::TextureFormat::Rgba8Unorm,
@@ -700,6 +715,29 @@ mod tests {
             device_descriptor(&wgpu::Limits::default()).memory_hints,
             wgpu::MemoryHints::MemoryUsage
         ));
+    }
+
+    #[test]
+    fn the_system_chooses_the_adapter() {
+        // On a laptop with two GPUs the fast one held some 30 MB more in
+        // every window than the one Windows picks, which Electron uses too
+        // (M5.13). No preference takes the backend's first adapter.
+        let options = adapter_options(None);
+        assert_eq!(options.power_preference, wgpu::PowerPreference::None);
+        assert!(!options.force_fallback_adapter);
+        assert!(options.compatible_surface.is_none());
+        // Both the window's and the offscreen path ask through it. The
+        // needles are joined here so that this test's text is no match.
+        let source = include_str!("gpu.rs");
+        let asks = source.matches(&[".request_", "adapter("].concat()).count();
+        let through = source
+            .matches(&["request_adapter(&", "adapter_options("].concat())
+            .count();
+        assert_eq!((asks, through), (2, 2));
+        let literals = source
+            .matches(&["RequestAdapterOptions", " {"].concat())
+            .count();
+        assert_eq!(literals, 1, "only adapter_options spells them");
     }
 
     #[test]
