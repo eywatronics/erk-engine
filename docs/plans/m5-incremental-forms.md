@@ -557,6 +557,116 @@ B16'nın bulguları yürütme notlarında (M5.13). Sıra, ölçülen paya göre:
    Electron'un yarısı. Diyetin her adımından sonra yeniden koşar.
 8. **Bütçe muhafızı (M5.13-F).**
 
+#### Görünmeyen paragrafın metni (tasarım notu, 2026-12-03)
+
+Paragraf diyetinden (yirmi dördüncü PR) sonra kartlı sayfanın yığını 89,1
+MB. CPU yolunda çıta için (Electron 173,9 MB, Erk en çok ~87 MB özel
+bellek) yığının ~43 MB'a inmesi gerekiyor. Eleman başına yapılar (kutu,
+DOM, stil yuvaları, `LaidOut`, kaydırma tablosu) birkaç PR'da belki 10 MB
+daha verir; geriye tek büyük kalem kalıyor: paragrafların şekillenmiş
+metni.
+
+**Ölçüm (B16, `main` + paragraf diyeti; ayırma yerine göre).**
+
+| Ne | MB | Blok |
+|---|---:|---:|
+| Parley'in düzeni (kümeler, glifler, koşular, satırlar), `shape_kept` altında | 27,9 | 140 007 (paragraf başına 7) |
+| `Arc<InlineLayout>` (Parley'in `Layout` yapısı ve Erk'in satır kaydırmaları) | 7,4 | 20 002 |
+| Şekil önbelleğinin tablosu | 3,0 | 1 |
+
+800×600'de bir karede ~10 kart görünüyor, 20 001 paragrafın ~20'si. Display
+list görünümün çevresindeki bantla sınırlı (M5.6, `display::band`: görünüm
+ızgarasında iki görünüm boyu). Bu yüzden bu 35 MB'ın %99'u hiç boyanmayan
+paragraflara ait.
+
+**Paragrafın düzenini kim okuyor.**
+
+| Okuyan | Neyi | Banttan uzak paragrafta |
+|---|---|---|
+| Display list (`text_fragments`, `glyph_runs`, açılır işaret) | Satırlar, glifler | Okumuyor: bant dışı atlanıyor |
+| Kaydırma kapsamları (`scroll.rs`) | Yalnızca `width()` ve `height` | Özet yeter |
+| `ShapedText::new` (`decorations`, `band`) | Satırlar | Yapılırken bir kez, sonuç saklanıyor |
+| Satır içi blok ve esnek kutu taban çizgisi (`baseline`) | İlk ve son satırın taban çizgisi | Özet yeter |
+| Metin alanının imleci, seçimi, IME'si, `caret_scroll` (`page.rs`) | `Cursor`, `Selection` | Yalnızca alan: alanlar hiç uyutulmaz |
+| Seçim kutusunun açılır listesi (`picker.rs`) | `width()`, `height` | Özet yeter |
+| Şekil önbelleği (aynı içerik, başka genişlik) | Kırılmamış düzen | Uyuyan paragraf yeniden şekillenir |
+
+Belge metninde seçim yok (M7). Bugün imleci ve seçimi olan tek metin, metin
+alanlarının metni.
+
+**Seçenekler.**
+
+1. **Uyutmak (öneri).** Banttan uzak bir paragrafın `Arc<InlineLayout>`'u
+   bir özetle yer değiştirir: genişlik, yükseklik, satır sayısı, ilk ve son
+   satırın taban çizgisi, kırıldığı genişlik, `band`. Özet ~40 bayt, toplam
+   ~0,8 MB. Paragraf (`Arc<Paragraph>`), satır içi kutuların genişlikleri ve
+   renkler kalır; yeniden şekillendirmek için gereken her şey bunlar.
+   Kazanç ~35 MB yığın ve 160 bin blok: Windows yığınının blok başlıklarıyla
+   (~16 bayt) birlikte ~37 MB özel bellek.
+2. **Boyamaya yetecek sıkı bir kopya.** Glif kimliği ve konumu (~8 bayt);
+   Parley'in kümesi bırakılır. Kazanç ~20 MB, kaydırmada iş yok. Reddedildi:
+   metnin ikinci bir temsili (kalemlerden biri tam da ikisini teke
+   indirmekti), boyama yolunun yeniden yazımı. İmleç ve isabet yine
+   Parley'i ister, genişlik değişince yine yeniden şekillendirmek gerekir.
+3. **`content-visibility: auto`.** Chrome'un aynı soruna cevabı; yazar seçer,
+   `contain-intrinsic-size` tahmini boyutu verir. Ama Stylo 0.20'de bu
+   özellikler yalnızca Gecko kipinde (`longhands.toml`, `engine = "gecko"`),
+   servo kipine almak çatal ister (M5.13-E kararı). Ayrıca kullanmayan
+   sayfaya bir şey kazandırmaz; çıta en kötü senaryo için. Sonra bir ipucu
+   olarak gelebilir, uyutmanın yerine geçmez.
+4. **Parley'in kümesini küçültmek.** Üst akışın işi, Erk'in değil.
+
+**Uyutmanın maliyeti (ölçüm, bu makine, yayın derlemesi).** Kartlı sayfada
+bir karede 1 ve 40 açıklamanın metni değişince (geçici bir senaryo, commit'e
+girmedi) yerleşim 26,3 ms'den 28,0 ms'ye çıkıyor: paragraf başına ~44 µs.
+B14'te (açılış, 20 001 paragraf, yerleşim 871 ms) aynı oran. Bant her
+kaydığında görünüme yaklaşan ~40 paragraf uyanır: ~1,7 ms. B15 bugün
+medyan 8,7 ms ve neredeyse tamamı raster (8,6 ms). Kaydırma karesine 1,7
+ms eklemek bütçeyi (p95 < 8,3 ms) kendi başına deler.
+
+**Tasarım.**
+
+- **Üç bölge.** Bant (boyanan) ⊂ ılık bölge (bandın her yönünde bir görünüm
+  boyu daha) ⊂ uyanık kalma sınırı (iki görünüm boyu daha). Ilık bölgeye
+  giren uyanır, sınırın dışına çıkan uyur. Arada histerezis var: ileri
+  geri küçük kaydırma uyandırıp uyutmaz.
+- **Uyandırma kaydırma karesinde değil.** Ilık bölge bandın önünde.
+  Uyandırma, karenin raster'ı beklerken ya da boşta, kare başına bir
+  bütçeyle (ör. ≤ 1 ms, ~20 paragraf) yapılır. Bant uyuyan bir paragrafa
+  ulaşırsa (sıçrayan kaydırma, `scrollTo`) display list onu o karede
+  uyandırır. Bu doğru ama yavaş bir yedek, sayacı B15'te görünür.
+- **Hiç uyumayanlar.** Metin alanları, açık seçim kutusunun satırları,
+  imleç ya da kompozisyon olan her paragraf.
+- **Tepe.** Yığın tepesi işletim sistemine geri dönmüyor (B16: tepe 96,2,
+  son 89,1 MB). Açılışta 20 001 paragraf şekillenip sonra uyutulursa özel
+  bellek tepede kalabilir. Bu yüzden açılışta bant ve ılık bölge belli
+  olmadan önce, ölçülen her paragraf hemen uyutulur. Görünüme düşen ~40
+  paragraf ilk karede uyanır (~1,7 ms, açılışın 1 000 ms'si yanında).
+- **Genişlik değişince.** Bugün önbellekteki düzen yalnızca yeniden
+  kırılıyor. Uyuyan paragrafın yüksekliği için yeniden şekillenmesi
+  gerekir: pencere yeniden boyutlanırken kartlı sayfanın yerleşimi B14'ün
+  yerleşimine (871 ms) yaklaşabilir. Ölçülmeden karar yok. İlk PR, `erk`'in
+  ekransız uygulamasına boyut değişikliğini (motorda `Engine::resize` var,
+  ekransız API'de yok) ve onu ölçen bir B senaryosu getirir; bugünkü
+  yeniden kırmanın süresi o zaman bilinir.
+- **Doğruluk.** Uyku display list'i değiştirmez: banttaki her paragraf
+  uyanık. Kâhin (`verify_frame`) ve fuzz yorumlayıcısı bunu her karede
+  denetler. Yeni testler:
+  - Sayfanın baştan sona kaydırılması kâhine eşit.
+  - Uyuyan paragrafın özeti uyanığının ölçüleriyle aynı.
+  - Uyanık paragraf sayısı bantla sınırlı.
+  - B16'nın yığını eşiğin altında.
+
+**Beklenen sonuç ve kalan yol.** Yığın 89,1 → ~54 MB, özel bellek 133,6 →
+~97 MB: Electron'un ~%56'sı. Çıtaya ~10 MB daha gerekiyor: eleman başına
+yapılar ve ılık bölgenin boyu (ölçülerek). GPU yolunda bu not bir şey
+değiştirmez; DX12'nin süreç başına ~120 MB'lık sabit payı ayrı bir karar.
+
+**Sıra.** (1) Ekransız boyut değişikliği ve onu ölçen B senaryosu, bugünkü
+maliyetle. (2) Özet ve uyku/uyanma, ılık bölge olmadan: kaydırma maliyeti
+ölçülür. (3) Ilık bölge ve bütçeli uyandırma: B15 p95'i korunur. Her adım
+kendi PR'ı, her biri B16 ve Electron karşılaştırmasıyla.
+
 ### M5.14: Kabul
 
 - [ ] 10 bin düğümlü belgede metin alanına yazarken p95 hedefi tutuyor;
