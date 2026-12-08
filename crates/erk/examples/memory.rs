@@ -18,6 +18,10 @@
 //! code and, on the GPU path, the driver. dhat writes each page's profile to
 //! `target/dhat-<page>.json`, for its viewer.
 //!
+//! Each page also prints `B16 <page>-live <bytes>` and `B16 <page>-peak
+//! <bytes>`: the CI's `size` job checks them against
+//! `.github/memory-budget.txt` (`.github/scripts/check-memory-budget.sh`).
+//!
 //! An example, not engine code: it reads files, which the core never does.
 
 use std::collections::BTreeMap;
@@ -211,6 +215,11 @@ fn measure(name: &str, file: &str) {
     }
     let idle = heap();
     row("idle", &idle);
+    // What the budget guard reads (.github/memory-budget.txt): the live
+    // heap once idle and the peak, in bytes.
+    println!();
+    println!("B16 {name}-live {}", idle.curr_bytes);
+    println!("B16 {name}-peak {}", idle.max_bytes);
     println!(
         "\n{elements} elements; live heap per element {:.1} KB.",
         idle.curr_bytes as f64 / elements as f64 / 1024.0

@@ -263,8 +263,9 @@ jobs:
         run: bash .github/scripts/check-dom-rc-ban.sh
 
   # The release binary's size against the budget set from the M1.0
-  # measurement. Linux only: sizes differ per platform, and one budget that
-  # moves with every change is the point.
+  # measurement, and B16's heap against the budget set from the M5.13
+  # one. Linux only: both differ per platform, and one budget that moves
+  # with every change is the point.
   size:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -285,6 +286,16 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: bash .github/scripts/check-size-budget.sh target/release/erk "$BASE"
+
+      # B16 without line tables: the budget reads only the heap's totals,
+      # not where each allocation came from.
+      - name: B16's heap stays within its memory budget
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          cargo run --release --locked -p erk --example memory > target/b16.txt
+          cat target/b16.txt
+          bash .github/scripts/check-memory-budget.sh target/b16.txt "$BASE"
 
   # Every dependency's licence against the reviewed allow list in deny.toml.
   # Erk ships inside closed applications: nothing copyleft beyond the
