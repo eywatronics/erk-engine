@@ -535,6 +535,8 @@ impl App {
                 frame,
             } => {
                 raster.paint(prepared);
+                // While the raster paints.
+                self.cx.engine.warm();
                 while let Ok(done) = painted.recv_timeout(PAINT_PATIENCE) {
                     if let Painted::Frame(done) = done {
                         *frame = Some(done);
@@ -544,7 +546,10 @@ impl App {
                 }
                 panic!("the raster thread stopped");
             }
-            Output::Window(Some(raster)) => raster.paint(prepared),
+            Output::Window(Some(raster)) => {
+                raster.paint(prepared);
+                self.cx.engine.warm();
+            }
             Output::Window(None) => unreachable!("checked above"),
         }
     }

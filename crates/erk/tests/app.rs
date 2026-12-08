@@ -167,6 +167,34 @@ fn a_windowless_app_lays_out_again_at_its_new_size() {
 }
 
 #[test]
+fn a_windowless_app_warms_the_text_its_next_frames_scroll_into() {
+    // Far more paragraphs than wait awake for the first list: text away
+    // from the viewport sleeps (M5.13). The app wakes what lies just
+    // beyond the band while the raster paints, so a scroll of less than
+    // a viewport a frame shapes nothing in its frame.
+    let mut app = App::headless(Config {
+        width: 200,
+        height: 200,
+        system_fonts: false,
+        ..Config::default()
+    })
+    .unwrap();
+    let items: String = (0..800).map(|i| format!("<p>satır {i}</p>")).collect();
+    app.load_html(&format!("<body>{items}"));
+    app.tick(1);
+    for step in 0..40u64 {
+        app.input(Input::Wheel {
+            dx: 0.0,
+            dy: 150.0,
+            x: 100.0,
+            y: 100.0,
+        });
+        app.tick(2 + step);
+        assert_eq!(app.frame_stats().shaped, 0, "step {step}");
+    }
+}
+
+#[test]
 fn a_new_size_out_of_range_or_for_a_window_is_refused() {
     let mut app = App::headless(Config {
         width: 100,

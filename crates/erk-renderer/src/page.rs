@@ -219,6 +219,20 @@ thread_local! {
 /// layout: a frame that changes none of it and scrolls the document inside
 /// the band the list was made for only moves the list (p2-incremental
 /// §3.7.1).
+/// How far beyond the band, in viewports, sleeping text wakes between
+/// frames (M5.13): a scroll of up to a viewport a frame finds what it
+/// brings into the band awake.
+const WARM_ZONE: f32 = 1.0;
+
+/// How far beyond the band, in viewports, awake text stays awake: a
+/// scroll back and forth does not put the warm zone to sleep and wake it
+/// again.
+const AWAKE_LIMIT: f32 = 3.0;
+
+/// How many paragraphs wake between two frames, at most: ~25 µs each on
+/// the card page, under a millisecond in all, while the raster paints.
+const WARM_BUDGET: usize = 32;
+
 struct KeptList {
     scrolling: Scrolling,
     /// Where each box and what it holds may paint: a list for another
@@ -2303,6 +2317,35 @@ impl Page {
     /// The document node.
     pub(crate) fn root(&self) -> NodeId {
         self.doc.root()
+    }
+
+    /// Between frames (M5.13): wake a few of the sleeping paragraphs near
+    /// the band of the last list, nearest first, so that a scroll into
+    /// them does not shape them in its frame; put the awake ones far from
+    /// it to sleep. Returns how many woke.
+    pub(crate) fn warm(&mut self, resources: &Resources) -> usize {
+        let (Some(kept), Some(list)) = (&self.layout, &self.list) else {
+            return 0;
+        };
+        let Some(band) = list.content.band else {
+            return 0;
+        };
+        // A band is two viewports high.
+        let view = band.height / 2.0;
+        let (top, bottom) = (band.y, band.y + band.height);
+        let near = crate::display::paragraphs_near(
+            &self.doc,
+            &kept.layouts,
+            &list.scrolling,
+            &list.extents,
+            (top - AWAKE_LIMIT * view, bottom + AWAKE_LIMIT * view),
+        )
+        .into_iter()
+        .map(|(layout, (from, to))| (layout, (top - to).max(from - bottom).max(0.0)))
+        .collect();
+        self.shapes
+            .0
+            .warm(resources.fonts(), near, WARM_ZONE * view, WARM_BUDGET)
     }
 
     /// The cache its frames shape text with.
