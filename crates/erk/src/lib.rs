@@ -315,18 +315,9 @@ impl App {
     /// than 65535 device pixels a side, or a scale that is not a positive
     /// number.
     pub fn headless(config: Config) -> Result<Self, Status> {
-        let scale = config.scale;
-        // A scale that is not a positive number gives no side in range.
-        let side = |logical: u32| {
-            let device = (logical as f32 * scale).round();
-            (1.0..=f32::from(u16::MAX))
-                .contains(&device)
-                .then_some(device as u16)
-                .ok_or(Status::InvalidArgument)
-        };
-        let (width, height) = (side(config.width)?, side(config.height)?);
+        let (width, height) = device_size(config.width, config.height, config.scale)?;
         let mut engine = Engine::new();
-        engine.set_scale(scale);
+        engine.set_scale(config.scale);
         engine.resize(width, height);
         let (sink, painted) = std::sync::mpsc::channel();
         let raster = RasterThread::cpu(move |frame| {
@@ -338,6 +329,22 @@ impl App {
             frame: None,
         };
         Ok(Self::with_output(config, engine, output))
+    }
+
+    /// A windowless app's viewport is now `width` × `height` CSS pixels, at
+    /// its scale: the next tick lays the document out again at that size
+    /// and paints a frame of it. `InvalidArgument` for a size
+    /// [`App::headless`] would refuse, and for an app with a window, whose
+    /// size is the window's.
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), Status> {
+        if !matches!(self.output, Output::Headless { .. }) {
+            return Err(Status::InvalidArgument);
+        }
+        let (device_width, device_height) = device_size(width, height, self.config.scale)?;
+        self.cx.engine.resize(device_width, device_height);
+        self.config.width = width;
+        self.config.height = height;
+        Ok(())
     }
 
     fn with_output(config: Config, mut engine: Engine, output: Output) -> Self {
@@ -646,6 +653,20 @@ impl App {
             Output::Window(_) => None,
         }
     }
+}
+
+/// A windowless viewport of `width` × `height` CSS pixels in device pixels
+/// at `scale`: each side from 1 to 65535, or `InvalidArgument`. A scale
+/// that is not a positive number gives no side in range.
+fn device_size(width: u32, height: u32, scale: f32) -> Result<(u16, u16), Status> {
+    let side = |logical: u32| {
+        let device = (logical as f32 * scale).round();
+        (1.0..=f32::from(u16::MAX))
+            .contains(&device)
+            .then_some(device as u16)
+            .ok_or(Status::InvalidArgument)
+    };
+    Ok((side(width)?, side(height)?))
 }
 
 impl Deref for App {
