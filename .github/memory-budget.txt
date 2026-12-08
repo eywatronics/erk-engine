@@ -1,0 +1,15 @@
+# Memory budget, in bytes, of B16 (`erk`'s memory example: each page in a
+# windowless app, CPU raster, embedded fonts, 800x600, drawn, scrolled 30
+# notches and left idle), built on Linux (x86_64, ubuntu-latest) with the
+# default release profile. For each page: the live heap once idle
+# (`<page>-live`) and the peak (`<page>-peak`), as dhat counts them.
+# Checked by the `size` CI job (.github/scripts/check-memory-budget.sh).
+#
+# The budget comes from a measurement, not a target: M5.13 measured B16
+# and set each budget 10% above it. Lowering one is always allowed;
+# raising one needs a reason on its line:
+#   <key> <bytes>  # raised: <reason>
+small-live 6616911
+small-peak 8956999
+cards-live 64286103
+cards-peak 72388288
