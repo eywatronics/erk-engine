@@ -393,8 +393,8 @@ formlardan sonraya alınması) planın kararlarında, gerekçesiyle:
 | M5.8 | Metin alanları: imleç, seçim, pano, IME | Bitti: alanlar çiziliyor ve düzenleniyor (imleç, seçim, pano), IME kompozisyonu ve imlecin dikdörtgeni (aday penceresi), `size`, `cols`, `rows` |
 | M5.9 | Üst katman; `<details>`, `<dialog>`, `popover`, `commandfor` | Bitti: açılır menü, akordeon ve modal diyalog host'a gitmeden çalışıyor; üst katman, `::backdrop`, etkisiz sayfa; düğmelerin komutları ve host'a özel komutlar (C-ABI 0.18); her biri Chrome referans sayfasıyla |
 | M5.10 | Onay kutusu, radyo, düğme, `select` (listesi üst katmanda), form gönderimi | Bitti: onay kutusu ve radyo (tıklamadan önce değişiyor, iptalde geri dönüyor), `label`, `:checked`, `:disabled`, `fieldset`; düğmelerin görünümü ve form gönderimi (`method=dialog` dahil); açılır `select`, tuşları ve sayfa içi listesi; her biri Chrome referans sayfasıyla, liste golden görüntüyle |
-| M5.11 | Erişilebilirlik (AccessKit) | Yeni |
-| M5.12 | Temel geçişler | Yeni |
+| M5.11 | Erişilebilirlik (AccessKit) | Bitti: DOM'dan erişilebilirlik ağacı (rol, ad, değer, durum; `role`, `aria-*`, `<label>`), pencere platforma veriyor, host'un kendi penceresi C-ABI'den okuyor |
+| M5.12 | Temel geçişler | Bitti: `color`, `background-color`, `opacity`, `transform` geçişleri, zaman host'un saatinden; altın görüntüler belirli zamanlarda, fuzz geçişin ortasında |
 | M5.13 | Bellek: önce ölçüm (aşama aşama döküm, B16), sonra diyet; bütçe CI'da | Yeni (2026-10-12 kararı) |
 | M5.14 | Kabul | Yeni |
 
