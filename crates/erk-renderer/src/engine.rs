@@ -1100,11 +1100,65 @@ mod tests {
     }
 
     #[test]
+    fn a_paragraph_far_from_the_viewport_sleeps_and_wakes_as_it_was() {
+        // More paragraphs than wait awake for the list (`text::WAITING`):
+        // those laid out after them sleep at once. Each has a bold run and
+        // a background, which a sleeping paragraph keeps and a waking one
+        // paints again.
+        let items: String = (0..600)
+            .map(|i| {
+                format!("<p>satır {i} <b>kalın</b> <span style='background: #ff0'>arka</span></p>")
+            })
+            .collect();
+        let mut engine = verifying(&format!("<div id=d>{items}</div>"));
+        let awake = |engine: &Engine| engine.page.shape_cache().awake_count();
+        assert_eq!(engine.page.shape_cache().len(), 600);
+        // The viewport is 200 px high, its band two cells of it: a dozen
+        // paragraphs or so, not 600.
+        let first = awake(&engine);
+        assert!((1..40).contains(&first), "{first}");
+        // Down to the bottom, a little less than a band at a time, so that
+        // every paragraph is in some band: every frame is the oracle's,
+        // every list wakes what its band meets and puts the rest to sleep.
+        let mut woken = 0;
+        for _ in 0..100 {
+            engine.wheel((0.0, 390.0), (10.0, 10.0));
+            if engine.prepare().0.is_none() {
+                break;
+            }
+            assert_eq!(engine.verify(), Ok(()));
+            assert_eq!(engine.stats().laid_out, 0, "only scrolled");
+            woken += engine.stats().shaped;
+            let now = awake(&engine);
+            assert!((1..40).contains(&now), "{now}");
+        }
+        assert!(woken > 550, "{woken}");
+        // At the bottom, another width: every paragraph is broken again,
+        // those in the band from the lines they have, the others shaped
+        // again. The band's stay awake for the next list, not put to sleep
+        // and woken again.
+        let in_band = awake(&engine);
+        let d = engine.query(None, "#d").unwrap().unwrap();
+        engine.set_style_property(d, "width", "200px").unwrap();
+        assert!(laid_out(&mut engine));
+        assert_eq!(engine.stats().shaped, 600 - in_band);
+        let now = awake(&engine);
+        assert!((1..40).contains(&now), "{now}");
+    }
+
+    #[test]
     fn a_paragraph_is_shaped_again_only_when_its_content_changes() {
         let items: String = (0..50)
             .map(|i| format!("<p id=p{i}>satır {i} <b>kalın</b></p>"))
             .collect();
-        let mut engine = verifying(&format!("<div id=d>{items}</div>"));
+        // A viewport the page fits in, its band twice that: no paragraph
+        // sleeps (a sleeping one is shaped again at another width, see
+        // `a_paragraph_far_from_the_viewport_sleeps_and_wakes_as_it_was`).
+        let mut engine = Engine::new();
+        engine.load_html(&format!("<div id=d>{items}</div>"));
+        engine.resize(300, 4000);
+        engine.set_verifying(true);
+        assert!(engine.prepare().0.is_some());
         // Every paragraph, the first time.
         assert_eq!(engine.stats().shaped, 50);
         let (d, p) = (
