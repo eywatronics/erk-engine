@@ -143,6 +143,57 @@ fn a_viewport_out_of_range_is_refused() {
 }
 
 #[test]
+fn a_windowless_app_lays_out_again_at_its_new_size() {
+    // Half the viewport wide: past x = 50 at 100 pixels, under it at 160.
+    let mut app = App::headless(Config {
+        width: 100,
+        height: 60,
+        system_fonts: false,
+        ..Config::default()
+    })
+    .unwrap();
+    app.load_html(
+        "<body style='margin: 0; background: #123456'>\
+         <div style='width: 50%; height: 10px; background: #fedcba'></div>",
+    );
+    app.tick(1);
+    assert_eq!(pixel(&app, 60, 5), [0x12, 0x34, 0x56]);
+    app.resize(160, 30).unwrap();
+    app.tick(2);
+    let frame = app.frame().unwrap();
+    assert_eq!((frame.width(), frame.height()), (160, 30));
+    assert_eq!(pixel(&app, 60, 5), [0xfe, 0xdc, 0xba]);
+    assert_eq!(pixel(&app, 90, 5), [0x12, 0x34, 0x56]);
+}
+
+#[test]
+fn a_new_size_out_of_range_or_for_a_window_is_refused() {
+    let mut app = App::headless(Config {
+        width: 100,
+        height: 60,
+        scale: 2.0,
+        system_fonts: false,
+        ..Config::default()
+    })
+    .unwrap();
+    app.load_html(PAGE);
+    app.tick(1);
+    for (width, height) in [(0, 60), (100, 0), (40_000, 60)] {
+        assert_eq!(app.resize(width, height), Err(Status::InvalidArgument));
+    }
+    app.tick(2);
+    let frame = app.frame().unwrap();
+    assert_eq!((frame.width(), frame.height()), (200, 120));
+    // A window's size is the window's.
+    let mut windowed = App::new(Config {
+        system_fonts: false,
+        ..Config::default()
+    })
+    .unwrap();
+    assert_eq!(windowed.resize(100, 60), Err(Status::InvalidArgument));
+}
+
+#[test]
 fn a_tick_paints_what_changed() {
     let mut app = app();
     assert!(app.frame().is_none());

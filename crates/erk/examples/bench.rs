@@ -1,4 +1,4 @@
-//! M5's measurements (p2-incremental §4, B1–B18) against the full
+//! M5's measurements (p2-incremental §4, B1–B19) against the full
 //! recompute every frame does today: the baseline M5's incremental steps
 //! are measured against, and the numbers its acceptance is set from.
 //!
@@ -523,6 +523,23 @@ fn b15() -> Result {
     )
 }
 
+fn b19() -> Result {
+    // The window narrows and widens on the same page: every paragraph is
+    // broken into lines again at the new width. What putting far text to
+    // sleep (M5.13) would cost here, it costs against this.
+    let mut app = app(&cards());
+    measure(
+        &mut app,
+        10,
+        "B19",
+        "erk-10000.html, the window's width changes",
+        |app, run| {
+            let width = if run % 2 == 0 { WIDTH - 100 } else { WIDTH };
+            app.resize(width, HEIGHT).unwrap();
+        },
+    )
+}
+
 /// A scenario's name and how to run it.
 type Scenario = (&'static str, fn() -> Result);
 
@@ -537,7 +554,7 @@ fn percentile(sorted: &[Duration], p: f64) -> Duration {
 
 fn main() {
     let wanted: Vec<String> = std::env::args().skip(1).collect();
-    let all: [Scenario; 16] = [
+    let all: [Scenario; 17] = [
         ("B1", b1),
         ("B2", b2),
         ("B2b", b2b),
@@ -554,6 +571,7 @@ fn main() {
         ("B15", b15),
         ("B17", b17),
         ("B18", b18),
+        ("B19", b19),
     ];
     let mut afters = Vec::new();
     println!("{WIDTH}x{HEIGHT}, incremental style, full layout and display list, CPU raster");
