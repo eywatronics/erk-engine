@@ -36,6 +36,7 @@ use std::borrow::Cow;
 use std::str::FromStr;
 #[cfg(test)]
 use taffy::{AvailableSpace, Size};
+use thin_vec::ThinVec;
 
 pub(crate) const NOTO_SANS_REGULAR: &[u8] = include_bytes!("../assets/fonts/NotoSans-Regular.ttf");
 const NOTO_SANS_BOLD: &[u8] = include_bytes!("../assets/fonts/NotoSans-Bold.ttf");
@@ -441,37 +442,40 @@ pub(crate) struct DecorationRect {
 }
 
 /// Everything needed to shape one paragraph.
+/// A paragraph's lists are `ThinVec`s: eight bytes each, nothing allocated
+/// while empty. On the card page seven of the eight stay empty, and as
+/// `Vec`s they made a paragraph 288 bytes, 20 000 of them (M5.13).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Paragraph {
     pub(crate) text: String,
     /// The block's own style, for text outside any styled range.
     base: TextStyle,
     /// Ranges of `text` styled differently from `base`, in order.
-    spans: Vec<(Range<usize>, TextStyle)>,
+    spans: ThinVec<(Range<usize>, TextStyle)>,
     /// The block's `text-align`.
     align: Alignment,
     /// Inline boxes in text order; a box's position here is its Parley id.
-    pub(crate) items: Vec<InlineItem>,
-    decorations: Vec<Decoration>,
-    raised: Vec<Raised>,
+    pub(crate) items: ThinVec<InlineItem>,
+    decorations: ThinVec<Decoration>,
+    raised: ThinVec<Raised>,
     /// Where each text node's text went: the node and its range of
     /// `text`, in text order.
-    pub(crate) sources: Vec<(NodeId, Range<usize>)>,
+    pub(crate) sources: ThinVec<(NodeId, Range<usize>)>,
     /// A forced line break (`<br>`) not yet written: it becomes a newline
     /// only before more content, so that one ending the block adds no line.
     pending_break: bool,
     /// The spaces `white-space` keeps (`pre`, `pre-wrap`): at the end of a
     /// line they hang, but they are text all the same.
-    pub(crate) preserved: Vec<Range<usize>>,
+    pub(crate) preserved: ThinVec<Range<usize>>,
     /// Whether the last character written may not wrap (`nowrap`, `pre`),
     /// and whether the pending space may: see `flush`.
     last_nowrap: bool,
     space_wraps: bool,
     /// The offsets of the relatively positioned inline elements, each with
     /// those of the ones around it added.
-    pub(crate) relative: Vec<RelativeOffset>,
+    pub(crate) relative: ThinVec<RelativeOffset>,
     /// The atoms such an element moves: arena index, and the element.
-    pub(crate) moved_atoms: Vec<(usize, u16)>,
+    pub(crate) moved_atoms: ThinVec<(usize, u16)>,
     /// A disclosure marker at the start of the text (a summary's, M5.9),
     /// and whether it is open: Erk writes [`MARKER`] there and draws the
     /// triangle over it.
@@ -502,6 +506,22 @@ struct OpenElement {
 }
 
 impl Paragraph {
+    /// The room each list but the sources holds: styled ranges, inline
+    /// boxes, decorations, raised elements, kept spaces, relative offsets
+    /// and moved atoms.
+    #[cfg(test)]
+    pub(crate) fn list_rooms(&self) -> [usize; 7] {
+        [
+            self.spans.capacity(),
+            self.items.capacity(),
+            self.decorations.capacity(),
+            self.raised.capacity(),
+            self.preserved.capacity(),
+            self.relative.capacity(),
+            self.moved_atoms.capacity(),
+        ]
+    }
+
     /// The base style's language, and each styled range's text and
     /// language.
     #[cfg(test)]
@@ -531,18 +551,18 @@ impl Paragraph {
         let mut paragraph = Self {
             text: String::new(),
             base,
-            spans: Vec::new(),
+            spans: ThinVec::new(),
             align: alignment(block),
-            items: Vec::new(),
-            decorations: Vec::new(),
-            raised: Vec::new(),
-            sources: Vec::new(),
+            items: ThinVec::new(),
+            decorations: ThinVec::new(),
+            raised: ThinVec::new(),
+            sources: ThinVec::new(),
             pending_break: false,
-            preserved: Vec::new(),
+            preserved: ThinVec::new(),
             last_nowrap: false,
             space_wraps: true,
-            relative: Vec::new(),
-            moved_atoms: Vec::new(),
+            relative: ThinVec::new(),
+            moved_atoms: ThinVec::new(),
             marker: match tokens.first() {
                 Some(InlineToken::Text(text, style, _, None)) if text == MARKER => {
                     disclosure(style.as_ref())
@@ -801,6 +821,12 @@ impl Paragraph {
             &mut last_was_space,
             &mut space_owner,
         );
+        // Written a character and a node at a time, the text and its
+        // sources grew past what they hold: 71 and 96 bytes for a card's
+        // line and its one node. The paragraph is kept from frame to frame
+        // as it is now (M5.13).
+        paragraph.text.shrink_to_fit();
+        paragraph.sources.shrink_to_fit();
         paragraph
     }
 
@@ -2206,18 +2232,18 @@ mod tests {
                 brush: TextBrush::default(),
                 wrap: true,
             },
-            spans: Vec::new(),
+            spans: ThinVec::new(),
             align: Alignment::Start,
-            items: Vec::new(),
-            decorations: Vec::new(),
-            raised: Vec::new(),
+            items: ThinVec::new(),
+            decorations: ThinVec::new(),
+            raised: ThinVec::new(),
             pending_break: false,
-            preserved: Vec::new(),
+            preserved: ThinVec::new(),
             last_nowrap: false,
             space_wraps: true,
-            relative: Vec::new(),
-            moved_atoms: Vec::new(),
-            sources: Vec::new(),
+            relative: ThinVec::new(),
+            moved_atoms: ThinVec::new(),
+            sources: ThinVec::new(),
             marker: None,
         }
     }
