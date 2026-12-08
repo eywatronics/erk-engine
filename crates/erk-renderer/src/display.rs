@@ -341,6 +341,50 @@ impl Extents {
     }
 }
 
+/// The paragraphs whose text may meet `zone`, from `top` to `bottom` in
+/// the document's coordinates, each with where its text may paint there:
+/// what the list made for a band in it would wake (M5.13). The walk skips
+/// what `extents` says cannot meet the zone, and what it cannot bound
+/// (fixed, transformed): the list wakes that when it paints it.
+pub(crate) fn paragraphs_near(
+    doc: &Document,
+    layouts: &Layouts,
+    scrolling: &Scrolling,
+    extents: &Extents,
+    (top, bottom): (f32, f32),
+) -> Vec<(std::sync::Arc<InlineLayout>, (f32, f32))> {
+    let mut found = Vec::new();
+    let mut stack = vec![doc.root()];
+    while let Some(id) = stack.pop() {
+        match extents.of(id) {
+            Some((from, to)) if from <= bottom && top <= to => {}
+            _ => continue,
+        }
+        if let (Some(layout), Some((_, y))) = (layouts.get(id), scrolling.position(id)) {
+            if let Some(shaped) = layouts.text(id) {
+                let content = y + layout.border.top + layout.padding.top;
+                found.push((
+                    shaped.layout.clone(),
+                    (content + shaped.band.0, content + shaped.band.1),
+                ));
+            }
+            for anonymous in layouts.anonymous(id) {
+                let origin = y + anonymous.layout.location.y;
+                found.push((
+                    anonymous.text.layout.clone(),
+                    (
+                        origin + anonymous.text.band.0,
+                        origin + anonymous.text.band.1,
+                    ),
+                ));
+            }
+        }
+        stack.extend(doc.children(id));
+    }
+    found.retain(|(_, (from, to))| *from <= bottom && top <= *to);
+    found
+}
+
 /// A display list before the document's scroll: what moves with the
 /// document in the document's coordinates (`moves`), the rest in the
 /// viewport's, and without the document's scroll bars. Nothing in it

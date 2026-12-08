@@ -1880,6 +1880,10 @@ pub(crate) struct ShapeCache {
     woken: usize,
     /// How many paragraphs laid out this frame wait for the list awake.
     waiting: usize,
+    /// What the band of the last list met, and what the last warming kept
+    /// around it.
+    met: Vec<Arc<InlineLayout>>,
+    near: Vec<Arc<InlineLayout>>,
 }
 
 /// How many paragraphs laid out in a frame, none of them in the band of
@@ -1923,21 +1927,68 @@ impl ShapeCache {
     }
 
     /// The list for a band is made: `met` are the paragraphs its band met,
-    /// all awake now, `woken` of them woken for it. The others go to sleep.
+    /// all awake now, `woken` of them woken for it. The others go to sleep,
+    /// unless the last warming kept them.
     fn keep_awake(&mut self, met: Vec<Arc<InlineLayout>>, woken: usize) {
-        let kept: std::collections::HashSet<*const InlineLayout> =
-            met.iter().map(Arc::as_ptr).collect();
+        self.met = met;
+        self.woken = woken;
+        self.sleep_the_rest();
+    }
+
+    /// Between frames (M5.13): `near` are the paragraphs within the limit
+    /// around the band, each with its distance from the band. Those no
+    /// farther than `warm` wake, at most `budget` of them, nearest first;
+    /// the awake ones beyond the limit go to sleep. Returns how many woke.
+    pub(crate) fn warm(
+        &mut self,
+        fonts: &HostFonts,
+        near: Vec<(Arc<InlineLayout>, f32)>,
+        warm: f32,
+        budget: usize,
+    ) -> usize {
+        let mut asleep: Vec<&(Arc<InlineLayout>, f32)> = near
+            .iter()
+            .filter(|(layout, distance)| {
+                *distance <= warm && layout.source.is_some() && layout.awake().is_none()
+            })
+            .collect();
+        asleep.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let mut woken = 0;
+        if !asleep.is_empty() && budget > 0 {
+            let mut engine = TextEngine::with_fonts(fonts);
+            for (layout, _) in asleep.into_iter().take(budget) {
+                engine.wake(layout);
+                woken += 1;
+            }
+        }
+        self.near = near
+            .into_iter()
+            .map(|(layout, _)| layout)
+            .filter(|layout| layout.source.is_some() && layout.awake().is_some())
+            .collect();
+        self.sleep_the_rest();
+        woken
+    }
+
+    /// What the last list met and the last warming kept stays awake, and
+    /// stays awake when laid out again; the others sleep.
+    fn sleep_the_rest(&mut self) {
+        let mut kept: std::collections::HashSet<*const InlineLayout> =
+            std::collections::HashSet::new();
+        let mut awake = Vec::new();
+        for layout in self.met.iter().chain(&self.near) {
+            if kept.insert(Arc::as_ptr(layout)) {
+                layout.banded.store(true, Ordering::Relaxed);
+                awake.push(layout.clone());
+            }
+        }
         for layout in self.awake.drain(..) {
             if !kept.contains(&Arc::as_ptr(&layout)) {
                 layout.banded.store(false, Ordering::Relaxed);
                 layout.sleep();
             }
         }
-        for layout in &met {
-            layout.banded.store(true, Ordering::Relaxed);
-        }
-        self.awake = met;
-        self.woken = woken;
+        self.awake = awake;
     }
 
     /// How many paragraphs the last list woke.

@@ -600,6 +600,14 @@ impl Engine {
         self.page.caret_rect()
     }
 
+    /// Between frames, while the raster paints (M5.13): wake a few of the
+    /// sleeping paragraphs near the viewport, so that a scroll into them
+    /// does not shape them in its frame, and put those far from it to
+    /// sleep. Returns how many woke; nothing to do before a frame.
+    pub fn warm(&mut self) -> usize {
+        self.page.warm(&self.resources)
+    }
+
     /// Whether a frame should be prepared: something that shows has changed
     /// and the viewport is known.
     pub fn needs_frame(&self) -> bool {
@@ -1144,6 +1152,43 @@ mod tests {
         assert_eq!(engine.stats().shaped, 600 - in_band);
         let now = awake(&engine);
         assert!((1..40).contains(&now), "{now}");
+    }
+
+    #[test]
+    fn a_scroll_finds_the_text_near_the_band_awake() {
+        // Every third item's text is an anonymous paragraph: a run of text
+        // in a block beside a block.
+        let items: String = (0..600)
+            .map(|i| {
+                if i % 3 == 0 {
+                    format!("<div>anonim {i}<p>iç</p></div>")
+                } else {
+                    format!("<p>satır {i} <b>kalın</b></p>")
+                }
+            })
+            .collect();
+        let mut engine = verifying(&format!("<div>{items}</div>"));
+        let awake = |engine: &Engine| engine.page.shape_cache().awake_count();
+        // Before a frame there is nothing to warm.
+        assert_eq!(Engine::new().warm(), 0);
+        // Between frames, the viewport below the band wakes.
+        let first = awake(&engine);
+        assert!(engine.warm() > 0);
+        assert!(awake(&engine) > first);
+        // Down most of the page and back up a little, less than a viewport
+        // (200 px) a frame, warming between frames: no frame shapes what
+        // its band brings in, and the awake text stays near the band (the
+        // band and three viewports on either side: some forty paragraphs).
+        for step in 0..60 {
+            let dy = if step % 10 == 9 { -190.0 } else { 150.0 };
+            engine.wheel((0.0, dy), (10.0, 10.0));
+            assert!(engine.prepare().0.is_some());
+            assert_eq!(engine.verify(), Ok(()));
+            assert_eq!(engine.stats().shaped, 0, "step {step}");
+            engine.warm();
+            let now = awake(&engine);
+            assert!(now < 60, "step {step}: {now}");
+        }
     }
 
     #[test]
