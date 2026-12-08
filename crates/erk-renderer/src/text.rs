@@ -10,7 +10,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use erk_dom::NodeId;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use erk_style::style::computed_values::text_wrap_mode::T as TextWrapModeCss;
 use erk_style::style::computed_values::white_space_collapse::T as WhiteSpaceCollapse;
@@ -1068,28 +1069,83 @@ fn decoration_of(style: &ComputedValues) -> Option<InlineLook> {
     })
 }
 
-/// A shaped, line-broken paragraph, with the line boxes adjusted for
-/// atomic inlines and raised text.
-#[derive(Clone)]
-pub(crate) struct InlineLayout {
+/// A paragraph's lines while it is awake (M5.13): Parley's layout, shaped
+/// and broken, and how far each line moved down from where Parley put it
+/// (atomic inlines and raised text can make a line box taller than its
+/// text).
+pub(crate) struct Lines {
     pub(crate) layout: Layout<TextBrush>,
-    /// How far each line moved down from where Parley put it: atomic
-    /// inlines and raised text can make a line box taller than its text.
     pub(crate) shifts: Vec<f32>,
+    /// A justified paragraph's layout before any line breaking. Parley
+    /// widens a justified line's spaces and narrows them back before
+    /// breaking again, and the sum is not exact: the lines would drift from
+    /// a fresh layout's. Other alignments only move whole lines. Shared
+    /// with the layouts broken from it.
+    unbroken: Option<Arc<Layout<TextBrush>>>,
+}
+
+impl Lines {
+    /// The baseline of line `index`, from the top of the content box.
+    pub(crate) fn baseline(&self, index: usize) -> Option<f32> {
+        let line = self.layout.get(index)?;
+        Some(line.metrics().baseline + self.shifts.get(index).copied().unwrap_or(0.0))
+    }
+}
+
+/// Where the text one relatively positioned inline element moves may
+/// paint: `(its index in Paragraph::relative plus one, top, bottom)`.
+pub(crate) type Moved = (u16, f32, f32);
+
+/// A shaped, line-broken paragraph, with the line boxes adjusted for
+/// atomic inlines and raised text: what layout, scrolling and leaving it
+/// out of the list read of it, and its lines while it is awake.
+///
+/// A paragraph far from the viewport sleeps (M5.13): its lines are
+/// dropped, Parley's clusters, glyphs and runs with them (~1.4 KB and
+/// seven blocks a paragraph on the page of 10 000 cards), and everything
+/// else stays. Painting it wakes it: its paragraph is shaped and broken
+/// again at the same width, which gives the same lines, as a fresh layout
+/// of the frame would. Every holder (the box, the shape cache) shares one
+/// `InlineLayout`, so it sleeps and wakes for all of them at once.
+pub(crate) struct InlineLayout {
+    lines: Mutex<Option<Arc<Lines>>>,
+    width: f32,
     pub(crate) height: f32,
-    /// Where each atomic inline sits: `(arena index, x, top of its margin
-    /// box)`, relative to the content box.
-    atoms: Vec<(usize, f32, f32)>,
-    /// Where each anchor sits: `(arena index, x, top of its line, bottom of
-    /// its line)`, relative to the content box.
-    anchors: Vec<(usize, f32, f32, f32)>,
+    line_count: u32,
+    /// The first and the last line's baselines.
+    baselines: Option<(f32, f32)>,
     /// The width the lines were broken at.
     max_advance: Option<f32>,
+    /// Where text no relatively positioned element moves may paint, from
+    /// the top of the content box down: see `display::text_band`.
+    reach: (f32, f32),
+    /// The same for the text each relatively positioned inline element
+    /// moves: `(its index in Paragraph::relative plus one, top, bottom)`.
+    moved: ThinVec<Moved>,
+    /// The backgrounds of the paragraph's inline elements, one rectangle
+    /// per line each element spans, in tree order: an element under those
+    /// inside it, as browsers paint them.
+    decorations: ThinVec<DecorationRect>,
+    /// Where each atomic inline sits: `(arena index, x, top of its margin
+    /// box)`, relative to the content box.
+    atoms: ThinVec<(usize, f32, f32)>,
+    /// Where each anchor sits: `(arena index, x, top of its line, bottom of
+    /// its line)`, relative to the content box.
+    anchors: ThinVec<(usize, f32, f32, f32)>,
+    /// What waking it takes: its paragraph and the sizes of its atomic
+    /// inlines. `None`: it never sleeps (a text field's text, whose caret
+    /// and selection read its lines; text whose box does not last; a page
+    /// that does not put text to sleep).
+    source: Option<Arc<Paragraph>>,
+    sizes: ThinVec<AtomBox>,
+    /// Whether it was in the band of the last list made: a layout made
+    /// again in its place stays awake, the band about to paint it.
+    banded: AtomicBool,
 }
 
 impl InlineLayout {
     pub(crate) fn width(&self) -> f32 {
-        self.layout.width()
+        self.width
     }
 
     /// Whether the lines were broken at `max_advance`.
@@ -1097,82 +1153,59 @@ impl InlineLayout {
         self.max_advance == max_advance
     }
 
-    /// The baseline of line `index`, from the top of the content box.
+    /// The baseline of line `index`, from the top of the content box: the
+    /// first and the last line's even while it sleeps.
     pub(crate) fn baseline(&self, index: usize) -> Option<f32> {
-        let line = self.layout.get(index)?;
-        Some(line.metrics().baseline + self.shifts.get(index).copied().unwrap_or(0.0))
+        let (first, last) = self.baselines?;
+        if index == 0 {
+            Some(first)
+        } else if index + 1 == self.line_count() {
+            Some(last)
+        } else {
+            self.awake()?.baseline(index)
+        }
     }
 
     pub(crate) fn line_count(&self) -> usize {
-        self.layout.len()
+        self.line_count as usize
     }
 
-    /// The backgrounds of the paragraph's inline elements, one rectangle per
-    /// line each element spans, in tree order: an element under those inside
-    /// it, as browsers paint them.
-    pub(crate) fn decorations(&self, paragraph: &Paragraph) -> Vec<DecorationRect> {
-        let mut rects = Vec::new();
-        if paragraph.decorations.is_empty() {
-            return rects;
+    /// Its lines, unless it sleeps.
+    pub(crate) fn awake(&self) -> Option<Arc<Lines>> {
+        self.lines
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Drop its lines, unless it never sleeps.
+    pub(crate) fn sleep(&self) {
+        if self.source.is_some() {
+            *self
+                .lines
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         }
-        for (index, line) in self.layout.lines().enumerate() {
-            let segments = line_segments(&line);
-            // Trailing whitespace hangs past the line's end and has no
-            // background.
-            let content_end = segments
-                .iter()
-                .filter(|segment| !matches!(segment.kind, SegmentKind::Cluster { space: true, .. }))
-                .map(|segment| segment.x1)
-                .fold(f32::NEG_INFINITY, f32::max);
-            let baseline = line.metrics().baseline + self.shifts.get(index).copied().unwrap_or(0.0);
-            for decoration in &paragraph.decorations {
-                let mut extent: Option<(f32, f32)> = None;
-                let (mut starts, mut ends) = (false, false);
-                for segment in &segments {
-                    let (mut x0, mut x1) = (segment.x0, segment.x1);
-                    let inside = match segment.kind {
-                        SegmentKind::Cluster { start, .. } => decoration.text.contains(&start),
-                        SegmentKind::Box(id) => {
-                            if decoration.open.is_some_and(|(open, _)| open == id) {
-                                x0 += decoration.open.map_or(0.0, |(_, margin)| margin);
-                                starts = true;
-                            }
-                            if decoration.close.is_some_and(|(close, _)| close == id) {
-                                x1 -= decoration.close.map_or(0.0, |(_, margin)| margin);
-                                ends = true;
-                            }
-                            decoration.boxes.contains(&id)
-                        }
-                    };
-                    if inside {
-                        x1 = x1.min(content_end.max(x0));
-                        extent = Some(extent.map_or((x0, x1), |(a, b)| (a.min(x0), b.max(x1))));
-                    }
-                }
-                if let Some((x0, x1)) = extent
-                    && x1 > x0
-                {
-                    // The left and right borders close the element's first
-                    // and last line only (box-decoration-break: slice).
-                    let [top, right, bottom, left] = decoration.border;
-                    rects.push(DecorationRect {
-                        relative: decoration.relative,
-                        x: x0,
-                        y: baseline - decoration.raise - decoration.above,
-                        width: x1 - x0,
-                        height: decoration.above + decoration.below,
-                        element: decoration.element,
-                        border: [
-                            top,
-                            if ends { right } else { 0.0 },
-                            bottom,
-                            if starts { left } else { 0.0 },
-                        ],
-                    });
-                }
-            }
-        }
-        rects
+    }
+
+    fn wake_with(&self, lines: Lines) {
+        *self
+            .lines
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(lines));
+    }
+
+    pub(crate) fn banded(&self) -> bool {
+        self.banded.load(Ordering::Relaxed)
+    }
+
+    /// See [`display::text_band`](crate::display::text_band).
+    pub(crate) fn reach(&self) -> ((f32, f32), &[Moved]) {
+        (self.reach, &self.moved)
+    }
+
+    pub(crate) fn decorations(&self) -> &[DecorationRect] {
+        &self.decorations
     }
 
     /// Where each atomic inline sits: `(arena index, x, top of its margin
@@ -1187,6 +1220,108 @@ impl InlineLayout {
     pub(crate) fn anchor_positions(&self) -> &[(usize, f32, f32, f32)] {
         &self.anchors
     }
+}
+
+/// The backgrounds of `paragraph`'s inline elements in `layout`, whose
+/// lines moved down by `shifts`, one rectangle per line each element
+/// spans, in tree order: an element under those inside it, as browsers
+/// paint them.
+fn decorations(
+    layout: &Layout<TextBrush>,
+    shifts: &[f32],
+    paragraph: &Paragraph,
+) -> ThinVec<DecorationRect> {
+    let mut rects = ThinVec::new();
+    if paragraph.decorations.is_empty() {
+        return rects;
+    }
+    for (index, line) in layout.lines().enumerate() {
+        let segments = line_segments(&line);
+        // Trailing whitespace hangs past the line's end and has no
+        // background.
+        let content_end = segments
+            .iter()
+            .filter(|segment| !matches!(segment.kind, SegmentKind::Cluster { space: true, .. }))
+            .map(|segment| segment.x1)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let baseline = line.metrics().baseline + shifts.get(index).copied().unwrap_or(0.0);
+        for decoration in &paragraph.decorations {
+            let mut extent: Option<(f32, f32)> = None;
+            let (mut starts, mut ends) = (false, false);
+            for segment in &segments {
+                let (mut x0, mut x1) = (segment.x0, segment.x1);
+                let inside = match segment.kind {
+                    SegmentKind::Cluster { start, .. } => decoration.text.contains(&start),
+                    SegmentKind::Box(id) => {
+                        if decoration.open.is_some_and(|(open, _)| open == id) {
+                            x0 += decoration.open.map_or(0.0, |(_, margin)| margin);
+                            starts = true;
+                        }
+                        if decoration.close.is_some_and(|(close, _)| close == id) {
+                            x1 -= decoration.close.map_or(0.0, |(_, margin)| margin);
+                            ends = true;
+                        }
+                        decoration.boxes.contains(&id)
+                    }
+                };
+                if inside {
+                    x1 = x1.min(content_end.max(x0));
+                    extent = Some(extent.map_or((x0, x1), |(a, b)| (a.min(x0), b.max(x1))));
+                }
+            }
+            if let Some((x0, x1)) = extent
+                && x1 > x0
+            {
+                // The left and right borders close the element's first
+                // and last line only (box-decoration-break: slice).
+                let [top, right, bottom, left] = decoration.border;
+                rects.push(DecorationRect {
+                    relative: decoration.relative,
+                    x: x0,
+                    y: baseline - decoration.raise - decoration.above,
+                    width: x1 - x0,
+                    height: decoration.above + decoration.below,
+                    element: decoration.element,
+                    border: [
+                        top,
+                        if ends { right } else { 0.0 },
+                        bottom,
+                        if starts { left } else { 0.0 },
+                    ],
+                });
+            }
+        }
+    }
+    rects
+}
+
+/// Where the glyphs of `layout`, whose lines moved down by `shifts`, may
+/// paint, from the top of the content box down: no font rises 3 em or
+/// falls 2. The text no relatively positioned element moves, then that of
+/// each one that does, by its `TextBrush::relative`.
+fn reach(layout: &Layout<TextBrush>, shifts: &[f32]) -> ((f32, f32), ThinVec<Moved>) {
+    let mut unmoved = (f32::INFINITY, f32::NEG_INFINITY);
+    let mut moved: ThinVec<Moved> = ThinVec::new();
+    for (index, line) in layout.lines().enumerate() {
+        let shift = shifts.get(index).copied().unwrap_or(0.0);
+        for item in line.items() {
+            let PositionedLayoutItem::GlyphRun(run) = item else {
+                continue;
+            };
+            let size = run.run().font_size();
+            let brush = &run.style().brush;
+            let baseline = shift + run.baseline() - brush.raise;
+            let (top, bottom) = (baseline - 3.0 * size, baseline + 2.0 * size);
+            if brush.relative == 0 {
+                unmoved = (unmoved.0.min(top), unmoved.1.max(bottom));
+            } else if let Some(entry) = moved.iter_mut().find(|entry| entry.0 == brush.relative) {
+                *entry = (entry.0, entry.1.min(top), entry.2.max(bottom));
+            } else {
+                moved.push((brush.relative, top, bottom));
+            }
+        }
+    }
+    (unmoved, moved)
 }
 
 /// A piece of a line, left to right: a cluster of text or an inline box.
@@ -1726,12 +1861,33 @@ pub(crate) type ShapeKey = (u64, u64);
 /// paragraph whose content did not change is not shaped again, only broken
 /// into lines again, at whatever width it now has. Fonts that arrive make
 /// every entry stale; the page empties the cache then.
+///
+/// A page's cache puts text to sleep ([`ShapeCache::sleeping`]): a
+/// paragraph sleeps once its final layout of the frame is made, unless the
+/// band of the last list met it, and the next list wakes what its band
+/// meets.
 #[derive(Default)]
 pub(crate) struct ShapeCache {
     entries: HashMap<ShapeKey, ShapedEntry>,
     /// How many paragraphs were shaped since the frame started.
     shaped: usize,
+    /// Whether its text sleeps away from the band.
+    sleeps: bool,
+    /// The paragraphs awake for the band of the last list, and those made
+    /// again in their place since.
+    awake: Vec<Arc<InlineLayout>>,
+    /// How many paragraphs the last list woke.
+    woken: usize,
+    /// How many paragraphs laid out this frame wait for the list awake.
+    waiting: usize,
 }
+
+/// How many paragraphs laid out in a frame, none of them in the band of
+/// the last list, stay awake for the next list to meet: on a page that
+/// fits in the viewport, or a page just opened at the top, what is laid
+/// out is painted next, and putting it to sleep would shape it twice.
+/// Text sleeps beyond that, so the peak stays low (~1.4 KB each).
+const WAITING: usize = 512;
 
 struct ShapedEntry {
     /// The paragraph its box holds, not a copy.
@@ -1742,29 +1898,122 @@ struct ShapedEntry {
     atoms: Vec<AtomBox>,
     /// As last laid out (M5.13): the layout the paragraph's box holds and
     /// draws, not a copy. The same lines again cost nothing; other lines
-    /// break a copy of it again, which Parley allows.
+    /// break a copy of its lines again, which Parley allows, or shape it
+    /// again if it sleeps.
     shaped: Arc<InlineLayout>,
-    /// A justified paragraph's layout before any line breaking. Parley
-    /// widens a justified line's spaces and narrows them back before
-    /// breaking again, and the sum is not exact: the lines would drift from
-    /// a fresh layout's. Other alignments only move whole lines. Boxed: the
-    /// table holds a slot for every paragraph, justified or not.
-    unbroken: Option<Box<Layout<TextBrush>>>,
     used: bool,
 }
 
 impl ShapeCache {
+    /// A page's cache: its text sleeps away from the band.
+    pub(crate) fn sleeping() -> Self {
+        Self {
+            sleeps: true,
+            ..Self::default()
+        }
+    }
+
     /// A new frame: nothing shaped or used yet.
     pub(crate) fn start_frame(&mut self) {
         self.shaped = 0;
+        self.waiting = 0;
         for entry in self.entries.values_mut() {
             entry.used = false;
         }
     }
 
-    /// The frame is laid out: paragraphs it did not use are gone.
+    /// The list for a band is made: `met` are the paragraphs its band met,
+    /// all awake now, `woken` of them woken for it. The others go to sleep.
+    fn keep_awake(&mut self, met: Vec<Arc<InlineLayout>>, woken: usize) {
+        let kept: std::collections::HashSet<*const InlineLayout> =
+            met.iter().map(Arc::as_ptr).collect();
+        for layout in self.awake.drain(..) {
+            if !kept.contains(&Arc::as_ptr(&layout)) {
+                layout.banded.store(false, Ordering::Relaxed);
+                layout.sleep();
+            }
+        }
+        for layout in &met {
+            layout.banded.store(true, Ordering::Relaxed);
+        }
+        self.awake = met;
+        self.woken = woken;
+    }
+
+    /// How many paragraphs the last list woke.
+    pub(crate) fn woken(&self) -> usize {
+        self.woken
+    }
+
+    /// How many paragraphs are awake, those that never sleep left out.
+    #[cfg(test)]
+    pub(crate) fn awake_count(&self) -> usize {
+        self.entries
+            .values()
+            .filter(|entry| entry.shaped.source.is_some() && entry.shaped.awake().is_some())
+            .count()
+    }
+
+    /// How many paragraphs it holds.
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+/// What a list wakes as its band meets sleeping paragraphs (M5.13): an
+/// engine with the frame's fonts, made at the first one.
+pub(crate) struct Waker<'a> {
+    fonts: &'a HostFonts,
+    engine: Option<TextEngine>,
+    met: Vec<Arc<InlineLayout>>,
+    woken: usize,
+}
+
+impl<'a> Waker<'a> {
+    pub(crate) fn new(fonts: &'a HostFonts) -> Self {
+        Self {
+            fonts,
+            engine: None,
+            met: Vec::new(),
+            woken: 0,
+        }
+    }
+
+    /// The band meets `layout`: it is awake after this.
+    pub(crate) fn wake(&mut self, layout: &Arc<InlineLayout>) {
+        if layout.source.is_none() {
+            return;
+        }
+        if layout.awake().is_none() {
+            let fonts = self.fonts;
+            self.engine
+                .get_or_insert_with(|| TextEngine::with_fonts(fonts))
+                .wake(layout);
+            self.woken += 1;
+        }
+        self.met.push(layout.clone());
+    }
+
+    /// The list is made: what it did not meet goes to sleep in `cache`.
+    pub(crate) fn finish(self, cache: &mut ShapeCache) {
+        cache.keep_awake(self.met, self.woken);
+    }
+}
+
+impl ShapeCache {
+    /// The frame is laid out: paragraphs it did not use are gone, and
+    /// those only measured, never laid out for good, go to sleep.
     pub(crate) fn end_frame(&mut self) {
-        self.entries.retain(|_, entry| entry.used);
+        let sleeps = self.sleeps;
+        let awake: std::collections::HashSet<*const InlineLayout> =
+            self.awake.iter().map(Arc::as_ptr).collect();
+        self.entries.retain(|_, entry| {
+            if sleeps && entry.used && !awake.contains(&Arc::as_ptr(&entry.shaped)) {
+                entry.shaped.sleep();
+            }
+            entry.used
+        });
     }
 
     /// How many paragraphs this frame shaped.
@@ -1890,14 +2139,17 @@ impl TextEngine {
 
     /// [`Self::shape`] for the paragraph of the box at `key`, kept from
     /// frame to frame: a paragraph laid out alike before gets the layout it
-    /// had back, and one whose text is the same is not shaped again. The
-    /// cache holds the box's paragraph and layout, not copies.
+    /// had back, and one whose text is the same is not shaped again unless
+    /// it sleeps. The cache holds the box's paragraph and layout, not
+    /// copies. A paragraph that `sleeps` (not a text field's) may sleep
+    /// once the frame's layout of it is final ([`Self::settle`]).
     pub(crate) fn shape_kept(
         &mut self,
         paragraph: &Arc<Paragraph>,
         key: ShapeKey,
         max_advance: Option<f32>,
         atoms: &[AtomBox],
+        sleeps: bool,
     ) -> Arc<InlineLayout> {
         let boxes = inline_box_widths(paragraph, atoms);
         let kept = self
@@ -1906,7 +2158,10 @@ impl TextEngine {
             .get_mut(&key)
             .filter(|entry| entry.paragraph == *paragraph && entry.boxes == boxes);
         let hit = kept.is_some();
-        let mut layout = match kept {
+        // Whether the band of the last list met the layout this one
+        // replaces: it stays awake for the band.
+        let mut banded = false;
+        let (mut layout, unbroken, built) = match kept {
             Some(entry) => {
                 entry.used = true;
                 // An equal paragraph built again: the box's, and the old
@@ -1917,26 +2172,51 @@ impl TextEngine {
                 if entry.shaped.max_advance == max_advance && entry.atoms == atoms {
                     return entry.shaped.clone();
                 }
-                match &entry.unbroken {
-                    Some(unbroken) => (**unbroken).clone(),
-                    None => entry.shaped.layout.clone(),
+                banded = entry.shaped.banded();
+                match entry.shaped.awake() {
+                    Some(lines) => match &lines.unbroken {
+                        Some(unbroken) => ((**unbroken).clone(), Some(unbroken.clone()), false),
+                        None => (lines.layout.clone(), None, false),
+                    },
+                    None => {
+                        self.cache.shaped += 1;
+                        let layout = self.build(paragraph, &boxes);
+                        let unbroken = (paragraph.align == Alignment::Justify)
+                            .then(|| Arc::new(layout.clone()));
+                        (layout, unbroken, true)
+                    }
                 }
             }
             None => {
                 self.cache.shaped += 1;
-                self.build(paragraph, &boxes)
+                let layout = self.build(paragraph, &boxes);
+                let unbroken =
+                    (paragraph.align == Alignment::Justify).then(|| Arc::new(layout.clone()));
+                (layout, unbroken, true)
             }
         };
-        let unbroken =
-            (!hit && paragraph.align == Alignment::Justify).then(|| Box::new(layout.clone()));
         break_lines(&mut layout, paragraph, max_advance);
         // Parley grows a new layout's clusters and glyphs as it shapes and
         // keeps the room it did not use; a clone holds what is there. On
         // the page of 10 000 cards Parley's share of the heap went from
         // 67.6 to 27.9 MB (B16, M5.13). A layout from the cache is a clone
         // already.
-        let layout = if hit { layout } else { layout.clone() };
-        let shaped = Arc::new(Self::lines(layout, paragraph, max_advance, atoms));
+        let layout = if built { layout.clone() } else { layout };
+        let mut shaped = Self::lines(layout, paragraph, max_advance, atoms);
+        if let Some(lines) = shaped.lines.get_mut().ok().and_then(Option::as_mut)
+            && let Some(lines) = Arc::get_mut(lines)
+        {
+            lines.unbroken = unbroken;
+        }
+        if sleeps && self.cache.sleeps {
+            shaped.source = Some(paragraph.clone());
+            shaped.sizes = atoms.iter().copied().collect();
+            *shaped.banded.get_mut() = banded;
+        }
+        let shaped = Arc::new(shaped);
+        if banded {
+            self.cache.awake.push(shaped.clone());
+        }
         match self.cache.entries.get_mut(&key) {
             Some(entry) if hit => {
                 entry.atoms = atoms.to_vec();
@@ -1950,13 +2230,51 @@ impl TextEngine {
                         boxes,
                         atoms: atoms.to_vec(),
                         shaped: shaped.clone(),
-                        unbroken,
                         used: true,
                     },
                 );
             }
         }
         shaped
+    }
+
+    /// `layout` is the frame's final layout of its paragraph: it sleeps
+    /// now, unless the band of the last list met the one it replaces or it
+    /// is among the first [`WAITING`] of the frame. Not at the end of
+    /// layout: the heap would hold every paragraph's lines at once, and a
+    /// heap does not give such a peak back.
+    pub(crate) fn settle(&mut self, layout: &Arc<InlineLayout>) {
+        let cache = &mut self.cache;
+        if !cache.sleeps || layout.source.is_none() || layout.banded() {
+            return;
+        }
+        if cache.waiting < WAITING {
+            cache.waiting += 1;
+            cache.awake.push(layout.clone());
+        } else {
+            layout.sleep();
+        }
+    }
+
+    /// Wake `layout`: shape its paragraph again and break it at the same
+    /// width, as a fresh layout would.
+    fn wake(&mut self, layout: &InlineLayout) {
+        let Some(paragraph) = &layout.source else {
+            return;
+        };
+        let sizes = &layout.sizes;
+        let mut parley = self.build(paragraph, &inline_box_widths(paragraph, sizes));
+        let unbroken = (paragraph.align == Alignment::Justify).then(|| Arc::new(parley.clone()));
+        break_lines(&mut parley, paragraph, layout.max_advance);
+        let fresh = Self::lines(parley.clone(), paragraph, layout.max_advance, sizes);
+        if let Some(lines) = fresh
+            .lines
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .and_then(|lines| Arc::try_unwrap(lines).ok())
+        {
+            layout.wake_with(Lines { unbroken, ..lines });
+        }
     }
 
     /// Whether the cache keeps `shaped` itself, not a copy.
@@ -2089,7 +2407,7 @@ impl TextEngine {
             }
             height = y;
         }
-        let mut anchors = Vec::new();
+        let mut anchors = ThinVec::new();
         for (index, line) in layout.lines().enumerate() {
             let metrics = line.metrics();
             let shift = shifts[index];
@@ -2109,13 +2427,34 @@ impl TextEngine {
                 }
             }
         }
+        let baselines = layout.len().checked_sub(1).and_then(|last| {
+            let baseline = |index: usize| {
+                layout
+                    .get(index)
+                    .map(|line| line.metrics().baseline + shifts[index])
+            };
+            Some((baseline(0)?, baseline(last)?))
+        });
+        let (reach, moved) = reach(&layout, &shifts);
         InlineLayout {
-            layout,
-            shifts,
+            width: layout.width(),
             height,
-            atoms: placed,
-            anchors,
+            line_count: u32::try_from(layout.len()).unwrap_or(u32::MAX),
+            baselines,
             max_advance,
+            reach,
+            moved,
+            decorations: decorations(&layout, &shifts, paragraph),
+            atoms: placed.into_iter().collect(),
+            anchors,
+            source: None,
+            sizes: ThinVec::new(),
+            banded: AtomicBool::new(false),
+            lines: Mutex::new(Some(Arc::new(Lines {
+                layout,
+                shifts,
+                unbroken: None,
+            }))),
         }
     }
 
@@ -2260,7 +2599,8 @@ mod tests {
     fn turkish_letters_all_have_glyphs() {
         let mut engine = TextEngine::new();
         let shaped = engine.shape(&paragraph("İstanbul Işık ğüşöç ĞÜŞÖÇ", 400.0), None, &[]);
-        let layout = &shaped.layout;
+        let lines = shaped.awake().expect("awake");
+        let layout = &lines.layout;
         let mut glyphs = 0;
         for line in layout.lines() {
             for item in line.items() {
@@ -2284,6 +2624,7 @@ mod tests {
         );
         let one_line = engine.shape(&text, None, &[]);
         let wrapped = engine.shape(&text, Some(120.0), &[]);
+        let (one_line, wrapped) = (one_line.awake().unwrap(), wrapped.awake().unwrap());
         let (one_line, wrapped) = (&one_line.layout, &wrapped.layout);
 
         assert_eq!(one_line.len(), 1);
@@ -2297,10 +2638,92 @@ mod tests {
         assert!((wrapped.height() - line * wrapped.len() as f32).abs() < 0.5);
     }
 
+    /// What layout, scrolling and the list's band read of a paragraph.
+    fn measures(layout: &InlineLayout) -> (f32, f32, usize, Option<f32>, Option<f32>, (f32, f32)) {
+        let last = layout.line_count().saturating_sub(1);
+        (
+            layout.width(),
+            layout.height,
+            layout.line_count(),
+            layout.baseline(0),
+            layout.baseline(last),
+            layout.reach().0,
+        )
+    }
+
+    #[test]
+    fn a_sleeping_paragraph_keeps_its_measures_and_wakes_to_the_same_lines() {
+        let fonts = HostFonts::default();
+        for align in [Alignment::Start, Alignment::Center, Alignment::Justify] {
+            let mut text = paragraph(
+                "Erk sayfayı önce çizer, sonra izole eder, en son betik çalıştırır.",
+                400.0,
+            );
+            text.align = align;
+            let shared = Arc::new(text.clone());
+            let mut engine = TextEngine::new().with_cache(ShapeCache::sleeping());
+            let kept = engine.shape_kept(&shared, (1, 1), Some(120.0), &[], true);
+            assert!(kept.line_count() > 2, "{align:?}");
+            // The summary is the lines'.
+            let lines = kept.awake().expect("awake");
+            let last = lines.layout.len() - 1;
+            assert_eq!(kept.line_count(), lines.layout.len());
+            assert_eq!(kept.width(), lines.layout.width());
+            assert_eq!(kept.baseline(0), lines.baseline(0));
+            assert_eq!(kept.baseline(last), lines.baseline(last));
+            assert_ne!(lines.baseline(0), lines.baseline(last));
+            drop(lines);
+            let (awake, drawn) = (measures(&kept), glyphs(&kept));
+            kept.sleep();
+            assert!(kept.awake().is_none(), "{align:?}");
+            assert_eq!(measures(&kept), awake, "{align:?}");
+            let mut waker = Waker::new(&fonts);
+            waker.wake(&kept);
+            assert_eq!(glyphs(&kept), drawn, "{align:?}");
+            // Broken again at another width from the lines it woke with:
+            // a justified paragraph from its unbroken layout, as a fresh
+            // layout breaks it.
+            let again = engine.shape_kept(&shared, (1, 1), Some(200.0), &[], true);
+            let fresh = TextEngine::new().shape(&text, Some(200.0), &[]);
+            assert_eq!(glyphs(&again), glyphs(&fresh), "{align:?}");
+            assert_eq!(measures(&again), measures(&fresh), "{align:?}");
+        }
+        // A text field's paragraph never sleeps: its caret reads its lines.
+        let mut engine = TextEngine::new().with_cache(ShapeCache::sleeping());
+        let field = Arc::new(paragraph("alan", 400.0));
+        let field = engine.shape_kept(&field, (2, 2), Some(120.0), &[], false);
+        field.sleep();
+        assert!(field.awake().is_some());
+    }
+
+    #[test]
+    fn text_laid_out_beyond_what_waits_for_the_list_sleeps_at_once() {
+        let mut engine = TextEngine::new().with_cache(ShapeCache::sleeping());
+        engine.cache.start_frame();
+        for i in 0..WAITING as u64 + 100 {
+            let text = Arc::new(paragraph(&format!("satır {i}"), 400.0));
+            let layout = engine.shape_kept(&text, (i, i), Some(120.0), &[], true);
+            engine.settle(&layout);
+            // Beyond those that wait, asleep at once, not at the end of
+            // the frame: the heap never holds them all.
+            assert_eq!(layout.awake().is_some(), i < WAITING as u64, "{i}");
+        }
+        // Measured, never laid out for good: asleep once the frame is.
+        let measured = Arc::new(paragraph("ölçülen", 400.0));
+        engine.shape_kept(&measured, (u64::MAX, 0), None, &[], true);
+        engine.cache.end_frame();
+        assert_eq!(engine.cache.len(), WAITING + 101);
+        assert_eq!(engine.cache.awake_count(), WAITING);
+        // A list whose band meets none of them: they all sleep.
+        Waker::new(&HostFonts::default()).finish(&mut engine.cache);
+        assert_eq!(engine.cache.awake_count(), 0);
+    }
+
     /// Where each glyph of `shaped` is drawn: its line, x, y with the line's
     /// shift, and the glyph.
     fn glyphs(shaped: &InlineLayout) -> Vec<(usize, f32, f32, u32)> {
         let mut glyphs = Vec::new();
+        let shaped = shaped.awake().expect("awake");
         for (index, line) in shaped.layout.lines().enumerate() {
             for item in line.items() {
                 if let PositionedLayoutItem::GlyphRun(run) = item {
@@ -2320,8 +2743,8 @@ mod tests {
             "Erk sayfayı önce çizer, sonra izole eder.",
             400.0,
         ));
-        let first = engine.shape_kept(&text, (1, 1), Some(120.0), &[]);
-        let again = engine.shape_kept(&text, (1, 1), Some(120.0), &[]);
+        let first = engine.shape_kept(&text, (1, 1), Some(120.0), &[], true);
+        let again = engine.shape_kept(&text, (1, 1), Some(120.0), &[], true);
         // The box and the cache hold one layout, not a copy each.
         assert!(Arc::ptr_eq(&first, &again));
         assert!(engine.keeps(&first));
@@ -2332,15 +2755,15 @@ mod tests {
         let mut engine = TextEngine::new();
         let text = paragraph("Erk sayfayı önce çizer, sonra izole eder.", 400.0);
         let (first, built_again) = (Arc::new(text.clone()), Arc::new(text));
-        engine.shape_kept(&first, (1, 1), Some(120.0), &[]);
+        engine.shape_kept(&first, (1, 1), Some(120.0), &[], true);
         assert!(engine.keeps_paragraph(&first), "not a copy");
         // The box built again holds an equal paragraph: the cache takes it
         // and lets the old one go, whether the lines are the same or not.
-        engine.shape_kept(&built_again, (1, 1), Some(120.0), &[]);
+        engine.shape_kept(&built_again, (1, 1), Some(120.0), &[], true);
         assert!(engine.keeps_paragraph(&built_again));
         assert_eq!(Arc::strong_count(&first), 1);
         let third = Arc::new((*built_again).clone());
-        engine.shape_kept(&third, (1, 1), Some(200.0), &[]);
+        engine.shape_kept(&third, (1, 1), Some(200.0), &[], true);
         assert!(engine.keeps_paragraph(&third));
         assert_eq!(engine.shaped(), 1, "shaped once");
     }
@@ -2376,9 +2799,9 @@ mod tests {
             let shared = Arc::new(text.clone());
             let mut engine = TextEngine::new();
             for width in [Some(120.0), Some(200.0), None, Some(90.0), Some(200.0)] {
-                let kept = engine.shape_kept(&shared, (1, 1), width, &[]);
+                let kept = engine.shape_kept(&shared, (1, 1), width, &[], true);
                 let fresh = TextEngine::new().shape(&text, width, &[]);
-                assert!(kept.layout.len() > 1 || width.is_none(), "{width:?}");
+                assert!(kept.line_count() > 1 || width.is_none(), "{width:?}");
                 assert_eq!(glyphs(&kept), glyphs(&fresh), "{align:?} {width:?}");
                 assert_eq!(
                     (kept.width(), kept.height),

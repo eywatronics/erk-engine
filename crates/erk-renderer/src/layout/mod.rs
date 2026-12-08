@@ -184,7 +184,6 @@ pub(crate) struct ShapedText {
     pub(crate) atom_boxes: Vec<u64>,
     /// The layout the box holds and the shape cache keeps: one per paragraph.
     pub(crate) layout: Arc<InlineLayout>,
-    pub(crate) decorations: Vec<DecorationRect>,
     /// Where its text may paint or take the pointer, from the top of the
     /// content box down (`display::text_band`).
     pub(crate) band: (f32, f32),
@@ -197,7 +196,6 @@ impl ShapedText {
         relative: Vec<(f32, f32)>,
         layout: Arc<InlineLayout>,
     ) -> Self {
-        let decorations = layout.decorations(&paragraph);
         let atom_boxes = paragraph
             .items
             .iter()
@@ -206,14 +204,24 @@ impl ShapedText {
             .map(|(id, _)| id as u64)
             .collect();
         Self {
-            band: crate::display::text_band(&layout, &relative, &decorations),
+            band: crate::display::text_band(&layout, &relative, layout.decorations()),
             paragraph,
             colours,
             relative,
             atom_boxes,
             layout,
-            decorations,
         }
+    }
+
+    /// The backgrounds of its inline elements.
+    pub(crate) fn decorations(&self) -> &[DecorationRect] {
+        self.layout.decorations()
+    }
+
+    /// Its lines, which a test expects awake.
+    #[cfg(test)]
+    pub(crate) fn lines(&self) -> Arc<crate::text::Lines> {
+        self.layout.awake().expect("the paragraph is awake")
     }
 
     /// The paragraph's text.
@@ -2809,6 +2817,9 @@ impl<'t> LayoutTree<'t> {
         };
         let style = self.nodes[index].style.clone();
         let key = self.nodes[index].shape_key;
+        // A text field's caret and selection read its lines: they never
+        // sleep.
+        let sleeps = !self.nodes[index].field();
         let field_height = self.nodes[index].field_height();
         let option_labels = self.nodes[index]
             .rare
@@ -2833,7 +2844,7 @@ impl<'t> LayoutTree<'t> {
                     .width
                     .map_or(available.width, AvailableSpace::Definite);
                 let atoms = self.measure_atoms(&paragraph, space);
-                let shaped = self.shape(&paragraph, key, max_advance, &atoms);
+                let shaped = self.shape(&paragraph, key, max_advance, &atoms, sleeps);
                 // A select's label box: as wide as its widest option.
                 let widest = option_labels
                     .iter()
@@ -2866,7 +2877,7 @@ impl<'t> LayoutTree<'t> {
             // again at the final width.
             let shaped = match measured {
                 Some(shaped) if shaped.broken_at(Some(content_width)) => shaped,
-                _ => self.shape(&paragraph, key, Some(content_width), &atoms),
+                _ => self.shape(&paragraph, key, Some(content_width), &atoms, sleeps),
             };
             let inset = Point {
                 x: padding.left + border.left,
@@ -2880,6 +2891,7 @@ impl<'t> LayoutTree<'t> {
                     .map(|baseline| inset.y + baseline),
             };
             self.place_atoms(&shaped, inset, space);
+            self.text.settle(&shaped);
             self.nodes[index].shaped = Some(shaped);
         }
         self.nodes[index].paragraph = Some(paragraph);
@@ -2897,9 +2909,12 @@ impl<'t> LayoutTree<'t> {
         key: Option<ShapeKey>,
         max_advance: Option<f32>,
         atoms: &[AtomBox],
+        sleeps: bool,
     ) -> Arc<InlineLayout> {
         match key {
-            Some(key) => self.text.shape_kept(paragraph, key, max_advance, atoms),
+            Some(key) => self
+                .text
+                .shape_kept(paragraph, key, max_advance, atoms, sleeps),
             None => self.text.shape(paragraph, max_advance, atoms),
         }
     }

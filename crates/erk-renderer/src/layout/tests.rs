@@ -325,11 +325,8 @@ fn paragraphs_stack_with_collapsed_margins() {
 fn inline_elements_contribute_their_text() {
     let (doc, layouts) = lay_out("<p>Merhaba <b>dünya</b></p>");
     let p = all(&doc, &local_name!("p"))[0];
-    let text = &layouts
-        .text(p)
-        .expect("paragraph has shaped text")
-        .layout
-        .layout;
+    let lines = layouts.text(p).expect("paragraph has shaped text").lines();
+    let text = &lines.layout;
     assert_eq!(text.len(), 1);
     assert!(
         text.width() > 50.0,
@@ -397,7 +394,7 @@ fn whitespace_between_blocks_makes_no_anonymous_box() {
 fn runs(layouts: &Layouts, id: NodeId) -> Vec<(String, bool, [u8; 4])> {
     let shaped = layouts.text(id).expect("a paragraph");
     let mut runs = Vec::new();
-    for line in shaped.layout.layout.lines() {
+    for line in shaped.lines().layout.lines() {
         let ranges = crate::text::glyph_run_ranges(&line);
         let glyph_runs = line.items().filter_map(|item| match item {
             parley::PositionedLayoutItem::GlyphRun(run) => Some(run),
@@ -448,7 +445,7 @@ fn an_inline_element_keeps_its_own_colour() {
 fn lines(layouts: &Layouts, id: NodeId) -> Vec<(f32, f32)> {
     let shaped = layouts.text(id).expect("a paragraph");
     shaped
-        .layout
+        .lines()
         .layout
         .lines()
         .map(|line| {
@@ -552,8 +549,8 @@ fn inline_padding_extends_the_background_but_not_the_line() {
         lay_out(r#"<p><span style="background: red; padding: 5px 10px">abc</span></p>"#);
     let p = all(&doc, &local_name!("p"))[0];
     let shaped = layouts.text(p).expect("a paragraph");
-    let [rect] = shaped.decorations[..] else {
-        panic!("expected one background, got {:?}", shaped.decorations);
+    let [rect] = shaped.decorations()[..] else {
+        panic!("expected one background, got {:?}", shaped.decorations());
     };
     // The content area is the font's ascent and descent (17 + 5), then the
     // padding.
@@ -577,8 +574,8 @@ fn a_wrapped_inline_background_gets_one_rectangle_per_line() {
     let shaped = layouts.text(p).expect("a paragraph");
     let lines = shaped.layout.line_count();
     assert!(lines > 1);
-    assert_eq!(shaped.decorations.len(), lines);
-    for (index, rect) in shaped.decorations.iter().enumerate() {
+    assert_eq!(shaped.decorations().len(), lines);
+    for (index, rect) in shaped.decorations().iter().enumerate() {
         let baseline = shaped.layout.baseline(index).unwrap();
         assert_eq!(rect.y, baseline - 17.0, "line {index}");
         assert!(
@@ -593,7 +590,7 @@ fn a_collapsed_space_stays_in_the_element_it_was_written_in() {
     let rect = |body: &str| {
         let (doc, layouts) = lay_out(body);
         let p = all(&doc, &local_name!("p"))[0];
-        layouts.text(p).expect("a paragraph").decorations[0]
+        layouts.text(p).expect("a paragraph").decorations()[0]
     };
     let a = line_width("<p>a</p>");
     let a_space_b = line_width("<p>a b</p>");
@@ -689,7 +686,7 @@ fn a_background_stops_before_the_space_a_line_breaks_at() {
         r#"<div style="width: 120px"><p><span style="background: red">uzun bir metin satırlara bölünür</span></p></div>"#,
     );
     let p = all(&doc, &local_name!("p"))[0];
-    let rect = layouts.text(p).unwrap().decorations[0];
+    let rect = layouts.text(p).unwrap().decorations()[0];
     let (start, width) = lines(&layouts, p)[0];
     assert!((rect.x - start).abs() < 0.01, "{rect:?}");
     assert!(
@@ -703,7 +700,7 @@ fn a_background_stops_before_the_space_a_line_breaks_at() {
 fn raises(layouts: &Layouts, id: NodeId) -> Vec<(String, f32)> {
     let shaped = layouts.text(id).expect("a paragraph");
     let mut runs = Vec::new();
-    for line in shaped.layout.layout.lines() {
+    for line in shaped.lines().layout.lines() {
         let ranges = crate::text::glyph_run_ranges(&line);
         let glyph_runs = line.items().filter_map(|item| match item {
             parley::PositionedLayoutItem::GlyphRun(run) => Some(run),
@@ -743,7 +740,7 @@ fn a_raised_background_moves_with_its_text() {
         lay_out(r#"<p>x<span style="vertical-align: 6px; background: red">y</span></p>"#);
     let p = all(&doc, &local_name!("p"))[0];
     let shaped = layouts.text(p).unwrap();
-    let rect = shaped.decorations[0];
+    let rect = shaped.decorations()[0];
     let baseline = shaped.layout.baseline(0).unwrap();
     assert_eq!(rect.y, baseline - 6.0 - 17.0);
 }
@@ -1154,7 +1151,7 @@ fn a_block_deep_inside_inline_elements_splits_each_of_them() {
     // The text after the block keeps the bold of the `b` it is in.
     let after = &layouts.anonymous(outer)[1].text;
     let bold: Vec<bool> = after
-        .layout
+        .lines()
         .layout
         .lines()
         .flat_map(|line| {
@@ -1192,7 +1189,7 @@ fn a_split_inline_element_has_its_start_edge_first_and_its_end_edge_last() {
     let anonymous = layouts.anonymous(outer);
     let borders: Vec<[f32; 4]> = anonymous
         .iter()
-        .flat_map(|a| a.text.decorations.iter().map(|rect| rect.border))
+        .flat_map(|a| a.text.decorations().iter().map(|rect| rect.border))
         .collect();
     assert_eq!(borders, [[3.0, 0.0, 3.0, 3.0], [3.0, 3.0, 3.0, 0.0]]);
     // Each edge takes room in its own fragment's line only.

@@ -335,7 +335,7 @@ impl Page {
             style_key: Arc::new(()),
             frames: 0,
             layout: None,
-            shapes: (ShapeCache::default(), 0),
+            shapes: (ShapeCache::sleeping(), 0),
             touched: layout::Touched::default(),
             popovers: popover::Popovers::default(),
             dialogs: Vec::new(),
@@ -417,7 +417,7 @@ impl Page {
             .filter(|(_, at)| *at == revision)
             .map(|(tree, _)| tree);
         if shaped_at != revision {
-            shapes = ShapeCache::default();
+            shapes = ShapeCache::sleeping();
         }
         // A list holds while the layout, the styles and the resources do.
         let list = self
@@ -769,6 +769,7 @@ impl Page {
                 let cull = Cull {
                     view,
                     extents: bounded.then_some(&extents),
+                    shapes: Some(&mut *shapes),
                 };
                 let (content, _) = Content::build(
                     doc,
@@ -828,6 +829,8 @@ impl Page {
             );
         }
         let (laid_out, shaped) = if reused { (0, 0) } else { layouts.counts() };
+        // Waking a sleeping paragraph shapes it again (M5.13).
+        let shaped = shaped + if listed { shapes.woken() } else { 0 };
         let stats = FrameStats {
             styled: styles.styled(),
             laid_out,
@@ -1450,7 +1453,11 @@ impl Page {
         ) else {
             return Vec::new();
         };
-        let layout = &text.layout.layout;
+        // A text field's lines never sleep.
+        let Some(lines) = text.layout.awake() else {
+            return Vec::new();
+        };
+        let layout = &lines.layout;
         let cursor = |index| {
             parley::layout::Cursor::from_byte_index(
                 layout,
@@ -1492,7 +1499,7 @@ impl Page {
         let layouts = &self.layout.as_ref()?.layouts;
         let scrolling = &self.list.as_ref()?.scrolling;
         let (left, top) = text_origin(layouts, scrolling, field)?;
-        let text = &layouts.text(field)?.layout;
+        let text = layouts.text(field)?.layout.awake()?;
         let shown = parley::layout::Cursor::from_point(&text.layout, x - left, y - top).index();
         Some(match kind {
             crate::layout::TextField::Password => {
@@ -1527,7 +1534,7 @@ impl Page {
     fn caret_scroll(&self, layouts: &layout::Layouts) -> Option<(NodeId, (f32, f32))> {
         let (field, shown) = self.shown_caret().filter(|_| self.reveal_caret)?;
         let kind = crate::layout::text_field(&self.doc, field)?;
-        let text = &layouts.text(field)?.layout;
+        let text = layouts.text(field)?.layout.awake()?;
         let line = parley::layout::Cursor::from_byte_index(
             &text.layout,
             shown,
@@ -1693,7 +1700,10 @@ impl Page {
         };
         let color = crate::color::srgb_bytes(style.clone_color());
         let start = crate::layout::composed_at(&value, composition);
-        let layout = &text.layout.layout;
+        let Some(lines) = text.layout.awake() else {
+            return Vec::new();
+        };
+        let layout = &lines.layout;
         let cursor = |index| {
             parley::layout::Cursor::from_byte_index(
                 layout,
@@ -2295,6 +2305,12 @@ impl Page {
         self.doc.root()
     }
 
+    /// The cache its frames shape text with.
+    #[cfg(test)]
+    pub(crate) fn shape_cache(&self) -> &ShapeCache {
+        &self.shapes.0
+    }
+
     /// `node`'s text as `textContent` reads it: a text node's own text,
     /// else the text of every text node under it, in document order. The
     /// document node has none (DOM §4.4). Walked without recursion: the
@@ -2872,7 +2888,7 @@ fn line_at(
     field: NodeId,
     shown: usize,
 ) -> Option<Rect> {
-    let text = &layouts.text(field)?.layout;
+    let text = layouts.text(field)?.layout.awake()?;
     let line = parley::layout::Cursor::from_byte_index(
         &text.layout,
         shown,

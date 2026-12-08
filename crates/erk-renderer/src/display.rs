@@ -43,7 +43,7 @@ pub(crate) use crate::list::{
 };
 use crate::resources::{Resources, image_url};
 use crate::scroll::{Scrolling, VIEWPORT};
-use crate::text::{DecorationRect, InlineLayout};
+use crate::text::{DecorationRect, InlineLayout, ShapeCache, Waker};
 
 /// The part of a text node on one line, in CSS pixels relative to the
 /// viewport: from its first to its last placed cluster (white space at the
@@ -98,9 +98,19 @@ struct Walk<'a> {
     /// How many transforms the walk is inside: their items are in the
     /// coordinates before the transform, and none is left out.
     transformed: std::cell::Cell<usize>,
+    /// What wakes the sleeping paragraphs the walk paints (M5.13). `None`:
+    /// none sleeps.
+    waker: Option<std::cell::RefCell<Waker<'a>>>,
 }
 
 impl Walk<'_> {
+    /// The walk paints `layout`'s paragraph: it is awake after this.
+    fn wake(&self, layout: &std::sync::Arc<InlineLayout>) {
+        if let Some(waker) = &self.waker {
+            waker.borrow_mut().wake(layout);
+        }
+    }
+
     /// Where items show, in the coordinates of the items being made now;
     /// `None` if anything may.
     fn view(&self) -> Option<Frame> {
@@ -207,19 +217,12 @@ pub(crate) fn text_band(
             .and_then(|at| relative.get(at))
             .map_or(0.0, |(_, dy)| *dy)
     };
-    let mut band = (f32::INFINITY, f32::NEG_INFINITY);
+    let ((top, bottom), moving) = layout.reach();
+    let mut band = (top, bottom);
     let mut cover = |top: f32, bottom: f32| band = (band.0.min(top), band.1.max(bottom));
-    for (index, line) in layout.layout.lines().enumerate() {
-        let shift = layout.shifts.get(index).copied().unwrap_or(0.0);
-        for item in line.items() {
-            let PositionedLayoutItem::GlyphRun(run) = item else {
-                continue;
-            };
-            let size = run.run().font_size();
-            let baseline = shift + run.baseline() - run.style().brush.raise
-                + moved(run.style().brush.relative);
-            cover(baseline - 3.0 * size, baseline + 2.0 * size);
-        }
+    for &(relative_index, top, bottom) in moving {
+        let dy = moved(relative_index);
+        cover(top + dy, bottom + dy);
     }
     for rect in decorations {
         let top = rect.y + moved(rect.relative);
@@ -259,10 +262,12 @@ fn crosses(view: Frame, top: f32, bottom: f32) -> bool {
 
 /// What a list leaves out: what lies outside `view` (the viewport; the band
 /// around it for what moves with the document), and with `extents`, every
-/// box whose extent misses it without walking it.
+/// box whose extent misses it without walking it. With `shapes`, the
+/// paragraphs the band meets wake and the others sleep (M5.13).
 pub(crate) struct Cull<'a> {
     pub(crate) view: Frame,
     pub(crate) extents: Option<&'a Extents>,
+    pub(crate) shapes: Option<&'a mut ShapeCache>,
 }
 
 /// Where each node and everything it holds may paint or take the pointer,
@@ -366,7 +371,14 @@ impl Content {
         bars: &[NodeId],
         cull: Option<Cull<'_>>,
     ) -> (Self, Vec<TextFragment>) {
-        let view = cull.as_ref().map(|cull| cull.view);
+        let (view, extents, shapes) = match cull {
+            Some(Cull {
+                view,
+                extents,
+                shapes,
+            }) => (Some(view), extents, shapes),
+            None => (None, None, None),
+        };
         let mut list = DisplayList {
             canvas: WHITE,
             items: Vec::new(),
@@ -384,8 +396,11 @@ impl Content {
             band,
             viewport: view,
             moving: std::cell::Cell::new(true),
-            extents: cull.and_then(|cull| cull.extents),
+            extents,
             transformed: std::cell::Cell::new(0),
+            waker: shapes
+                .as_ref()
+                .map(|_| std::cell::RefCell::new(Waker::new(resources.fonts()))),
         };
         let mut items = stacking_context(&walk, doc.root());
         // The top layer above everything, the last added on top, each
@@ -411,6 +426,9 @@ impl Content {
                 items.extend(decoration.into_iter().map(|item| (scope, item)));
             }
             items.extend(stacking_context(&walk, *id));
+        }
+        if let (Some(shapes), Some(waker)) = (shapes, walk.waker) {
+            waker.into_inner().finish(shapes);
         }
         let (items, moves) = clipped(items, scrolling);
         let content = Self {
@@ -538,6 +556,7 @@ impl DisplayList {
         let cull = view.map(|view| Cull {
             view,
             extents: None,
+            shapes: None,
         });
         let (content, text) =
             Content::build(doc, styles, layouts, resources, scrolling, bars, cull);
@@ -1076,6 +1095,7 @@ fn add_box(walk: &Walk<'_>, id: NodeId, context: &mut Context, context_root: boo
         .text(id)
         .filter(|shaped| shown(shaped, cy + layout.border.top + layout.padding.top))
     {
+        walk.wake(&shaped.layout);
         let content_x = cx + layout.border.left + layout.padding.left;
         let content_y = cy + layout.border.top + layout.padding.top;
         let fragments = text_fragments(shaped, (content_x, content_y), walk.view());
@@ -1096,6 +1116,7 @@ fn add_box(walk: &Walk<'_>, id: NodeId, context: &mut Context, context_root: boo
         .iter()
         .filter(|anonymous| shown(&anonymous.text, cy + anonymous.layout.location.y))
     {
+        walk.wake(&anonymous.text.layout);
         let origin = (
             cx + anonymous.layout.location.x,
             cy + anonymous.layout.location.y,
@@ -1198,7 +1219,7 @@ fn inline_content(
             .map_or(block_color, |((node, _), _)| element_colour(*node))
     };
     let mut items: Vec<DisplayItem> = shaped
-        .decorations
+        .decorations()
         .iter()
         .flat_map(|rect| {
             let (dx, dy) = moved(shaped, rect.relative);
@@ -1502,7 +1523,8 @@ fn select_arrow(
 /// inner box is a triangle.
 fn disclosure_marker(shaped: &ShapedText, origin: (f32, f32), color: Rgba) -> Option<DisplayItem> {
     let open = shaped.marker()?;
-    let layout = &shaped.layout.layout;
+    let lines = shaped.layout.awake()?;
+    let layout = &lines.layout;
     let edge = |index| {
         parley::layout::Cursor::from_byte_index(layout, index, parley::layout::Affinity::Downstream)
             .geometry(layout, 1.0)
@@ -1616,7 +1638,10 @@ fn text_fragments(
 ) -> Vec<TextFragment> {
     let mut fragments = Vec::new();
     let reach = reach(shaped);
-    let lines: Vec<_> = shaped.layout.layout.lines().collect();
+    let Some(awake) = shaped.layout.awake() else {
+        return fragments;
+    };
+    let lines: Vec<_> = awake.layout.lines().collect();
     // Whether a line starts with an atomic inline: Chrome measures the
     // space before one at the end of the line above, as if no break came
     // between them.
@@ -1629,8 +1654,8 @@ fn text_fragments(
             )
         })
     };
-    for (index, line) in shaped.layout.layout.lines().enumerate() {
-        let shift = shaped.layout.shifts.get(index).copied().unwrap_or(0.0);
+    for (index, line) in awake.layout.lines().enumerate() {
+        let shift = awake.shifts.get(index).copied().unwrap_or(0.0);
         if let Some(view) = view {
             // Its fragments span its runs' font boxes, as `placed_clusters`
             // makes them, moved as far as a relative span moves text.
@@ -1719,8 +1744,11 @@ pub(crate) fn glyph_runs(
     colors: &dyn Fn(&std::ops::Range<usize>, Rgba) -> Rgba,
     view: Option<Frame>,
 ) -> Vec<DisplayItem> {
-    let (text, shaped) = (&paragraph.text(), &paragraph.layout);
+    let text = &paragraph.text();
     let mut runs = Vec::new();
+    let Some(shaped) = paragraph.layout.awake() else {
+        return runs;
+    };
     for (index, line) in shaped.layout.lines().enumerate() {
         let shift = shaped.shifts.get(index).copied().unwrap_or(0.0);
         // Glyphs reach about an em above the baseline and less below it;
@@ -2173,7 +2201,7 @@ mod tests {
                     );
                 }
             }
-            for rect in &shaped.decorations {
+            for rect in shaped.decorations() {
                 let y = origin.1 + rect.y + moved(shaped, rect.relative).1;
                 assert!(
                     holds(y, y + rect.height),
