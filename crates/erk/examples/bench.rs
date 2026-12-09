@@ -320,6 +320,42 @@ fn b17() -> Result {
     )
 }
 
+fn b20() -> Result {
+    // M5's acceptance: typing into a text field on a 10 000-element page
+    // (B1's rows under a field), one key a frame, pressed and released as
+    // a keyboard sends it. Turkish letters, as the shell's users type.
+    let mut html = String::from("<input id=field>");
+    html.push_str(&rows(2000));
+    let mut app = app(&html);
+    app.input(Input::Key(KeyInput {
+        key: Key::Tab,
+        state: KeyState::Down,
+        modifiers: Modifiers::default(),
+    }));
+    let field = node(&app, "#field");
+    let letters: Vec<char> = "yazı ğüşiöç ".chars().collect();
+    let result = measure(
+        &mut app,
+        60,
+        "B20",
+        "a character typed into a field on 10 000 elements",
+        |app, run| {
+            let key = Key::Character(letters[run % letters.len()].to_string());
+            for state in [KeyState::Down, KeyState::Up] {
+                app.input(Input::Key(KeyInput {
+                    key: key.clone(),
+                    state,
+                    modifiers: Modifiers::default(),
+                }));
+            }
+        },
+    );
+    // Every key typed: the warm-up's three and the measured 60.
+    let typed = app.value(field).unwrap().unwrap_or_default();
+    assert_eq!(typed.chars().count(), 63, "{typed}");
+    result
+}
+
 fn b18() -> Result {
     // Transitions (M5.12): 100 of B1's rows fade for a minute, nothing
     // else changing; each frame styles them again at its time.
@@ -554,7 +590,7 @@ fn percentile(sorted: &[Duration], p: f64) -> Duration {
 
 fn main() {
     let wanted: Vec<String> = std::env::args().skip(1).collect();
-    let all: [Scenario; 17] = [
+    let all: [Scenario; 18] = [
         ("B1", b1),
         ("B2", b2),
         ("B2b", b2b),
@@ -572,6 +608,7 @@ fn main() {
         ("B17", b17),
         ("B18", b18),
         ("B19", b19),
+        ("B20", b20),
     ];
     let mut afters = Vec::new();
     println!("{WIDTH}x{HEIGHT}, incremental style, full layout and display list, CPU raster");
