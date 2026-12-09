@@ -1916,3 +1916,14 @@ M5.13'ün kapanışı (2026-12-09).
 | Baştan sona | 2026-10-12'den bugüne, özel bellek: küçük sayfa CPU 23,7 → 23,6 MB (yığın 7,6 → 4,8 MB; 2026-11-23'te süreç 27,5 MB'a çıkmıştı), GPU 344 → 117,0 MB; kartlı sayfa CPU 472 → 89,9 MB, GPU 793 → 177,1 MB. B16'nın kartlı sayfası 437,1 MB'tan 57,2 MB'a |
 | Bütçe | B16'nın dört sayısı CI'da (`size` job'ı, `.github/memory-budget.txt`), son ölçümün %110'u |
 | Açık sorular (M5'in sonrası) | GPU yolunda çıta: sürücünün ve wgpu'nun süreç başına payı; wgpu'nun seçmediği adaptörleri açmaması ~12 MB ve wgpu-hal'ı değiştirmeyi gerektiriyor (çatal ya da katkı). Sistem yazı tiplerinin raster'daki kopyası: düz veri kuralını değiştirmeyi gerektiriyor. Küçük sayfanın yığın dışı payı (~9 MB: Windows'un yığın segmentleri, iş parçacığı yığınları, sistem kitaplıkları). Gömülü Linux hedefinde (doğrudan Wayland) ölçüm referans cihazla |
+
+### M5.14
+
+İlk PR: B20, metin alanına yazmak (kabulün ilk maddesi).
+
+| Konu | Not |
+|---|---|
+| Senaryo | B20 (`crates/erk/examples/bench.rs`): B1'in 10 bin elemanlık satırlarının üstünde bir `<input>`, Tab ile odaklı; her karede bir tuş basılıp bırakılıyor (`yazı ğüşiöç `'den sırayla). 3 ısınma, 60 ölçüm; sonunda alanın değeri 63 karakter |
+| Ölçüm (2026-12-09, makine yüklü: CPU %85) | Üç tur, medyan / p95: 63,2 / 86,1, 84,3 / 100,8, 95,1 / 127,9 ms. Aynı turlarda B1: 64,3 / 76,0, 82,3 / 92,3, 79,0 / 98,7 ms. Mutlak sayılar yükle şişik (sakin turlarda B1'in medyanı 14,5–16 ms ölçülmüştü); oran sabit: alana bir harf yazmak, B1'in bir metin değişikliğiyle aynı maliyette. Hedef p95 ≤ 16,7 ms tutmuyor |
+| Karede ne oluyor | Stillenen 0, yerleşen 5 kutu (alan ve ataları), şekillenen 1 paragraf, display list baştan (922 öğe). Geçici sayaçlarla `Page::build`'in içi (yüklü, tek tur): yazı tipi ve görüntü isteklerinin taraması ~2,5 ms, yerleşim 35–45 ms, kaydırma ve kapsam tabloları (`Scrolling::new`, `Extents::new`) ~12–16 ms, listenin içeriği 4–6 ms. Stil aşaması (0 eleman stillendiği halde) 13–19 ms. Bir tuş, belgeyi birkaç kez baştan sona geziyor |
+| Sıradaki | Belgeyi gezen işler tek tek: yerleşimin 5 kutu için harcadığı süre, stilin boş geçişi, kaydırma ve kapsam tablolarının her karede yeniden kurulması, bandın yeniden listelenmesi. Her biri sakin bir turda B1 ve B20 ile ölçülerek |
