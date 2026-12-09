@@ -182,12 +182,28 @@ pub(crate) struct FontId(pub(crate) u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct ImageId(pub(crate) u32);
 
+/// A font file as it crosses to the raster: its bytes, or which of the
+/// faces embedded in Erk it is. The raster has those in its own binary, as
+/// a raster in a process of its own would: their bytes need not cross, and
+/// a copy of them would only grow the app (M5.13).
+pub(crate) enum FontFile {
+    Bytes(Vec<u8>),
+    Embedded(EmbeddedFace),
+}
+
+/// The faces embedded in Erk (text.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EmbeddedFace {
+    NotoSansRegular,
+    NotoSansBold,
+}
+
 /// A change to the raster's tables, sent before the list that needs it.
 pub(crate) enum TableUpdate {
     /// Face `index` of the font file `data`.
     Font {
         id: FontId,
-        data: Vec<u8>,
+        data: FontFile,
         index: u32,
     },
     /// An image's pixels: `width` × `height`, premultiplied RGBA rows.

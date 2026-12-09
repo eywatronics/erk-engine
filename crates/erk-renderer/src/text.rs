@@ -24,6 +24,7 @@ use erk_style::{ComputedValues, FontMetricsProvider, StyleFontMetrics};
 use crate::case;
 use crate::color::{Rgba, srgb_bytes};
 use crate::fonts::{self, Family, HostFonts};
+use crate::list::EmbeddedFace;
 use crate::messages::FontCatalog;
 use icu_locale_core::LanguageIdentifier;
 use parley::fontique::{Blob, Collection, CollectionOptions, SourceCache};
@@ -52,6 +53,28 @@ static EMBEDDED: std::sync::LazyLock<[Blob<u8>; 2]> = std::sync::LazyLock::new(|
     ]
 });
 const FAMILY: &str = "Noto Sans";
+
+/// Which embedded face `data` is, if it is one: the raster is sent only
+/// its name (list.rs).
+pub(crate) fn embedded_face(data: &Blob<u8>) -> Option<EmbeddedFace> {
+    let [regular, bold] = &*EMBEDDED;
+    if data.id() == regular.id() {
+        Some(EmbeddedFace::NotoSansRegular)
+    } else if data.id() == bold.id() {
+        Some(EmbeddedFace::NotoSansBold)
+    } else {
+        None
+    }
+}
+
+/// An embedded face's bytes, from the binary.
+pub(crate) fn embedded_blob(face: EmbeddedFace) -> Blob<u8> {
+    let [regular, bold] = &*EMBEDDED;
+    match face {
+        EmbeddedFace::NotoSansRegular => regular.clone(),
+        EmbeddedFace::NotoSansBold => bold.clone(),
+    }
+}
 
 /// What Parley carries with each piece of text: its colour, as straight
 /// (non-premultiplied) sRGB bytes, how far `vertical-align` raises it

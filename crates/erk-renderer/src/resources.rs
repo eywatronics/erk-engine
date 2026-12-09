@@ -18,7 +18,7 @@ use vello_cpu::Pixmap;
 use vello_cpu::color::PremulRgba8;
 
 use crate::fonts::HostFonts;
-use crate::list::{DisplayItem, DisplayList, FontId, ImageId, TableUpdate};
+use crate::list::{DisplayItem, DisplayList, FontFile, FontId, ImageId, TableUpdate};
 use crate::messages::{FontCatalog, ResourceKind, ResourceRequest, ResourceResponse};
 
 /// The largest image side Erk decodes. Larger ones are refused rather than
@@ -145,9 +145,13 @@ impl Resources {
         let mut updates = Vec::new();
         let ids = self.faces.borrow();
         for (at, face) in ids.faces.iter().enumerate().skip(self.sent.fonts) {
+            let data = match crate::text::embedded_face(&face.data) {
+                Some(embedded) => FontFile::Embedded(embedded),
+                None => FontFile::Bytes(face.data.data().to_vec()),
+            };
             updates.push(TableUpdate::Font {
                 id: FontId(u32::try_from(at).expect("fewer than 2^32 faces")),
-                data: face.data.data().to_vec(),
+                data,
                 index: face.index,
             });
         }

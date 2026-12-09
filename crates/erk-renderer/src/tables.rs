@@ -1,7 +1,7 @@
 //! The raster's font and image tables: what the numbers in a display list
 //! stand for (list.rs). They are filled from `TableUpdate`s only, so the
 //! raster holds its own copy of every face and image it paints and shares
-//! nothing with the engine.
+//! nothing with the engine; the embedded faces it takes from the binary.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,7 +11,7 @@ use vello_cpu::Pixmap;
 use vello_cpu::color::PremulRgba8;
 use vello_cpu::peniko::Blob;
 
-use crate::list::{FontId, ImageId, TableUpdate};
+use crate::list::{FontFile, FontId, ImageId, TableUpdate};
 
 #[derive(Default)]
 pub(crate) struct Tables {
@@ -24,8 +24,11 @@ impl Tables {
         for update in updates {
             match update {
                 TableUpdate::Font { id, data, index } => {
-                    self.fonts
-                        .insert(id, FontData::new(Blob::new(Arc::new(data)), index));
+                    let data = match data {
+                        FontFile::Bytes(bytes) => Blob::new(Arc::new(bytes)),
+                        FontFile::Embedded(face) => crate::text::embedded_blob(face),
+                    };
+                    self.fonts.insert(id, FontData::new(data, index));
                 }
                 TableUpdate::Image {
                     id,
@@ -100,6 +103,72 @@ mod tests {
         resources.new_document();
         let (list, _) = page.prepare(200, 100, 1.0, &mut resources, &mut |_| {});
         assert!(resources.table_updates(&list).is_empty());
+    }
+
+    #[test]
+    fn embedded_faces_cross_by_name_and_the_hosts_as_bytes() {
+        // The embedded faces reach the raster without their bytes: its
+        // table holds the binary's own. The host's face crosses as bytes.
+        const ERK_TEST: &[u8] = include_bytes!("../tests/fonts/ErkTest.ttf");
+        let mut page = Page::parse(
+            r#"<p style="font-family: 'Noto Sans'">Erk <b>bir</b> <span style="font-family: 'Erk Test'">x</span></p>"#,
+        );
+        let mut resources = Resources::default();
+        resources.set_fonts(crate::messages::FontCatalog {
+            families: vec!["Erk Test".to_owned()],
+            generic: Vec::new(),
+            fallback: Vec::new(),
+        });
+        let (_, requests) = page.prepare(200, 100, 1.0, &mut resources, &mut |_| {});
+        assert!(!requests.is_empty(), "the host's face is asked for");
+        for request in &requests {
+            resources.complete(&ResourceResponse {
+                id: request.id,
+                mime: "font/ttf".to_owned(),
+                data: ERK_TEST.to_vec(),
+            });
+        }
+        let (list, _) = page.prepare(200, 100, 1.0, &mut resources, &mut |_| {});
+        let updates = resources.table_updates(&list);
+        let mut files: Vec<(FontId, String)> = updates
+            .iter()
+            .filter_map(|update| match update {
+                TableUpdate::Font { id, data, .. } => Some((
+                    *id,
+                    match data {
+                        FontFile::Embedded(face) => format!("{face:?}"),
+                        FontFile::Bytes(bytes) => format!("{} bytes", bytes.len()),
+                    },
+                )),
+                _ => None,
+            })
+            .collect();
+        files.sort_by(|a, b| a.1.cmp(&b.1));
+        let names: Vec<&str> = files.iter().map(|(_, name)| name.as_str()).collect();
+        let host = format!("{} bytes", ERK_TEST.len());
+        assert_eq!(names, [host.as_str(), "NotoSansBold", "NotoSansRegular"]);
+        let mut tables = Tables::default();
+        tables.apply(updates);
+        let bytes = |at: usize| tables.font(files[at].0).expect("in the table").data.data();
+        assert!(bytes(0) == ERK_TEST, "the host's face");
+        // Each face's own file, and the bytes the engine shapes with, not a
+        // copy of them.
+        for (at, face, file) in [
+            (
+                1,
+                crate::list::EmbeddedFace::NotoSansBold,
+                &include_bytes!("../assets/fonts/NotoSans-Bold.ttf")[..],
+            ),
+            (
+                2,
+                crate::list::EmbeddedFace::NotoSansRegular,
+                &include_bytes!("../assets/fonts/NotoSans-Regular.ttf")[..],
+            ),
+        ] {
+            assert!(bytes(at) == file, "{face:?} is its own file");
+            let embedded = crate::text::embedded_blob(face);
+            assert_eq!(bytes(at).as_ptr(), embedded.data().as_ptr(), "{face:?}");
+        }
     }
 
     #[test]

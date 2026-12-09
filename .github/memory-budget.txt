@@ -9,7 +9,7 @@
 # and set each budget 10% above it. Lowering one is always allowed;
 # raising one needs a reason on its line:
 #   <key> <bytes>  # raised: <reason>
-small-live 6616911
-small-peak 8956999
-cards-live 64286103
-cards-peak 72388288
+small-live 5238440
+small-peak 7578529
+cards-live 62907642
+cards-peak 71009827
