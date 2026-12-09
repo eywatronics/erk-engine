@@ -58,7 +58,7 @@ use taffy::{
     LayoutPartialTree, LengthPercentage, LengthPercentageAuto, Line, Overflow, Point,
     RequestedAxis, ResolveOrZero, RoundTree, RunMode, Size, SizingMode, Style, TraversePartialTree,
     TraverseTree, compute_block_layout, compute_cached_layout, compute_flexbox_layout,
-    compute_grid_layout, compute_leaf_layout, compute_root_layout, round_layout,
+    compute_grid_layout, compute_leaf_layout, compute_root_layout,
 };
 
 use std::collections::HashMap;
@@ -391,7 +391,6 @@ pub(crate) fn layout(
             height: AvailableSpace::Definite(height),
         },
     );
-    round_layout(&mut tree, root);
 
     let shaped_count = tree.text.shaped();
     let laid_out_count = tree.computed.iter().filter(|computed| **computed).count();
@@ -400,10 +399,32 @@ pub(crate) fn layout(
         mut placed,
         ..
     } = tree;
-    snap_locations(&nodes, &mut placed, usize::from(root));
-    place_at_static_positions(doc, &nodes, &mut placed);
-    move_relative_atoms(&nodes, &mut placed);
-    relative_to_dom(doc, &nodes, &mut placed);
+    let walked = place(doc, &nodes, &mut placed, reserved, usize::from(root));
+    let moved = place_at_static_positions(&nodes, &mut placed, &walked)
+        | move_relative_atoms(&nodes, &mut placed, &walked.paragraphs);
+    // Each element's position relative to its nearest DOM ancestor with a
+    // box. Layout places a box relative to its parent in the layout tree,
+    // which differs from the DOM for atomic inlines inside inline elements
+    // or anonymous boxes, and for absolutely positioned elements, whose
+    // parent is their containing block. Anonymous boxes stay relative to
+    // their block. This walked the DOM; the elements are those the layout
+    // walk reached, and no test, the robustness corpus and the fuzzed host
+    // calls among them, makes a box that walk does not reach.
+    let absolute = if moved {
+        absolute_positions(doc, &nodes, &placed)
+    } else {
+        walked.absolute
+    };
+    for &(index, above) in &walked.elements {
+        let here = absolute[index as usize];
+        let above = absolute.get(above as usize).copied().unwrap_or(Point::ZERO);
+        if let Some(layout) = placed.get_mut(index as usize) {
+            layout.location = Point {
+                x: here.x - above.x,
+                y: here.y - above.y,
+            };
+        }
+    }
     let mut text: Vec<Option<Arc<ShapedText>>> = nodes
         .iter_mut()
         .enumerate()
@@ -473,27 +494,132 @@ pub(crate) fn layout(
     )
 }
 
+/// What [`place`] found on its walk down the layout tree.
+struct Walked {
+    /// Each box's absolute position, by slot.
+    absolute: Vec<Point<f32>>,
+    /// The element boxes it reached, each with the slot of its nearest DOM
+    /// ancestor with a box ([`NO_BOX`] for none), to be placed relative to
+    /// that one.
+    elements: Vec<(u32, u32)>,
+    /// The boxes with a static position to take.
+    statics: Vec<usize>,
+    /// The paragraphs that move atomic inlines by a relative offset.
+    paragraphs: Vec<usize>,
+}
+
+/// Round each box's layout as Taffy rounds it, snap its position as Chrome
+/// does, and find each box's absolute position, in one walk down the
+/// layout tree. Taffy's rounding, the snapping and the absolute positions
+/// were a walk over every box each, and the static positions and the move
+/// to DOM parents another: on B20's page of 10 000 elements and 22 000
+/// boxes, a keystroke that lays out five boxes walked all of them six
+/// times (M5.14).
+///
 /// Taffy rounds each box's position relative to its parent's, so a
 /// parent's fraction of a pixel is lost and a box can land a pixel away from
 /// where Chrome draws it. Chrome snaps absolute positions: each box's
 /// rounded offset here is its rounded absolute position minus its parent's
 /// (found by the Chrome reference test: a `<sup>` line's fraction moved a
 /// `vertical-align: middle` box further down the page). Sizes, borders and
-/// padding are already rounded that way by Taffy.
-fn snap_locations(nodes: &[LayoutNode], placed: &mut Placed, root: usize) {
+/// padding are rounded as Taffy rounds them, from the absolute position.
+fn place(
+    doc: &Document,
+    nodes: &[LayoutNode],
+    placed: &mut Placed,
+    slots: usize,
+    root: usize,
+) -> Walked {
     let round = |value: f32| (value + 0.5).floor();
-    let mut stack = vec![(root, 0.0_f32, 0.0_f32)];
-    while let Some((index, parent_x, parent_y)) = stack.pop() {
-        let unrounded = nodes[index].unrounded.location;
-        let (x, y) = (parent_x + unrounded.x, parent_y + unrounded.y);
+    let mut walked = Walked {
+        absolute: vec![Point::ZERO; nodes.len()],
+        elements: Vec::new(),
+        statics: Vec::new(),
+        paragraphs: Vec::new(),
+    };
+    // A box, its parent's unrounded absolute position, its parent's final
+    // one, and its parent's slot.
+    let mut stack = vec![(root, Point::ZERO, Point::ZERO, None::<usize>)];
+    while let Some((index, parent_x, parent_at, parent)) = stack.pop() {
+        let node = &nodes[index];
+        let unrounded = node.unrounded;
+        let (x, y) = (
+            parent_x.x + unrounded.location.x,
+            parent_x.y + unrounded.location.y,
+        );
         if let Some(layout) = placed.get_mut(index) {
-            layout.location.x = round(x) - round(parent_x);
-            layout.location.y = round(y) - round(parent_y);
+            *layout = rounded(&unrounded, x, y);
+            layout.location.x = round(x) - round(parent_x.x);
+            layout.location.y = round(y) - round(parent_x.y);
         }
-        for child in &nodes[index].children {
-            stack.push((usize::from(*child), x, y));
+        let location = placed[index].location;
+        let here = Point {
+            x: parent_at.x + location.x,
+            y: parent_at.y + location.y,
+        };
+        walked.absolute[index] = here;
+        if index < slots
+            && node.in_tree
+            && let Some(id) = node.element
+        {
+            let dom_parent = doc.node(id).and_then(|node| node.parent());
+            let above = match (dom_parent, parent) {
+                (Some(dom), Some(parent)) if dom.index() as usize == parent => Some(parent),
+                _ => box_above(doc, nodes, id),
+            };
+            walked
+                .elements
+                .push((index as u32, above.map_or(NO_BOX, |above| above as u32)));
+        }
+        if node.static_position().is_some() {
+            walked.statics.push(index);
+        }
+        if node.in_tree
+            && node
+                .paragraph
+                .as_ref()
+                .is_some_and(|paragraph| !paragraph.moved_atoms.is_empty())
+        {
+            walked.paragraphs.push(index);
+        }
+        for child in &node.children {
+            stack.push((usize::from(*child), Point { x, y }, here, Some(index)));
         }
     }
+    walked
+}
+
+/// The slot of the nearest DOM ancestor of `id` with a box, if any has.
+fn box_above(doc: &Document, nodes: &[LayoutNode], id: NodeId) -> Option<usize> {
+    let mut at = doc.node(id).and_then(|node| node.parent());
+    while let Some(ancestor) = at {
+        let index = ancestor.index() as usize;
+        if nodes.get(index).is_some_and(|node| node.in_tree) {
+            return Some(index);
+        }
+        at = doc.node(ancestor).and_then(|node| node.parent());
+    }
+    None
+}
+
+/// `unrounded` rounded as Taffy's `round_layout` rounds it, its parent's
+/// absolute position plus its own at `(x, y)`: each edge at a whole pixel
+/// of the page. The position is the caller's.
+fn rounded(unrounded: &Unrounded, x: f32, y: f32) -> Layout {
+    let round = |value: f32| (value + 0.5).floor();
+    let mut layout = unrounded.layout();
+    let (size, border, padding) = (unrounded.size, unrounded.border, unrounded.padding);
+    layout.size.width = round(x + size.width) - round(x);
+    layout.size.height = round(y + size.height) - round(y);
+    layout.border.left = round(x + border.left) - round(x);
+    layout.border.right = round(x + size.width) - round(x + size.width - border.right);
+    layout.border.top = round(y + border.top) - round(y);
+    layout.border.bottom = round(y + size.height) - round(y + size.height - border.bottom);
+    layout.padding.left = round(x + padding.left) - round(x);
+    layout.padding.right = round(x + size.width) - round(x + size.width - padding.right);
+    layout.padding.top = round(y + padding.top) - round(y);
+    layout.padding.bottom = round(y + size.height) - round(y + size.height - padding.bottom);
+    layout
 }
 
 /// Each box's absolute position, down the layout tree.
@@ -520,10 +646,13 @@ fn absolute_positions(doc: &Document, nodes: &[LayoutNode], placed: &Placed) -> 
 /// boxes in flow after it, so moving it changes nothing else. An element
 /// whose static position is inside another such element sees that one's
 /// position before the move (rare; not handled).
-fn place_at_static_positions(doc: &Document, nodes: &[LayoutNode], placed: &mut Placed) {
-    let absolute = absolute_positions(doc, nodes, placed);
+///
+/// Returns whether it moved any.
+fn place_at_static_positions(nodes: &[LayoutNode], placed: &mut Placed, walked: &Walked) -> bool {
+    let absolute = &walked.absolute;
     let round = |value: f32| (value + 0.5).floor();
-    for index in 0..nodes.len() {
+    let mut moved = false;
+    for &index in &walked.statics {
         let Some(source) = nodes[index].static_position() else {
             continue;
         };
@@ -594,7 +723,9 @@ fn place_at_static_positions(doc: &Document, nodes: &[LayoutNode], placed: &mut 
         if auto_y {
             layout.location.y = static_point.y + layout.margin.top - parent.y;
         }
+        moved = true;
     }
+    moved
 }
 
 /// The size of the content box of a box laid out as `layout`.
@@ -625,19 +756,14 @@ fn relative_offsets(paragraph: &Paragraph, content: Size<f32>) -> Vec<(f32, f32)
 
 /// Move each atomic inline that a relatively positioned inline element
 /// holds by the element's offset: after line breaking, which it changes
-/// nothing of.
-fn move_relative_atoms(nodes: &[LayoutNode], placed: &mut Placed) {
-    for index in 0..nodes.len() {
-        let Some(paragraph) = nodes[index]
-            .paragraph
-            .as_ref()
-            .filter(|_| nodes[index].in_tree)
-        else {
+/// nothing of. `paragraphs` are those with any to move. Returns whether it
+/// moved any.
+fn move_relative_atoms(nodes: &[LayoutNode], placed: &mut Placed, paragraphs: &[usize]) -> bool {
+    let mut moved = false;
+    for &index in paragraphs {
+        let Some(paragraph) = nodes[index].paragraph.as_ref() else {
             continue;
         };
-        if paragraph.moved_atoms.is_empty() {
-            continue;
-        }
         let offsets = relative_offsets(paragraph, content_size(&placed[index]));
         for &(atom, relative) in &paragraph.moved_atoms {
             let Some(&(dx, dy)) = usize::from(relative)
@@ -649,9 +775,11 @@ fn move_relative_atoms(nodes: &[LayoutNode], placed: &mut Placed) {
             if let Some(layout) = placed.get_mut(atom) {
                 layout.location.x += dx;
                 layout.location.y += dy;
+                moved = true;
             }
         }
     }
+    moved
 }
 
 /// Where an absolutely positioned child's static position lies in its flex
@@ -723,34 +851,6 @@ fn sole_flex_item_offset(
         (free_x * main, free_y * cross)
     } else {
         (free_x * cross, free_y * main)
-    }
-}
-
-/// Make every element's position relative to its nearest DOM ancestor with
-/// a box. Layout places a box relative to its parent in the layout tree,
-/// which differs from the DOM for atomic inlines inside inline elements or
-/// anonymous boxes, and for absolutely positioned elements, whose parent is
-/// their containing block. Anonymous boxes stay relative to their block.
-fn relative_to_dom(doc: &Document, nodes: &[LayoutNode], placed: &mut Placed) {
-    let absolute = absolute_positions(doc, nodes, placed);
-    // Down the DOM, with the absolute position of the nearest box above.
-    let mut stack = vec![(doc.root(), Point::ZERO)];
-    while let Some((id, above)) = stack.pop() {
-        let index = id.index() as usize;
-        let mut origin = above;
-        if nodes[index].in_tree {
-            let here = absolute[index];
-            if let Some(layout) = placed.get_mut(index) {
-                layout.location = Point {
-                    x: here.x - above.x,
-                    y: here.y - above.y,
-                };
-            }
-            origin = here;
-        }
-        for child in doc.children(id) {
-            stack.push((child, origin));
-        }
     }
 }
 
