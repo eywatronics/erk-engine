@@ -395,7 +395,7 @@ formlardan sonraya alınması) planın kararlarında, gerekçesiyle:
 | M5.10 | Onay kutusu, radyo, düğme, `select` (listesi üst katmanda), form gönderimi | Bitti: onay kutusu ve radyo (tıklamadan önce değişiyor, iptalde geri dönüyor), `label`, `:checked`, `:disabled`, `fieldset`; düğmelerin görünümü ve form gönderimi (`method=dialog` dahil); açılır `select`, tuşları ve sayfa içi listesi; her biri Chrome referans sayfasıyla, liste golden görüntüyle |
 | M5.11 | Erişilebilirlik (AccessKit) | Bitti: DOM'dan erişilebilirlik ağacı (rol, ad, değer, durum; `role`, `aria-*`, `<label>`), pencere platforma veriyor, host'un kendi penceresi C-ABI'den okuyor |
 | M5.12 | Temel geçişler | Bitti: `color`, `background-color`, `opacity`, `transform` geçişleri, zaman host'un saatinden; altın görüntüler belirli zamanlarda, fuzz geçişin ortasında |
-| M5.13 | Bellek: önce ölçüm (aşama aşama döküm, B16), sonra diyet; bütçe CI'da | Yeni (2026-10-12 kararı) |
+| M5.13 | Bellek: önce ölçüm (aşama aşama döküm, B16), sonra diyet; bütçe CI'da | Bitti (2026-12-09, proje sahibinin kararı: seviye yeterli): kartlı sayfa CPU'da 472 → 90 MB, GPU'da 793 → 177 MB; B16'nın yığını 437 → 57 MB ve bütçesi CI'da. Electron'un yarısı çıtası CPU yolunda tutuyor (%22, %45), GPU yolunda tutmuyor (%85, %79): açık soru |
 | M5.14 | Kabul | Yeni |
 
 **Kabul:** 10 bin düğümlü bir belgede bir metin alanına yazarken p95 kare süresi
