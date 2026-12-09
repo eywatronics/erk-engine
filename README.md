@@ -23,26 +23,27 @@ no browser process and no JavaScript engine inside it, ever.
 
 Private memory of the whole process tree, each page in an 800 × 600 window
 (`tests/memory-compare/compare.ps1`, Windows 11, Electron 45.4.1, measured
-2026-12-02):
+2026-12-09):
 
 | Page | Rendering | Erk | Electron | Erk / Electron |
 |---|---|---:|---:|---:|
-| `examples/m2-demo.html`, a small UI | CPU | 26.8 MB | 107.6 MB | **25%** |
-| `examples/erk-10000.html`, 10,000 cards | CPU | 137.9 MB | 198.5 MB | **70%** |
-| `examples/m2-demo.html`, a small UI | GPU (DX12) | 152.7 MB | 115.7 MB | 132% |
-| `examples/erk-10000.html`, 10,000 cards | GPU (DX12) | 251.7 MB | 187.2 MB | 134% |
+| `examples/m2-demo.html`, a small UI | CPU | 23.6 MB | 105.8 MB | **22%** |
+| `examples/erk-10000.html`, 10,000 cards | CPU | 89.9 MB | 201.3 MB | **45%** |
+| `examples/m2-demo.html`, a small UI | GPU (DX12) | 117.0 MB | 137.7 MB | 85% |
+| `examples/erk-10000.html`, 10,000 cards | GPU (DX12) | 177.1 MB | 223.5 MB | 79% |
 
-- **Drawn on the CPU, Erk takes a quarter of Electron's memory on a small
-  page** and less than three quarters on a page of 10,000 cards.
-- **Drawn on the GPU, it takes more than Electron.** Most of that is a fixed
-  cost of the DX12 path: 114–126 MB more than the CPU path on both pages,
-  the small one included. `--gl` draws through OpenGL instead,
-  with less memory. Bringing the GPU path down is open work.
-- **The project's own bar is half of Electron's memory in the worst case,
-  with the GPU and without. It is not met yet.** A memory diet (M5.13) took
-  the 10,000-card page from 437 MB of live heap to 93 MB, and its private
-  memory from 472 MB to 138 MB on the CPU and from 793 MB to 252 MB on the
-  GPU; it goes on.
+- **Drawn on the CPU, Erk takes less than a quarter of Electron's memory
+  on a small page** and less than half on a page of 10,000 cards.
+- **Drawn on the GPU, it takes four fifths of Electron's.** Most of that is
+  a fixed cost of the DX12 path, the driver's and wgpu's share of the
+  process: 87–94 MB more than the CPU path on both pages. Erk lets Windows
+  choose the GPU, as Chrome and Electron do: on a laptop with two, the
+  power-saving one.
+- **The project's bar is half of Electron's memory in the worst case. It
+  holds on the CPU and not on the GPU.** A memory diet (M5.13) took the
+  10,000-card page from 437 MB of live heap to 57 MB, and its private
+  memory from 472 MB to 90 MB on the CPU and from 793 MB to 177 MB on the
+  GPU. Bringing the GPU path down is open work.
 
 > **Erk is early.** It renders pages to a window or a PNG; takes pointer,
 > wheel, keyboard and IME input; and can be embedded from Rust or C. A host
@@ -209,7 +210,7 @@ every frame checked against a full recompute in the tests:
 | One text changes among 10,000 elements (B1) | 18.6 ms median a frame; 454 ms at p95 before M5 |
 | A text field's caret blinks on a 5000-element page (B17) | 3.8 ms median, 4.7 ms p95: no styling, no layout, only the changed tiles repainted |
 | Repaint after a change | only the 32 px tiles that changed: about 2 ms of raster for one changed text |
-| Memory | See [At a glance](#at-a-glance). Live heap of the 10,000-card page (B16, `cargo run --release -p erk --example memory`): 93 MB, about 3.2 KB an element (437 MB before M5.13) |
+| Memory | See [At a glance](#at-a-glance). Live heap of the 10,000-card page (B16, `cargo run --release -p erk --example memory`): 57 MB, about 1.9 KB an element (437 MB before M5.13), held under a budget in CI |
 | Release binary, default profile (Windows) | 16.2 MB (measured at M3; the Linux binary is held under a 42.2 MB budget in CI) |
 
 The [Web Platform Tests](https://web-platform-tests.org/) reftests run in
@@ -239,7 +240,7 @@ and may only rise unless a written reason says otherwise.
 | M2 | Input, hit testing, scrolling, GPU rendering; the counter demo | Done |
 | M3 | Rust API and C ABI | Done |
 | M4 | Mutable DOM and events, gradients, 2D transforms; TodoMVC | Done |
-| M5 | Incremental rendering, forms, IME, accessibility | In progress: incremental rendering, focus and form values, text fields with selection, the clipboard and IME, the top layer (`<details>`, `<dialog>`, popovers), checkboxes, radio buttons, buttons and `select`, an accessibility tree and transitions are done; the memory diet (M5.13) is underway, then acceptance |
+| M5 | Incremental rendering, forms, IME, accessibility | In progress: incremental rendering, focus and form values, text fields with selection, the clipboard and IME, the top layer (`<details>`, `<dialog>`, popovers), checkboxes, radio buttons, buttons and `select`, an accessibility tree and transitions are done, and so is the memory diet (M5.13); acceptance is next |
 | M6 | Bindings: Python, Go, JavaScript/TypeScript (Node.js, Bun) | Planned |
 | M7 | Developer tools, written with Erk | Planned |
 | M8 | Packaging, ABI 1.0 | Planned |

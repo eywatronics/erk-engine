@@ -384,7 +384,7 @@ Erk'in hedefi az bellek; 2026-10-12'nin ölçümü bunu tutmuyor. Kabulden
 | `erk-10000.html`, CPU raster'ı | 485 MB | 472 MB (eleman başına ~15 KB) |
 | `erk-10000.html`, GPU | 633 MB | 793 MB |
 
-- [ ] Önce ölçüm: belleğin nereye gittiği aşama aşama (DOM, stil, yerleşim
+- [x] Önce ölçüm: belleğin nereye gittiği aşama aşama (DOM, stil, yerleşim
   ağacı, şekillendirme önbelleği ve paragraf sonuçları, tutulan liste,
   yazı tipleri, raster ve GPU tamponları), sayaçlı ayırıcıyla (C-ABI'nin
   bellek testindeki gibi) ve ölçüm aracında bir bellek senaryosuyla (B16:
@@ -392,14 +392,20 @@ Erk'in hedefi az bellek; 2026-10-12'nin ölçümü bunu tutmuyor. Kabulden
   şüpheler: paragraf düzeninin iki kopyası (önbellekte kırılmamış, sonuçta
   satırlara bölünmüş), kalıcı yerleşim ağacının düğüm boyutu (Taffy
   önbelleği), eleman başına stil verisi, GPU yolunda wgpu ve vello_hybrid
-  tamponlarının ön tahsisi.
-- [ ] Hedefler (proje sahibinin, 2026-10-12): küçük sayfada CPU raster'ıyla
+  tamponlarının ön tahsisi. B16 (`crates/erk/examples/memory.rs`, ilk PR).
+- [x] Hedefler (proje sahibinin, 2026-10-12): küçük sayfada CPU raster'ıyla
   özel bellek 24 MB'tan 12–14 MB'a; `erk-10000.html`'de eleman başına
   15 KB'tan 3–4 KB'a (toplam 100–150 MB); GPU yolunun özel belleği ölçülüp
-  ön tahsisi küçültülmüş (sayı ölçümden sonra).
-- [ ] Sciter ve Slint gibi hafif motorlarla karşılaştırma aynı sayfalarla ve
-  aynı yöntemle ölçülür; ölçülmemiş sayı yayımlanmaz.
-- [ ] **Electron ve Chrome'la karşılaştırma (proje sahibinin kararı,
+  ön tahsisi küçültülmüş (sayı ölçümden sonra). **Sonuç (2026-12-09):**
+  kartlı sayfa 482,9 MB'tan 89,9 MB'a (eleman başına 3,0 KB; B16'nın
+  yığını 1,9 KB) tuttu. GPU yolu küçük sayfada 345,8 MB'tan 117,0 MB'a
+  indi. Küçük sayfa CPU'da 23,6 MB: 12–14 MB tutmadı (yığın 4,8 MB; kalan
+  pencere tamponları, Windows'un yığın ve iş parçacığı payı, sistem
+  kitaplıkları). Proje sahibi 2026-12-09'da bu seviyeyi yeterli buldu.
+- [x] ~~Sciter ve Slint gibi hafif motorlarla karşılaştırma aynı sayfalarla ve
+  aynı yöntemle ölçülür; ölçülmemiş sayı yayımlanmaz.~~ Yerini Electron ve
+  Chrome karşılaştırması aldı (2026-11-23).
+- [x] **Electron ve Chrome'la karşılaştırma (proje sahibinin kararı,
   2026-11-23; Sciter ve Slint'in yerine).** Aynı sayfalar, aynı boyut, GPU
   açık ve kapalı; Electron ve Chrome'un bütün süreç ağacı (tarayıcı, GPU,
   sayfa ve yardımcı süreçler) toplanarak, özel bellek ve çalışma kümesi.
@@ -408,6 +414,11 @@ Erk'in hedefi az bellek; 2026-10-12'nin ölçümü bunu tutmuyor. Kabulden
   yolunda da CPU yolunda da; olağan bir sayfada Electron ~200 MB iken Erk
   ~20 MB civarında (proje sahibinin gerekçesi: saf Rust bir motor).
   Electron'un indirilmesi (npm) proje sahibinin onayıyla.
+  **Sonuç (2026-12-09, `tests/memory-compare/compare.ps1`, DX12):** GPU
+  kapalı küçük sayfada %22, kartlı sayfada %45: çıta tutuyor. GPU açık %85
+  ve %79: tutmuyor; açığın çoğu sürücünün ve wgpu'nun süreç başına payı
+  (Intel'de ~45 MB). Proje sahibi bu seviyeyi yeterli buldu; GPU yolu açık
+  soru olarak M5'in sonrasına kaldı (yürütme notları, kapanış).
 
 Dışarıdan gelen öneriler (2026-10-13), Erk'in koduna ve kurallarına göre
 değerlendirildi; tahmini kazançları ölçülmeden alınmadı:
@@ -671,7 +682,8 @@ kendi PR'ı, her biri B16 ve Electron karşılaştırmasıyla.
 
 - [ ] 10 bin düğümlü belgede metin alanına yazarken p95 hedefi tutuyor;
   B1–B11 tabana karşı yayımlı; bellek hedefleri tutuyor; `roadmap.md`'de
-  M5 "Bitti".
+  M5 "Bitti". Bellek: M5.13'ün kapanışındaki seviye proje sahibinin
+  kararıyla yeterli (2026-12-09); bütçesi CI'da (B16).
 
 ### M5 kabulü
 
@@ -1894,3 +1906,13 @@ Otuz birinci PR: gömülü yazı tipleri raster'a adlarıyla gidiyor (M5.13).
 | Reddedilen | Sistem yazı tiplerini de paylaşmak (`Arc` ya da `Blob` ile raster'a): düz veri kuralını değiştirir, proje sahibinin kararı |
 | Test ve mutasyonlar | `embedded_faces_cross_by_name_and_the_hosts_as_bytes`: gömülü iki yüz adıyla, host'un yüzü baytlarıyla gidiyor; raster'ın tablosunda her gömülü yüz kendi dosyasının baytları ve motorun blob'unun aynı adresi (kopya yok). 5 mutasyonun 5'i yakalandı: düz yüzü tanımamak, raster'da yüzleri takas etmek, raster'ın gömülü baytları kopyalaması, motorun bayt göndermesi, raster'ın iki ada tek yüz vermesi. İlk turda takas kaçtı: test raster'ı mutasyonun bozduğu işlevin kendisiyle karşılaştırıyordu; şimdi dosyanın içeriğiyle de karşılaştırıyor |
 | Kalan | Raster'daki sistem yazı tipi kopyaları (düz veri kuralı) |
+
+M5.13'ün kapanışı (2026-12-09).
+
+| Konu | Not |
+|---|---|
+| Karar | Proje sahibi (2026-12-09): RAM optimizasyonu yeterli seviyeye geldi, sonraki adımlara geçiliyor |
+| Son karşılaştırma | `compare.ps1`, DX12, `main` (#146 ve #147 ile), özel bellek, Erk / Electron / Chrome. `m2-demo.html` GPU açık 117,0 / 137,7 / 285,7 MB (%85), kapalı 23,6 / 105,8 / 222,7 MB (%22). `erk-10000.html` GPU açık 177,1 / 223,5 / 428,4 MB (%79), kapalı 89,9 / 201,3 / 347,0 MB (%45). Çalışma kümesinde GPU açık %49 ve %53 |
+| Baştan sona | 2026-10-12'den bugüne, özel bellek: küçük sayfa CPU 23,7 → 23,6 MB (yığın 7,6 → 4,8 MB; 2026-11-23'te süreç 27,5 MB'a çıkmıştı), GPU 344 → 117,0 MB; kartlı sayfa CPU 472 → 89,9 MB, GPU 793 → 177,1 MB. B16'nın kartlı sayfası 437,1 MB'tan 57,2 MB'a |
+| Bütçe | B16'nın dört sayısı CI'da (`size` job'ı, `.github/memory-budget.txt`), son ölçümün %110'u |
+| Açık sorular (M5'in sonrası) | GPU yolunda çıta: sürücünün ve wgpu'nun süreç başına payı; wgpu'nun seçmediği adaptörleri açmaması ~12 MB ve wgpu-hal'ı değiştirmeyi gerektiriyor (çatal ya da katkı). Sistem yazı tiplerinin raster'daki kopyası: düz veri kuralını değiştirmeyi gerektiriyor. Küçük sayfanın yığın dışı payı (~9 MB: Windows'un yığın segmentleri, iş parçacığı yığınları, sistem kitaplıkları). Gömülü Linux hedefinde (doğrudan Wayland) ölçüm referans cihazla |
