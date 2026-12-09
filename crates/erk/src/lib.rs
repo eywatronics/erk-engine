@@ -634,6 +634,14 @@ impl App {
         }
     }
 
+    /// Ask the window's raster for its last CPU frame again: the window
+    /// let its copy go once it was on screen.
+    pub(crate) fn frame_again(&self) {
+        if let Output::Window(Some(raster)) = &self.output {
+            raster.again();
+        }
+    }
+
     /// The raster has painted the frame it was given: its timings are
     /// complete.
     pub(crate) fn painted(&mut self) {

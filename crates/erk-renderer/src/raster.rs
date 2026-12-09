@@ -212,6 +212,16 @@ impl Rasterizer {
         out
     }
 
+    /// The last frame painted on the CPU once more, as it was painted: for
+    /// a host that let its copy go. Nothing before the first CPU frame, or
+    /// once the GPU draws.
+    fn again(&self) -> Option<Painted> {
+        let ((_, pixels), last) = (self.cpu_frame.as_ref()?, self.last.as_ref()?);
+        let frame = Frame::new(last.width, last.height, pixels.clone(), last.list.dump())
+            .painted_with_resources_pending(last.pending);
+        Some(Painted::Frame(frame))
+    }
+
     /// Skip `prepared` for a newer frame: its table updates still apply.
     fn skip(&mut self, prepared: Prepared) {
         self.tables.apply(prepared.updates);
@@ -221,6 +231,7 @@ impl Rasterizer {
 enum ToRaster {
     Paint(Prepared),
     Skip(Prepared),
+    Again,
     Shutdown,
 }
 
@@ -308,6 +319,15 @@ impl RasterThread {
     pub fn skip(&self, prepared: Prepared) {
         let _ = self.to.send(ToRaster::Skip(prepared));
     }
+
+    /// Send the last CPU frame again, its pixels as the raster keeps them
+    /// for painting the next one: a window that shows a frame need not
+    /// keep a copy of its own (M5.13), and asks for it when the screen
+    /// lost it. Nothing comes before the first CPU frame or on the GPU,
+    /// and a frame being painted comes in its place.
+    pub fn again(&self) {
+        let _ = self.to.send(ToRaster::Again);
+    }
 }
 
 impl Drop for RasterThread {
@@ -336,6 +356,7 @@ fn run(mut rasterizer: Rasterizer, inbox: &Receiver<ToRaster>, sink: &mut impl F
         let mut out = rasterizer.poll();
         // Only the newest of the queued frames is painted.
         let mut newest = None;
+        let mut again = false;
         let mut message = first;
         while let Some(current) = message {
             match current {
@@ -351,12 +372,15 @@ fn run(mut rasterizer: Rasterizer, inbox: &Receiver<ToRaster>, sink: &mut impl F
                     }
                     rasterizer.skip(prepared);
                 }
+                ToRaster::Again => again = true,
                 ToRaster::Shutdown => return,
             }
             message = inbox.try_recv().ok();
         }
         if let Some(prepared) = newest {
             out.extend(rasterizer.paint(prepared));
+        } else if again {
+            out.extend(rasterizer.again());
         }
         out.into_iter().for_each(&mut *sink);
     }
@@ -396,6 +420,53 @@ mod tests {
             painted.rgba().chunks(4).any(|pixel| pixel[0] < 128),
             "the text is painted"
         );
+    }
+
+    fn prepared(html: &str, width: u16) -> Prepared {
+        let mut engine = Engine::new();
+        engine.load_html(html);
+        engine.resize(width, 60);
+        engine.prepare().0.expect("a frame")
+    }
+
+    #[test]
+    fn the_last_cpu_frame_comes_again_as_it_was_painted() {
+        let mut rasterizer = Rasterizer::new(Start::Cpu);
+        assert!(rasterizer.again().is_none(), "nothing painted yet");
+        let painted = frame(rasterizer.paint(prepared(
+            r#"<p style="font-size: 30px; color: red">Erk</p>"#,
+            90,
+        )));
+        let again = frame(rasterizer.again().into_iter().collect());
+        assert_eq!(
+            (again.width(), again.height(), again.rgba()),
+            (painted.width(), painted.height(), painted.rgba())
+        );
+        assert_eq!(again.display_list(), painted.display_list());
+        assert_eq!(again.resources_pending(), painted.resources_pending());
+    }
+
+    #[test]
+    fn a_raster_asked_again_sends_its_frame_once() {
+        let (sink, painted) = std::sync::mpsc::channel();
+        let raster = RasterThread::cpu(move |done| {
+            let _ = sink.send(done);
+        });
+        let wait = || {
+            frame(vec![
+                painted
+                    .recv_timeout(std::time::Duration::from_secs(30))
+                    .expect("a frame"),
+            ])
+        };
+        raster.again();
+        raster.paint(prepared("<p>Erk</p>", 80));
+        let first = wait();
+        raster.again();
+        let again = wait();
+        assert_eq!(again.rgba(), first.rgba());
+        drop(raster);
+        assert!(painted.try_recv().is_err(), "nothing more was sent");
     }
 }
 

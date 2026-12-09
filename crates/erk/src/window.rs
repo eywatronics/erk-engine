@@ -64,6 +64,7 @@ pub(crate) fn run(app: &mut App) -> Result<(), RunError> {
         proxy,
         window: None,
         frame: None,
+        shown: None,
         pointer: (0.0, 0.0),
         modifiers: Modifiers::default(),
         started: Instant::now(),
@@ -153,8 +154,13 @@ struct Host<'a> {
     app: &'a mut App,
     proxy: EventLoopProxy<UserEvent>,
     window: Option<WindowState>,
-    /// The latest CPU frame, kept for redraws.
+    /// A CPU frame not yet in the window's buffer. Once there it goes: the
+    /// buffer holds the pixels, the raster a copy of its own for the next
+    /// frame, and a third would only grow the app by a frame (M5.13).
     frame: Option<Frame>,
+    /// The window's size in device pixels when its buffer last showed a
+    /// CPU frame: `None` before the first, and once the GPU draws.
+    shown: Option<(u32, u32)>,
     /// Where the pointer is, in CSS pixels, and the modifier keys held: a
     /// button event carries neither.
     pointer: (f32, f32),
@@ -222,7 +228,10 @@ impl Host<'_> {
 
     fn redraw(&mut self) {
         // Only frames the CPU painted are this window's to show.
-        let (Some(state), Some(frame)) = (&mut self.window, &self.frame) else {
+        if self.frame.is_none() && self.shown.is_none() {
+            return;
+        }
+        let Some(state) = &mut self.window else {
             return;
         };
         if state.surface.is_none() {
@@ -252,11 +261,29 @@ impl Host<'_> {
         let Ok(mut buffer) = surface.buffer_mut() else {
             return;
         };
-        let (width, height) = (size.width as usize, size.height as usize);
-        // White until the raster has caught up with the window's size.
-        buffer.fill(0x00ff_ffff);
-        blit(frame, &mut buffer, width, height);
-        let _ = buffer.present();
+        let now = (size.width, size.height);
+        match redraw_plan(self.frame.is_some(), self.shown, now, buffer.age()) {
+            Redraw::Show => {
+                let _ = buffer.present();
+            }
+            Redraw::Blit => {
+                let frame = self.frame.take().expect("a frame arrived");
+                let (width, height) = (size.width as usize, size.height as usize);
+                // White until the raster has caught up with the window's size.
+                buffer.fill(0x00ff_ffff);
+                blit(&frame, &mut buffer, width, height);
+                if buffer.present().is_ok() {
+                    self.shown = Some(now);
+                } else {
+                    self.frame = Some(frame);
+                }
+            }
+            Redraw::Ask => {
+                buffer.fill(0x00ff_ffff);
+                let _ = buffer.present();
+                self.app.frame_again();
+            }
+        }
     }
 
     /// What a screen reader asked (M5.11): the whole tree when it starts
@@ -505,6 +532,7 @@ impl ApplicationHandler<UserEvent> for Host<'_> {
                 // The raster draws into the window from now on: a CPU frame
                 // kept from before would be blitted over it.
                 self.frame = None;
+                self.shown = None;
                 if let Some(state) = &mut self.window {
                     state.surface = None;
                 }
@@ -553,6 +581,31 @@ fn key(logical: &WinitKey) -> Key {
         WinitKey::Character(text) if text.as_str() == " " => Key::Space,
         WinitKey::Character(text) => Key::Character(text.to_string()),
         _ => Key::Other,
+    }
+}
+
+/// What a redraw does with the window's buffer.
+#[derive(Debug, PartialEq, Eq)]
+enum Redraw {
+    /// Copy the frame that arrived into it, and let the frame go.
+    Blit,
+    /// It still holds the frame shown last, at the window's size: show it.
+    Show,
+    /// It lost the frame (a new size, or a platform's other buffer): white,
+    /// and the raster sends its frame again.
+    Ask,
+}
+
+/// What a redraw does: with a frame that `arrived`, the size the window
+/// had when its buffer last `shown` one, its size `now`, and the buffer's
+/// age as softbuffer gives it (1: it holds what was presented last).
+fn redraw_plan(arrived: bool, shown: Option<(u32, u32)>, now: (u32, u32), age: u8) -> Redraw {
+    if arrived {
+        Redraw::Blit
+    } else if age == 1 && shown == Some(now) {
+        Redraw::Show
+    } else {
+        Redraw::Ask
     }
 }
 
@@ -645,6 +698,22 @@ mod tests {
     use crate::Config;
 
     const PAGE: &str = r#"<html style="background: #123456"></html>"#;
+
+    #[test]
+    fn a_window_shows_what_its_buffer_holds_and_asks_for_what_it_lost() {
+        let size = (800, 600);
+        // A frame that arrived is copied in, whatever the buffer holds.
+        for (shown, age) in [(None, 0), (Some(size), 1), (Some((10, 10)), 1)] {
+            assert_eq!(redraw_plan(true, shown, size, age), Redraw::Blit);
+        }
+        // The buffer still holds the frame, at the size it was shown at.
+        assert_eq!(redraw_plan(false, Some(size), size, 1), Redraw::Show);
+        // Resized, a platform's fresh buffer, or one two presents old: the
+        // raster sends its frame again.
+        assert_eq!(redraw_plan(false, Some((640, 480)), size, 1), Redraw::Ask);
+        assert_eq!(redraw_plan(false, Some(size), size, 0), Redraw::Ask);
+        assert_eq!(redraw_plan(false, Some(size), size, 2), Redraw::Ask);
+    }
 
     #[test]
     fn a_wheel_turn_scrolls_towards_the_end_in_css_pixels() {
