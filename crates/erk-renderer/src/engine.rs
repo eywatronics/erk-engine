@@ -1579,6 +1579,66 @@ mod tests {
         );
     }
 
+    /// The URLs asked for in the frame after `change`, which follows a
+    /// frame that asked for every URL the page named and one that asked
+    /// for none. The host has the family `Erk Test`.
+    fn asked_after(html: &str, change: impl FnOnce(&mut Engine, u64)) -> Vec<String> {
+        let mut engine = Engine::new();
+        engine.set_fonts(crate::FontCatalog {
+            families: vec!["Erk Test".to_owned()],
+            generic: Vec::new(),
+            fallback: Vec::new(),
+        });
+        engine.load_html(html);
+        engine.resize(300, 200);
+        engine.set_verifying(true);
+        let _ = engine.prepare();
+        let (_, requests) = engine.prepare();
+        assert!(requests.is_empty(), "{requests:?}");
+        let node = engine.query(None, "#n").unwrap().unwrap();
+        change(&mut engine, node);
+        let (_, requests) = engine.prepare();
+        assert_eq!(engine.verify(), Ok(()));
+        requests.into_iter().map(|request| request.url).collect()
+    }
+
+    #[test]
+    fn text_changed_in_place_asks_for_its_font() {
+        // A text node's data changes: no node comes or goes, no style
+        // changes. Text all of white space names no font.
+        let asked = asked_after(
+            "<p id=n style='font-family: Erk Test'> </p>",
+            |engine, p| {
+                let text = engine.child_at(p, 0).unwrap().unwrap();
+                engine.set_text(text, "bir").unwrap();
+            },
+        );
+        assert!(
+            asked.iter().any(|url| url.starts_with("font:Erk Test")),
+            "{asked:?}"
+        );
+    }
+
+    #[test]
+    fn text_added_asks_for_its_font() {
+        let asked = asked_after("<p id=n style='font-family: Erk Test'></p>", |engine, p| {
+            let text = engine.create_text("bir");
+            engine.insert(p, text, None).unwrap();
+        });
+        assert!(
+            asked.iter().any(|url| url.starts_with("font:Erk Test")),
+            "{asked:?}"
+        );
+    }
+
+    #[test]
+    fn an_images_new_source_is_asked_for() {
+        let asked = asked_after("<img id=n src=a.png>", |engine, img| {
+            engine.set_attr(img, "src", "b.png").unwrap();
+        });
+        assert_eq!(asked, ["b.png"]);
+    }
+
     #[test]
     fn a_url_the_pointer_names_is_asked_for() {
         // Nothing in the document changes, but the hover names an image.
