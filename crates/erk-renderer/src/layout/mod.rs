@@ -963,6 +963,12 @@ struct BoxData {
     /// Whether an absolutely positioned element was block-level before it
     /// was taken out of the flow.
     block_level: bool,
+    /// Whether the box, or one its build went on to and theirs in turn,
+    /// gave a containing block an absolutely positioned element: a box
+    /// taken as it is goes on to them only then, to give it again. Every
+    /// ancestor of one has it: held in the rare fields, it gave each of
+    /// them those.
+    gives: bool,
     /// The CSS `order` of a flex or grid item.
     order: i32,
     /// What few boxes have: images, controls, absolutely positioned
@@ -1440,28 +1446,43 @@ impl<'a> Builder<'a> {
     fn run(mut self, resources: &Resources) -> (Vec<LayoutNode>, CalcTable, usize) {
         let root = self.doc.root();
         self.stack.push((root, root));
+        let mut built = Vec::new();
         while let Some((parent, outer_container)) = self.stack.pop() {
+            let at = parent.index() as usize;
             if self.builds(parent) {
                 let before = self.stack.len();
                 let found = self.build(parent, outer_container);
                 let pushed = Box::from(&self.stack[before..]);
-                let node = &mut self.nodes[parent.index() as usize];
+                self.stack.truncate(before);
+                let node = &mut self.nodes[at];
                 node.pushed = pushed;
                 // Built from nothing above: a box finding none holds none.
                 if !found.is_empty() {
                     node.rare_mut().found = found;
                 }
+                self.go_on(at);
+                built.push(at);
             } else {
                 // Taken as it was: what building it did elsewhere is done
                 // again, and what it holds is visited the same way.
-                let at = parent.index() as usize;
                 for (element, container) in self.nodes[at].found().to_vec() {
                     if self.built[container] {
                         self.give(element, container);
                     }
                 }
-                self.stack.extend(self.nodes[at].pushed.iter().copied());
+                self.go_on(at);
             }
+        }
+        // Whether each box built gives, from those it went on to: each was
+        // built after the box that went on to it, or kept what it had.
+        for &at in built.iter().rev() {
+            let node = &self.nodes[at];
+            let gives = !node.found().is_empty()
+                || node
+                    .pushed
+                    .iter()
+                    .any(|(id, _)| self.nodes[id.index() as usize].gives);
+            self.nodes[at].gives = gives;
         }
         self.finish_built(resources);
         self.share_styles();
@@ -1470,6 +1491,22 @@ impl<'a> Builder<'a> {
             self.forget_orphans();
         }
         (self.nodes, self.calcs, self.slots)
+    }
+
+    /// Go on from box `at` to the blocks its build went on to that need a
+    /// visit: those built this frame, and those taken as they are that
+    /// give an absolutely positioned element again. The rest, and all they
+    /// hold, are taken as they are, and visiting them did nothing: on
+    /// B20's page of 10 000 elements a keystroke visited every one (M5.14).
+    /// A box taken as it is holds none built: a change inside it would
+    /// have reached it.
+    fn go_on(&mut self, at: usize) {
+        for index in 0..self.nodes[at].pushed.len() {
+            let (id, container) = self.nodes[at].pushed[index];
+            if self.builds(id) || self.nodes[id.index() as usize].gives {
+                self.stack.push((id, container));
+            }
+        }
     }
 
     /// Make the equal styles of the boxes built this frame one, a box
@@ -1758,13 +1795,16 @@ impl<'a> Builder<'a> {
                     }
                 }
                 Entry::Block(child, computed) => {
-                    let style = taffy_style(&computed);
-                    if style.display == Display::None {
+                    // The display Taffy's style would have. The whole style
+                    // only for a box built: B20's keystroke built the body
+                    // and made a style for each of its 2000 rows (M5.14).
+                    if stylo_taffy::convert::display(computed.clone_display()) == Display::None {
                         continue;
                     }
                     self.close(&mut run, &mut children, parent, &parent_style, container);
                     if self.builds(child) {
                         self.calcs.record(&computed);
+                        let style = taffy_style(&computed);
                         let node = self.claim(child);
                         node.in_tree = true;
                         node.style = style.into();
@@ -1837,6 +1877,13 @@ impl<'a> Builder<'a> {
         container: NodeId,
     ) {
         let Run { tokens, atoms } = std::mem::take(run);
+        // Nothing to close: a run is closed before each block child, and
+        // making an empty paragraph found the block's language each time,
+        // up its ancestors, 2000 times when B20's keystroke built the
+        // body (M5.14). An atom is a token too.
+        if tokens.is_empty() {
+            return;
+        }
         let Some(style) = parent_style else {
             return;
         };
