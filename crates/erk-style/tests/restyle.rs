@@ -490,6 +490,23 @@ fn a_replaced_sheet_keeps_its_place_in_the_cascade() {
 }
 
 #[test]
+fn a_sheets_text_changed_in_place_replaces_the_sheet() {
+    // The sheets are read again only for a change that can reach them.
+    // Here the style's own text node changes, no child added or removed;
+    // then the text outside it, which leaves them as they are.
+    let mut s = Session::new("<style id=sheet>p { color: red }</style><p id=p>x</p>");
+    let (sheet, p) = (s.find("sheet"), s.find("p"));
+    let css = s.doc.children(sheet).next().unwrap();
+    s.set_text(css, "p { color: blue }");
+    assert_eq!(s.frame().styled(), 1);
+    let words = s.doc.children(p).next().unwrap();
+    s.set_text(words, "y");
+    assert_eq!(s.frame().styled(), 0);
+    s.set_text(css, "p { color: green }");
+    assert_eq!(s.frame().styled(), 1);
+}
+
+#[test]
 fn a_sheet_added_or_removed_styles_everything_again() {
     let html = format!(
         "<style>p {{ color: red }}</style><div id=d>{}</div>",
