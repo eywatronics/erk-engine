@@ -812,9 +812,104 @@ fn positions_snap_to_absolute_pixels() {
     let (doc, layouts) = lay_out(
         r#"<div style="height: 10.4px"></div><div style="padding-top: 0.4px"><div style="height: 5px"></div></div>"#,
     );
-    let divs = divs(&doc, &layouts);
-    assert_eq!(divs[1].location.y, 10.0);
-    assert_eq!(divs[2].location.y, 1.0);
+    let down = divs(&doc, &layouts);
+    assert_eq!(down[1].location.y, 10.0);
+    assert_eq!(down[2].location.y, 1.0);
+    // Across too: a div at 10.4px, its child 0.4px right of that.
+    let (doc, layouts) = lay_out(
+        r#"<div style="margin-left: 10.4px; padding-left: 0.4px"><div style="height: 5px"></div></div>"#,
+    );
+    let across = divs(&doc, &layouts);
+    assert_eq!(across[0].location.x, 10.0);
+    assert_eq!(across[1].location.x, 1.0);
+}
+
+/// Layout rounds each box as Taffy's `round_layout` does (M5.14: in the
+/// walk that snaps it, not in a walk of Taffy's own): every field of a box
+/// that `round_layout` writes, down a chain of boxes at fractions of a
+/// pixel. The position is snapped instead (above).
+#[test]
+fn boxes_round_as_taffy_rounds_them() {
+    use taffy::{NodeId, RoundTree, TraversePartialTree, TraverseTree, round_layout};
+    /// Boxes each the only child of the one before.
+    struct Chain {
+        unrounded: Vec<Layout>,
+        rounded: Vec<Layout>,
+    }
+    impl TraversePartialTree for Chain {
+        type ChildIter<'a> = std::option::IntoIter<NodeId>;
+        fn child_ids(&self, parent: NodeId) -> Self::ChildIter<'_> {
+            let next = usize::from(parent) + 1;
+            (next < self.unrounded.len())
+                .then(|| NodeId::from(next))
+                .into_iter()
+        }
+        fn child_count(&self, parent: NodeId) -> usize {
+            self.child_ids(parent).count()
+        }
+        fn get_child_id(&self, parent: NodeId, _: usize) -> NodeId {
+            NodeId::from(usize::from(parent) + 1)
+        }
+    }
+    impl TraverseTree for Chain {}
+    impl RoundTree for Chain {
+        fn get_unrounded_layout(&self, id: NodeId) -> Layout {
+            self.unrounded[usize::from(id)]
+        }
+        fn set_final_layout(&mut self, id: NodeId, layout: &Layout) {
+            self.rounded[usize::from(id)] = *layout;
+        }
+    }
+    // Sevenths of a pixel: fractions on both sides of a half.
+    let mut seed = 7_u32;
+    let mut fraction = |most: u32| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        ((seed >> 8) % (most * 7)) as f32 / 7.0
+    };
+    let mut unrounded = Vec::new();
+    for _ in 0..300 {
+        let mut layout = Layout::new();
+        for (edges, most) in [
+            (&mut layout.border, 4),
+            (&mut layout.padding, 6),
+            (&mut layout.margin, 6),
+        ] {
+            *edges = taffy::Rect {
+                left: fraction(most),
+                right: fraction(most),
+                top: fraction(most),
+                bottom: fraction(most),
+            };
+        }
+        layout.location = taffy::Point {
+            x: fraction(30),
+            y: fraction(30),
+        };
+        layout.size = taffy::Size {
+            width: fraction(80),
+            height: fraction(80),
+        };
+        unrounded.push(layout);
+    }
+    let mut chain = Chain {
+        rounded: vec![Layout::new(); unrounded.len()],
+        unrounded,
+    };
+    round_layout(&mut chain, NodeId::from(0_usize));
+    let (mut x, mut y) = (0.0, 0.0);
+    for (unrounded, taffy) in chain.unrounded.iter().zip(&chain.rounded) {
+        let unrounded = super::Unrounded::of(unrounded);
+        x += unrounded.location.x;
+        y += unrounded.location.y;
+        let ours = super::rounded(&unrounded, x, y);
+        assert_eq!(
+            Layout {
+                location: taffy.location,
+                ..ours
+            },
+            *taffy
+        );
+    }
 }
 
 #[test]
