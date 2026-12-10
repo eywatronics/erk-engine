@@ -1303,6 +1303,30 @@ mod tests {
     }
 
     #[test]
+    fn a_containing_block_built_again_gets_back_what_is_deep_in_a_box_taken_as_it_was() {
+        // Only boxes that give an absolutely positioned element are visited
+        // when taken as they are. The paragraph that finds it is three
+        // blocks inside the one taken: each above must say so, the middle
+        // one also when built in a frame that took the one below it.
+        let mut engine = verifying(
+            "<div style='position: relative; width: 200px'>\
+             <div><section><div><p>iç <span style='position: absolute; left: 30px; top: 5px'>\
+             mutlak</span></p></div></section><p id=t>orta</p></div>\
+             <p id=u>metin</p></div>",
+        );
+        let find = |engine: &Engine, selector| engine.query(None, selector).unwrap().unwrap();
+        let (t, u) = (find(&engine, "#t"), find(&engine, "#u"));
+        for text in ["daha uzun bir metin", "kısa"] {
+            // The section is taken; the block above it is built.
+            engine.set_text(t, text).unwrap();
+            boxes_laid_out(&mut engine);
+            // That block is taken; the containing block is built.
+            engine.set_text(u, text).unwrap();
+            boxes_laid_out(&mut engine);
+        }
+    }
+
+    #[test]
     fn what_moves_is_built_where_it_went_with_what_it_holds() {
         // The positioned element inside goes with it to another containing
         // block, though its own style does not change.
