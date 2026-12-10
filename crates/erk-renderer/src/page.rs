@@ -406,6 +406,16 @@ impl Page {
         // among them), no URL is named that was not asked for.
         let quiet = changes.count() == 0 && styles.damage().is_empty();
         let same_resources = last.as_ref().is_some_and(|kept| kept.revision == revision);
+        // URLs come from `src`, from styles, and for fonts from text and
+        // `lang`: a frame that changed what fields show, what is checked or
+        // what is in the top layer, and no element's style, names none the
+        // last frame did not ask for (a new document is a new revision of
+        // the resources). Asking walked the whole document, B20's
+        // keystroke among them (M5.14).
+        let names_nothing_new = changes.text.is_empty()
+            && changes.attrs.is_empty()
+            && changes.children.is_empty()
+            && styles.damage().is_empty();
         let reusable = last.as_ref().is_some_and(|kept| {
             kept.revision == revision
                 && only_repaints(&self.styles, &styles, &changes)
@@ -449,7 +459,7 @@ impl Page {
                 bounded: true,
             },
             resources,
-            !(quiet && same_resources),
+            !(names_nothing_new && same_resources),
             mark,
         );
         self.shapes = (shapes, revision);
