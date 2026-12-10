@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use erk_dom::{Document, NodeData, local_name};
+use erk_dom::{Document, NodeData, NodeId, local_name};
 use erk_style::Styles;
 use vello_cpu::Pixmap;
 use vello_cpu::color::PremulRgba8;
@@ -223,7 +223,28 @@ impl Resources {
                 kind: ResourceKind::Image,
             });
         }
-        for url in self.fonts.wanted(doc, styles) {
+        let fonts = self.fonts.wanted(doc, styles);
+        self.ask_fonts(fonts, &mut requests);
+        requests
+    }
+
+    /// A request for every font face the text elements `shown` show in
+    /// place of what they hold uses that is not known yet: a frame that
+    /// changed nothing else names nothing else.
+    pub(crate) fn requests_shown(
+        &mut self,
+        doc: &Document,
+        styles: &Styles,
+        shown: &[NodeId],
+    ) -> Vec<ResourceRequest> {
+        let mut requests = Vec::new();
+        let fonts = self.fonts.wanted_shown(doc, styles, shown);
+        self.ask_fonts(fonts, &mut requests);
+        requests
+    }
+
+    fn ask_fonts(&mut self, urls: Vec<String>, requests: &mut Vec<ResourceRequest>) {
+        for url in urls {
             if self.fonts.is_known(&url) {
                 continue;
             }
@@ -236,7 +257,6 @@ impl Resources {
                 kind: ResourceKind::Font,
             });
         }
-        requests
     }
 
     fn next_id(&mut self) -> u64 {

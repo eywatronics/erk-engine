@@ -2324,6 +2324,16 @@ impl TextField {
     }
 }
 
+/// The text element `id` shows in place of what it holds: a text field's
+/// (its value, with what is composed in it, or its placeholder), an input
+/// button's label or a drop-down select's. `None` for any other element.
+pub(crate) fn shown_text(doc: &Document, id: NodeId) -> Option<String> {
+    if let Some(field) = text_field(doc, id) {
+        return Some(field.shown(doc, id));
+    }
+    button_label(doc, id).or_else(|| select_label(doc, id))
+}
+
 /// Where in `value` a composition is shown: at its byte, or the character
 /// boundary before it, inside the value.
 pub(crate) fn composed_at(value: &str, composition: &erk_dom::Composition) -> usize {

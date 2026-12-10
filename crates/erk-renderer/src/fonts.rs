@@ -195,8 +195,58 @@ impl HostFonts {
             .any(|face| matches!(face, Face::Pending))
     }
 
-    /// The URLs of the faces `doc` uses, in document order, each once.
+    /// The URLs of the faces `doc` uses, in document order, each once:
+    /// for its text, and for the text that text fields, input buttons and
+    /// drop-down selects show in place of what they hold.
     pub(crate) fn wanted(&self, doc: &Document, styles: &Styles) -> Vec<String> {
+        self.faces(doc, styles, |want| {
+            let mut stack = vec![doc.root()];
+            while let Some(id) = stack.pop() {
+                let mut children: Vec<_> = doc.children(id).collect();
+                children.reverse();
+                stack.extend(children);
+                match doc.node(id).map(|node| &node.data) {
+                    Some(NodeData::Text(text)) => {
+                        if let Some(parent) = doc.node(id).and_then(|node| node.parent()) {
+                            want(parent, text);
+                        }
+                    }
+                    Some(NodeData::Element(_)) => {
+                        if let Some(shown) = crate::layout::shown_text(doc, id) {
+                            want(id, &shown);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        })
+    }
+
+    /// The URLs of the faces the text elements `shown` show in place of
+    /// what they hold needs, each once (see [`Self::wanted`]).
+    pub(crate) fn wanted_shown(
+        &self,
+        doc: &Document,
+        styles: &Styles,
+        shown: &[NodeId],
+    ) -> Vec<String> {
+        self.faces(doc, styles, |want| {
+            for id in shown {
+                if let Some(text) = crate::layout::shown_text(doc, *id) {
+                    want(*id, &text);
+                }
+            }
+        })
+    }
+
+    /// The URLs of the faces the texts `visit` gives need, each once: each
+    /// text as element `element` shows it, in its style and language.
+    fn faces(
+        &self,
+        doc: &Document,
+        styles: &Styles,
+        visit: impl FnOnce(&mut dyn FnMut(NodeId, &str)),
+    ) -> Vec<String> {
         let Some(catalogue) = &self.catalogue else {
             return Vec::new();
         };
@@ -214,23 +264,12 @@ impl HostFonts {
                 urls.push(url);
             }
         };
-
-        let mut stack = vec![doc.root()];
-        while let Some(id) = stack.pop() {
-            let mut children: Vec<_> = doc.children(id).collect();
-            children.reverse();
-            stack.extend(children);
-            let Some(NodeData::Text(text)) = doc.node(id).map(|node| &node.data) else {
-                continue;
-            };
-            let Some(parent) = doc.node(id).and_then(|node| node.parent()) else {
-                continue;
-            };
-            let Some(style) = styles.computed(parent) else {
-                continue;
+        visit(&mut |element: NodeId, text: &str| {
+            let Some(style) = styles.computed(element) else {
+                return;
             };
             if text.chars().all(char::is_whitespace) {
-                continue;
+                return;
             }
             let (weight, italic) = (style.clone_font_weight().value(), is_italic(&style));
             let style_families = families(&style);
@@ -239,7 +278,7 @@ impl HostFonts {
                 .find_map(|family| catalogue_family(catalogue, family));
             add(primary.map(|family| face_url(family, weight, italic)));
 
-            let language = language(&language_of(doc, parent));
+            let language = language(&language_of(doc, element));
             for c in text.chars() {
                 if embedded.map(c).is_some() || c.is_whitespace() {
                     continue;
@@ -264,7 +303,7 @@ impl HostFonts {
                     .find(|name| has_family(catalogue, name));
                 add(family.map(|family| face_url(family, weight, italic)));
             }
-        }
+        });
         urls
     }
 }

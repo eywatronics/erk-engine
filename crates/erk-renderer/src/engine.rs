@@ -1581,13 +1581,17 @@ mod tests {
 
     /// The URLs asked for in the frame after `change`, which follows a
     /// frame that asked for every URL the page named and one that asked
-    /// for none. The host has the family `Erk Test`.
+    /// for none. The host has the family `Erk Test`, which draws Han.
     fn asked_after(html: &str, change: impl FnOnce(&mut Engine, u64)) -> Vec<String> {
         let mut engine = Engine::new();
         engine.set_fonts(crate::FontCatalog {
             families: vec!["Erk Test".to_owned()],
             generic: Vec::new(),
-            fallback: Vec::new(),
+            fallback: vec![crate::ScriptFallback {
+                script: "Hani".to_owned(),
+                language: String::new(),
+                families: vec!["Erk Test".to_owned()],
+            }],
         });
         engine.load_html(html);
         engine.resize(300, 200);
@@ -1637,6 +1641,59 @@ mod tests {
             engine.set_attr(img, "src", "b.png").unwrap();
         });
         assert_eq!(asked, ["b.png"]);
+    }
+
+    /// The face `Erk Test` is asked for by.
+    const ERK_TEST: &str = "font:Erk Test?weight=400&style=normal";
+
+    // A field, an input button and a drop-down select show text that is
+    // no text node: a character in it only a host font draws asks for
+    // that font, as one in a paragraph does (M5.14).
+
+    #[test]
+    fn a_fields_value_asks_for_its_font() {
+        let asked = asked_after("<input id=n>", |engine, field| {
+            engine.set_value(field, "中").unwrap();
+        });
+        assert_eq!(asked, [ERK_TEST]);
+    }
+
+    #[test]
+    fn what_an_input_method_composes_asks_for_its_font() {
+        let asked = asked_after("<textarea id=n></textarea>", |engine, field| {
+            engine.focus(field).unwrap();
+            engine.compose("中", None);
+        });
+        assert_eq!(asked, [ERK_TEST]);
+    }
+
+    #[test]
+    fn a_placeholder_asks_for_its_font() {
+        let asked = asked_after("<input id=n placeholder=a>", |engine, field| {
+            engine.set_attr(field, "placeholder", "中").unwrap();
+        });
+        assert_eq!(asked, [ERK_TEST]);
+    }
+
+    #[test]
+    fn an_input_buttons_label_asks_for_its_font() {
+        let asked = asked_after("<input id=n type=button value=a>", |engine, button| {
+            engine.set_attr(button, "value", "中").unwrap();
+        });
+        assert_eq!(asked, [ERK_TEST]);
+    }
+
+    #[test]
+    fn the_option_a_select_shows_asks_for_its_font() {
+        // The option's label is an attribute: no text node holds it.
+        let asked = asked_after(
+            "<select id=n><option>a<option id=o label=中></select>",
+            |engine, _| {
+                let option = engine.query(None, "#o").unwrap().unwrap();
+                engine.set_checked(option, true).unwrap();
+            },
+        );
+        assert_eq!(asked, [ERK_TEST]);
     }
 
     #[test]
