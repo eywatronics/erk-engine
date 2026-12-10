@@ -146,7 +146,8 @@ impl StyleEngine {
             .collect();
         let mut stylist = self.stylist(&sheets);
         let slots = fresh_slots(doc, &self.url, &self.guard, &states(doc, interaction));
-        let backdrops = self.traverse(&mut stylist, doc, &slots, &SnapshotMap::new(), &transitions);
+        let (backdrops, _) =
+            self.traverse(&mut stylist, doc, &slots, &SnapshotMap::new(), &transitions);
         let computed: Vec<_> = slots.iter().map(primary).collect();
         Styles {
             backdrops,
@@ -183,7 +184,9 @@ impl StyleEngine {
     /// of each modal dialog: Stylo computes it when asked (a lazy
     /// pseudo-element), from the dialog's style, every frame.
     /// `transitions` run at their time; Stylo starts, turns and cancels
-    /// them as styles change.
+    /// them as styles change. With them, the elements whose style data the
+    /// traversal reached, in no order and some more than once: no other
+    /// element's style changed.
     fn traverse(
         &self,
         stylist: &mut Stylist,
@@ -191,12 +194,12 @@ impl StyleEngine {
         slots: &[Slot],
         snapshots: &SnapshotMap,
         transitions: &Transitions,
-    ) -> Vec<(NodeId, Arc<ComputedValues>)> {
+    ) -> (Vec<(NodeId, Arc<ComputedValues>)>, Vec<NodeId>) {
         let tree = StyledTree::new(doc, &self.guard, slots);
         tree.link();
         let Some(root) = TDocument::as_node(&ErkNode::new(&tree, doc.root())).first_element_child()
         else {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         };
 
         let read = self.guard.read();
@@ -247,7 +250,7 @@ impl StyleEngine {
             })
             .collect();
         thread_state::exit(ThreadState::LAYOUT);
-        backdrops
+        (backdrops, tree.take_touched())
     }
 
     fn device(&self) -> Device {

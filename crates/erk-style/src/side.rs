@@ -18,8 +18,8 @@
 //! the tree exists, which keeps the cycle in safe code.
 
 use std::ops::Deref;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use erk_dom::{Document, ElementData, Node, NodeData, NodeId, local_name};
 use selectors::matching::ElementSelectorFlags;
@@ -242,39 +242,59 @@ pub(crate) struct StyledTree<'a> {
     pub(crate) guard: &'a SharedRwLock,
     slots: &'a [Slot],
     nodes: OnceLock<Vec<StyledNode<'a>>>,
+    /// The elements whose style data the traversal reached: only theirs
+    /// can have changed.
+    touched: Mutex<Vec<NodeId>>,
 }
 
 impl<'a> StyledTree<'a> {
-    /// `slots` must hold one slot per arena slot of `doc`, each node's own.
+    /// `slots` must hold one slot per arena slot of `doc`, each node's own,
+    /// and the nodes in the document must own theirs (`Slot::owner`), no
+    /// other node any.
     pub(crate) fn new(doc: &'a Document, guard: &'a SharedRwLock, slots: &'a [Slot]) -> Self {
         Self {
             doc,
             guard,
             slots,
             nodes: OnceLock::new(),
+            touched: Mutex::new(Vec::new()),
         }
     }
 
     /// Create the handles: one per arena slot, with an id for the nodes
-    /// that are in the document.
+    /// that are in the document, the slots' owners. Walking the document
+    /// for them read every node each frame, a keystroke's too (M5.14).
     pub(crate) fn link(&'a self) {
-        let mut nodes: Vec<_> = self
+        let nodes: Vec<_> = self
             .slots
             .iter()
             .map(|slot| StyledNode {
                 tree: self,
-                id: None,
+                id: slot.owner,
                 slot,
             })
             .collect();
-        let mut stack = vec![self.doc.root()];
-        while let Some(id) = stack.pop() {
-            stack.extend(self.doc.children(id));
-            nodes[id.index() as usize].id = Some(id);
-        }
+        debug_assert!(
+            {
+                let mut owned = vec![None; nodes.len()];
+                let mut stack = vec![self.doc.root()];
+                while let Some(id) = stack.pop() {
+                    stack.extend(self.doc.children(id));
+                    owned[id.index() as usize] = Some(id);
+                }
+                nodes.iter().map(|node| node.id).eq(owned)
+            },
+            "a slot's owner is not the node in the document at its index"
+        );
         if self.nodes.set(nodes).is_err() {
             panic!("StyledTree::link called twice");
         }
+    }
+
+    /// The elements whose style data the traversal reached since the last
+    /// call, in no order and some more than once.
+    pub(crate) fn take_touched(&self) -> Vec<NodeId> {
+        std::mem::take(&mut *self.touched.lock().expect("never poisoned"))
     }
 
     pub(crate) fn node(&'a self, id: NodeId) -> &'a StyledNode<'a> {
@@ -288,6 +308,28 @@ pub(crate) struct StyledNode<'a> {
     /// `None` for arena slots that are not part of the document.
     pub(crate) id: Option<NodeId>,
     slot: &'a Slot,
+}
+
+impl<'a> StyledNode<'a> {
+    /// [`Slot::ensure_data`], noting the element: its style may change.
+    /// The traversal writes an element's style only in the data this
+    /// gives; [`Slot::mutate_data`] sets restyle hints.
+    pub(crate) fn ensure_data(&self) -> ElementDataMut<'a> {
+        self.touch();
+        self.slot.ensure_data()
+    }
+
+    /// [`Slot::clear_data`], noting the element: its style goes.
+    pub(crate) fn clear_data(&self) {
+        self.touch();
+        self.slot.clear_data();
+    }
+
+    fn touch(&self) {
+        if let Some(id) = self.id {
+            self.tree.touched.lock().expect("never poisoned").push(id);
+        }
+    }
 }
 
 impl Deref for StyledNode<'_> {
