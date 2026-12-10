@@ -247,6 +247,16 @@ struct KeptList {
     bars: Vec<NodeId>,
 }
 
+/// What a frame asks the host for: URLs it names that are not known yet.
+enum Ask {
+    Nothing,
+    /// Every URL the document names.
+    Everything,
+    /// The fonts of the text these elements show in place of what they
+    /// hold (see [`crate::layout::shown_text`]).
+    Shown(Vec<NodeId>),
+}
+
 /// A page's restyler, kept on a thread.
 struct Kept {
     page: Weak<()>,
@@ -407,15 +417,38 @@ impl Page {
         let quiet = changes.count() == 0 && styles.damage().is_empty();
         let same_resources = last.as_ref().is_some_and(|kept| kept.revision == revision);
         // URLs come from `src`, from styles, and for fonts from text and
-        // `lang`: a frame that changed what fields show, what is checked or
-        // what is in the top layer, and no element's style, names none the
-        // last frame did not ask for (a new document is a new revision of
-        // the resources). Asking walked the whole document, B20's
-        // keystroke among them (M5.14).
-        let names_nothing_new = changes.text.is_empty()
+        // `lang`, and from the text fields, input buttons and drop-down
+        // selects show. A frame that changed no text, attribute, child or
+        // element's style, with the same resources (a new document is a
+        // new revision of them), names none the last frame did not ask for
+        // but in the text of the fields whose value or composition changed
+        // and of the selects whose option did: only those are read, not
+        // the whole document, which B20's keystroke walked (M5.14).
+        let ask = if same_resources
+            && changes.text.is_empty()
             && changes.attrs.is_empty()
             && changes.children.is_empty()
-            && styles.damage().is_empty();
+            && styles.damage().is_empty()
+        {
+            let shown: Vec<NodeId> = changes
+                .values
+                .iter()
+                .copied()
+                .chain(
+                    changes
+                        .checked
+                        .iter()
+                        .filter_map(|node| self.select_around(*node)),
+                )
+                .collect();
+            if shown.is_empty() {
+                Ask::Nothing
+            } else {
+                Ask::Shown(shown)
+            }
+        } else {
+            Ask::Everything
+        };
         let reusable = last.as_ref().is_some_and(|kept| {
             kept.revision == revision
                 && only_repaints(&self.styles, &styles, &changes)
@@ -459,7 +492,7 @@ impl Page {
                 bounded: true,
             },
             resources,
-            !(names_nothing_new && same_resources),
+            ask,
             mark,
         );
         self.shapes = (shapes, revision);
@@ -686,7 +719,7 @@ impl Page {
                 bounded: false,
             },
             resources,
-            false,
+            Ask::Nothing,
             &mut |_| {},
         )
         .0
@@ -694,7 +727,7 @@ impl Page {
     }
 
     /// The pipeline from the document's `styles` to the display list,
-    /// writing nothing back: the requests for new URLs (when `ask`), layout
+    /// writing nothing back: the requests for new URLs (as `ask` says), layout
     /// (unless the last frame's, `kept`, still holds), scrolling, the
     /// display list, the hit regions and the highlight. `(w, h)` is the
     /// viewport in CSS pixels.
@@ -704,14 +737,14 @@ impl Page {
         styles: Styles,
         last: Last<'_>,
         resources: &mut Resources,
-        ask: bool,
+        ask: Ask,
         mark: &mut dyn FnMut(Stage),
     ) -> (Built, Vec<ResourceRequest>) {
         let doc = &self.doc;
-        let requests = if ask {
-            resources.requests(doc, &styles)
-        } else {
-            Vec::new()
+        let requests = match ask {
+            Ask::Nothing => Vec::new(),
+            Ask::Everything => resources.requests(doc, &styles),
+            Ask::Shown(shown) => resources.requests_shown(doc, &styles, &shown),
         };
         mark(Stage::Style);
         let Last {

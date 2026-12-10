@@ -257,6 +257,25 @@ fn characters_the_font_lacks_fall_back_by_script() {
 }
 
 #[test]
+fn a_fields_value_falls_back_as_text_does() {
+    // A field shows its value, which no text node holds: the face its
+    // characters fall back to is asked for all the same (M5.14).
+    let fonts = FontCatalog {
+        fallback: vec![ScriptFallback {
+            script: "Hani".to_owned(),
+            language: String::new(),
+            families: vec!["Erk Test".to_owned()],
+        }],
+        ..catalogue()
+    };
+    let mut host = Host::new(Some(fonts));
+    let field = "<body style=\"margin: 0\"><input value=\"中文\" style=\"font-size: 20px;                  line-height: 1; color: black; border: 0; padding: 0; margin: 0\">";
+    let frame = host.show(field, &erk_test);
+    assert!(two_squares_anywhere(&frame), "{}", frame.display_list());
+    assert_eq!(host.font_urls(), [ERK_TEST_URL]);
+}
+
+#[test]
 fn the_text_language_selects_its_fallback() {
     // Han characters in Japanese text use the Japanese list.
     let fonts = FontCatalog {
