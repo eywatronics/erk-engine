@@ -41,11 +41,15 @@ use style::servo_arc::Arc;
 use style::stylesheets::DocumentStyleSheet;
 use style::stylist::Stylist;
 use style::values::GenericAtomIdent;
+use style_dom::ElementState;
 
 use crate::node::ErkNode;
 use crate::side::Slot;
 use crate::transition::Transitions;
-use crate::{Interaction, StyleEngine, Styles, author_styles, primary, reacts, states};
+use crate::{
+    Interaction, StyleEngine, Styles, author_styles, in_style, marked_states, own_state, primary,
+    reacts, states,
+};
 
 /// Styles one document frame after frame, keeping what Stylo computed and
 /// restyling only what the frame's changes reach.
@@ -116,46 +120,15 @@ impl Restyler {
         interaction: &Interaction,
         changes: &Changes,
     ) -> Styles {
-        let author = author_styles(doc);
-        match &mut self.stylist {
-            Some(stylist) if !changes.everything && author.len() == self.author.len() => {
-                // A sheet whose text changed is replaced in the stylist,
-                // and the stylist's next flush restyles the elements the
-                // rules it lost and gained can match (Stylo's stylesheet
-                // invalidation; a selector it cannot narrow restyles
-                // everything).
-                let read = self.engine.guard.read();
-                for (at, css) in author.iter().enumerate() {
-                    if *css == self.author[at] {
-                        continue;
-                    }
-                    let sheet = self.engine.sheet(css);
-                    match self.sheets.get(at + 1) {
-                        Some(next) => {
-                            stylist.insert_stylesheet_before(sheet.clone(), next.clone(), &read)
-                        }
-                        None => stylist.append_stylesheet(sheet.clone(), &read),
-                    }
-                    stylist
-                        .remove_stylesheet(std::mem::replace(&mut self.sheets[at], sheet), &read);
-                }
-                self.author = author;
-            }
-            _ => {
-                // The first frame, a new document, or sheets added or
-                // removed: nothing kept is worth anything.
-                self.sheets = author.iter().map(|css| self.engine.sheet(css)).collect();
-                self.stylist = Some(self.engine.stylist(&self.sheets));
-                self.author = author;
-                self.slots.clear();
-                self.computed.clear();
-                if changes.everything {
-                    // Another document: its nodes are not the ones the
-                    // transitions belonged to.
-                    self.transitions.clear();
-                }
-            }
-        }
+        // The author sheets are the text of the `<style>` elements, read
+        // from the whole tree: only a node added, removed or moved, or a
+        // style's text, changes them. B20's keystroke, which changes a
+        // field's value, read every node for them (M5.14).
+        let sheets_may_change = self.stylist.is_none()
+            || changes.everything
+            || !changes.children.is_empty()
+            || changes.text.iter().any(|text| in_style(doc, *text));
+        let made_again = sheets_may_change && self.read_sheets(doc, changes);
         let size = doc.capacity_hint();
         if self.slots.len() < size {
             self.slots.resize_with(size, Slot::default);
@@ -163,7 +136,14 @@ impl Restyler {
         }
 
         let mut frame = Frame::default();
-        let gone = self.walk(doc, interaction, &mut frame);
+        // No node joined the document, left it or moved: only the states
+        // can have changed. The walk down the tree read every node for
+        // what came and went, which B20's keystroke never has (M5.14).
+        let gone = if made_again || changes.everything || !changes.children.is_empty() {
+            self.walk(doc, interaction, &mut frame)
+        } else {
+            self.restate(doc, interaction, &mut frame)
+        };
         // A slot's next node must not take over its transitions: the key
         // Stylo files them under is the arena slot.
         self.transitions
@@ -275,6 +255,54 @@ impl Restyler {
         }
     }
 
+    /// Read the author sheets again: a sheet whose text changed is
+    /// replaced in the stylist; sheets added or removed, or a new
+    /// document, make everything again. Returns whether it did.
+    fn read_sheets(&mut self, doc: &Document, changes: &Changes) -> bool {
+        let author = author_styles(doc);
+        match &mut self.stylist {
+            Some(stylist) if !changes.everything && author.len() == self.author.len() => {
+                // A sheet whose text changed is replaced in the stylist,
+                // and the stylist's next flush restyles the elements the
+                // rules it lost and gained can match (Stylo's stylesheet
+                // invalidation; a selector it cannot narrow restyles
+                // everything).
+                let read = self.engine.guard.read();
+                for (at, css) in author.iter().enumerate() {
+                    if *css == self.author[at] {
+                        continue;
+                    }
+                    let sheet = self.engine.sheet(css);
+                    match self.sheets.get(at + 1) {
+                        Some(next) => {
+                            stylist.insert_stylesheet_before(sheet.clone(), next.clone(), &read)
+                        }
+                        None => stylist.append_stylesheet(sheet.clone(), &read),
+                    }
+                    stylist
+                        .remove_stylesheet(std::mem::replace(&mut self.sheets[at], sheet), &read);
+                }
+                self.author = author;
+                false
+            }
+            _ => {
+                // The first frame, a new document, or sheets added or
+                // removed: nothing kept is worth anything.
+                self.sheets = author.iter().map(|css| self.engine.sheet(css)).collect();
+                self.stylist = Some(self.engine.stylist(&self.sheets));
+                self.author = author;
+                self.slots.clear();
+                self.computed.clear();
+                if changes.everything {
+                    // Another document: its nodes are not the ones the
+                    // transitions belonged to.
+                    self.transitions.clear();
+                }
+                true
+            }
+        }
+    }
+
     /// Take the document's nodes in: a slot for each new one, the old
     /// state of each element whose state changed, and the elements that
     /// moved. Slots of nodes that left the document are emptied, and so
@@ -346,6 +374,42 @@ impl Restyler {
             }
         }
         gone
+    }
+
+    /// [`Self::walk`] for a frame in which no node joined the document,
+    /// left it or moved: each slot holds the node it held, so the slots
+    /// are read in their order rather than the tree walked. Each element
+    /// whose state changed gets a snapshot of the old one. The walk makes
+    /// the slots beside the root element again each frame; styling never
+    /// reaches them, so they hold no style to lose, and their attributes
+    /// are read again when they change, as any element's. No slot went to
+    /// another node.
+    fn restate(
+        &mut self,
+        doc: &Document,
+        interaction: &Interaction,
+        frame: &mut Frame,
+    ) -> Vec<bool> {
+        let marked = marked_states(doc, interaction);
+        for (at, slot) in self.slots.iter_mut().enumerate() {
+            let Some(id) = slot.owner else {
+                continue;
+            };
+            slot.start_frame();
+            let Some(node) = doc.node(id) else {
+                continue;
+            };
+            let Some(element) = node.as_element() else {
+                continue;
+            };
+            let state = own_state(doc, id, element)
+                | marked.get(at).copied().unwrap_or(ElementState::empty());
+            if slot.state() != state {
+                frame.snapshot(id).state = Some(slot.state());
+                slot.set_state(state);
+            }
+        }
+        vec![false; self.slots.len()]
     }
 
     /// Read the attributes that changed again, and give each styled

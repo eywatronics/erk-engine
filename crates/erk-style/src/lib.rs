@@ -469,34 +469,50 @@ fn primary(slot: &Slot) -> Option<Arc<ComputedValues>> {
 /// what `interaction` puts on the element under the pointer, the pressed
 /// one and the focused one and on their ancestors.
 fn states(doc: &Document, interaction: &Interaction) -> Vec<ElementState> {
-    let mut states = vec![ElementState::empty(); doc.capacity_hint()];
+    let mut states = marked_states(doc, interaction);
     let mut stack = vec![doc.root()];
     while let Some(id) = stack.pop() {
         stack.extend(doc.children(id));
         let Some(element) = doc.node(id).and_then(|node| node.as_element()) else {
             continue;
         };
-        let html = element.name.ns == ns!(html);
-        let attr = |name| element.attr(&name).is_some();
-        let state = &mut states[id.index() as usize];
-        match element.name.local {
-            local_name!("a") if attr(local_name!("href")) => {
-                *state |= ElementState::UNVISITED;
-            }
-            local_name!("details") | local_name!("dialog") if html && attr(local_name!("open")) => {
-                *state |= ElementState::OPEN;
-            }
-            _ => {}
-        }
-        if html && doc.checked(id) == Ok(Some(true)) {
-            *state |= ElementState::CHECKED;
-        }
-        match doc.disabled(id) {
-            Some(true) => *state |= ElementState::DISABLED,
-            Some(false) => *state |= ElementState::ENABLED,
-            None => {}
-        }
+        states[id.index() as usize] |= own_state(doc, id, element);
     }
+    states
+}
+
+/// The state element `id` has of itself: a link's, an open `details` or
+/// `dialog`'s, a form control's. [`states`] without the top layer and
+/// what the user is doing.
+fn own_state(doc: &Document, id: NodeId, element: &erk_dom::ElementData) -> ElementState {
+    let html = element.name.ns == ns!(html);
+    let attr = |name| element.attr(&name).is_some();
+    let mut state = ElementState::empty();
+    match element.name.local {
+        local_name!("a") if attr(local_name!("href")) => {
+            state |= ElementState::UNVISITED;
+        }
+        local_name!("details") | local_name!("dialog") if html && attr(local_name!("open")) => {
+            state |= ElementState::OPEN;
+        }
+        _ => {}
+    }
+    if html && doc.checked(id) == Ok(Some(true)) {
+        state |= ElementState::CHECKED;
+    }
+    match doc.disabled(id) {
+        Some(true) => state |= ElementState::DISABLED,
+        Some(false) => state |= ElementState::ENABLED,
+        None => {}
+    }
+    state
+}
+
+/// Each arena slot's state from the top layer and from what `interaction`
+/// puts on elements and their ancestors: [`states`] without the state each
+/// element has of itself.
+fn marked_states(doc: &Document, interaction: &Interaction) -> Vec<ElementState> {
+    let mut states = vec![ElementState::empty(); doc.capacity_hint()];
     for id in doc.top_layer() {
         if doc.is_modal(*id) {
             states[id.index() as usize] |= ElementState::MODAL;
@@ -588,7 +604,7 @@ fn author_styles(doc: &Document) -> Vec<String> {
         let Some(element) = doc.node(id).and_then(|node| node.as_element()) else {
             continue;
         };
-        if element.name.ns == ns!(html) && element.name.local == local_name!("style") {
+        if is_style(element) {
             let css: String = doc
                 .children(id)
                 .filter_map(|child| match &doc.node(child)?.data {
@@ -600,6 +616,20 @@ fn author_styles(doc: &Document) -> Vec<String> {
         }
     }
     sheets
+}
+
+/// Whether `element` is a `<style>` element, whose text is a sheet.
+fn is_style(element: &erk_dom::ElementData) -> bool {
+    element.name.ns == ns!(html) && element.name.local == local_name!("style")
+}
+
+/// Whether text node `text` is in a `<style>` element: whether its text is
+/// part of a sheet [`author_styles`] reads.
+fn in_style(doc: &Document, text: NodeId) -> bool {
+    doc.node(text)
+        .and_then(|node| node.parent())
+        .and_then(|parent| doc.node(parent)?.as_element())
+        .is_some_and(is_style)
 }
 
 fn stylesheet(
