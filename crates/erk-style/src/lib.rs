@@ -516,9 +516,20 @@ fn own_state(doc: &Document, id: NodeId, element: &erk_dom::ElementData) -> Elem
 /// element has of itself.
 fn marked_states(doc: &Document, interaction: &Interaction) -> Vec<ElementState> {
     let mut states = vec![ElementState::empty(); doc.capacity_hint()];
+    for (id, state) in marks(doc, interaction) {
+        states[id.index() as usize] |= state;
+    }
+    states
+}
+
+/// The states [`marked_states`] gives, node by node: a node may come more
+/// than once, its state being all of them. A few nodes, where
+/// [`marked_states`] has a slot for every one.
+fn marks(doc: &Document, interaction: &Interaction) -> Vec<(NodeId, ElementState)> {
+    let mut marks = Vec::new();
     for id in doc.top_layer() {
         if doc.is_modal(*id) {
-            states[id.index() as usize] |= ElementState::MODAL;
+            marks.push((*id, ElementState::MODAL));
             continue;
         }
         let popover = doc
@@ -526,21 +537,21 @@ fn marked_states(doc: &Document, interaction: &Interaction) -> Vec<ElementState>
             .and_then(|node| node.as_element())
             .is_some_and(|element| element.attr(&local_name!("popover")).is_some());
         if popover {
-            states[id.index() as usize] |= ElementState::POPOVER_OPEN;
+            marks.push((*id, ElementState::POPOVER_OPEN));
         }
     }
     let mut mark = |node: Option<NodeId>, own: ElementState, inherited: ElementState| {
         let Some(node) = node.filter(|id| doc.node(*id).is_some()) else {
             return;
         };
-        states[node.index() as usize] |= own;
+        marks.push((node, own));
         let mut current = Some(node);
         while let Some(id) = current {
             let Some(found) = doc.node(id) else {
                 break;
             };
             if found.as_element().is_some() {
-                states[id.index() as usize] |= inherited;
+                marks.push((id, inherited));
             }
             current = found.parent();
         }
@@ -565,7 +576,7 @@ fn marked_states(doc: &Document, interaction: &Interaction) -> Vec<ElementState>
         ElementState::FOCUS | ring,
         ElementState::FOCUS_WITHIN,
     );
-    states
+    marks
 }
 
 /// Whether two computed styles are equal, property by property.

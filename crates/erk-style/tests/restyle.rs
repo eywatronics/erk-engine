@@ -52,6 +52,15 @@ impl Session {
         self.doc.remove_attr(id, name).unwrap();
     }
 
+    /// Check or uncheck `id`, noting every control that changes with it,
+    /// as the engine's page does.
+    fn set_checked(&mut self, id: NodeId, checked: bool) {
+        for with in self.doc.checked_with(id) {
+            self.journal.touch(&self.doc, with);
+        }
+        self.doc.set_checked(id, checked).unwrap();
+    }
+
     fn create(&mut self, tag: &str) -> NodeId {
         let made = self.doc.create_element(tag).unwrap();
         self.journal.created(made);
@@ -238,6 +247,48 @@ fn hovering_restyles_the_hovered_chain_only() {
     s.interaction.hover = Some(s.find("i41"));
     // The one it left and the one it entered.
     assert_eq!(s.frame().styled(), 4);
+}
+
+fn is_red(styles: &Styles, id: NodeId) -> bool {
+    styles.computed(id).unwrap().get_inherited_text().color
+        == erk_style::style::color::AbsoluteColor::srgb_legacy(255, 0, 0, 1.0)
+}
+
+#[test]
+fn disabling_a_fieldset_restyles_the_controls_in_it() {
+    // The fieldset's attribute changes; the controls' do not.
+    let mut s = Session::new(
+        "<style>:disabled { color: rgb(255, 0, 0) }</style>\
+         <fieldset id=f><legend><input id=l></legend><div><input id=i></div></fieldset>",
+    );
+    let (f, i, l) = (s.find("f"), s.find("i"), s.find("l"));
+    s.set_attr(f, "disabled", "");
+    let styles = s.frame();
+    // Not the first legend's: a disabled fieldset leaves it alone.
+    assert!(is_red(&styles, i) && !is_red(&styles, l));
+    s.remove_attr(f, "disabled");
+    assert!(!is_red(&s.frame(), i));
+}
+
+#[test]
+fn checking_a_radio_restyles_the_one_it_unchecks() {
+    let mut s = Session::new(
+        "<style>:checked { color: rgb(255, 0, 0) }</style>\
+         <input type=radio name=r id=a checked><input type=radio name=r id=b>",
+    );
+    let (a, b) = (s.find("a"), s.find("b"));
+    s.set_checked(b, true);
+    let styles = s.frame();
+    assert!(is_red(&styles, b) && !is_red(&styles, a));
+}
+
+#[test]
+fn a_link_given_an_href_restyles_as_a_link() {
+    let mut s = Session::new("<style>:link { color: rgb(255, 0, 0) }</style><a id=a>x</a>");
+    let a = s.find("a");
+    assert!(!is_red(&s.frame(), a));
+    s.set_attr(a, "href", "#x");
+    assert!(is_red(&s.frame(), a));
 }
 
 #[test]

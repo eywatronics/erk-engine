@@ -47,8 +47,8 @@ use crate::node::ErkNode;
 use crate::side::Slot;
 use crate::transition::Transitions;
 use crate::{
-    Interaction, StyleEngine, Styles, author_styles, in_style, marked_states, own_state, primary,
-    reacts, states,
+    Interaction, StyleEngine, Styles, author_styles, in_style, marks, own_state, primary, reacts,
+    states,
 };
 
 /// Styles one document frame after frame, keeping what Stylo computed and
@@ -64,6 +64,12 @@ pub struct Restyler {
     computed: Vec<Option<Arc<ComputedValues>>>,
     /// The transitions running, and the host's clock (M5.12).
     transitions: Transitions,
+    /// What the top layer and the user put on elements at the last frame
+    /// ([`marks`]): an element no longer marked loses its state.
+    marks: Vec<(NodeId, ElementState)>,
+    /// The slots that had a snapshot at the last frame, whose flags the
+    /// next frame clears.
+    snapshotted: Vec<usize>,
 }
 
 /// The selector flags that make a parent's children depend on where they
@@ -86,6 +92,8 @@ impl Restyler {
             slots: Vec::new(),
             computed: Vec::new(),
             transitions: Transitions::default(),
+            marks: Vec::new(),
+            snapshotted: Vec::new(),
         }
     }
 
@@ -140,15 +148,17 @@ impl Restyler {
         // can have changed. The walk down the tree read every node for
         // what came and went, which B20's keystroke never has (M5.14).
         let walked = made_again || changes.everything || !changes.children.is_empty();
-        let gone = if walked {
-            self.walk(doc, interaction, &mut frame)
+        let marks = marks(doc, interaction);
+        if walked {
+            let gone = self.walk(doc, interaction, &mut frame);
+            // A slot's next node must not take over its transitions: the
+            // key Stylo files them under is the arena slot.
+            self.transitions
+                .forget(|at| gone.get(at).copied().unwrap_or(true));
         } else {
-            self.restate(doc, interaction, &mut frame)
-        };
-        // A slot's next node must not take over its transitions: the key
-        // Stylo files them under is the arena slot.
-        self.transitions
-            .forget(|at| gone.get(at).copied().unwrap_or(true));
+            self.restate(doc, &marks, changes, &mut frame);
+        }
+        self.marks = marks;
         // Each element with a transition is styled again, at the clock's
         // time.
         for at in self.transitions.tick() {
@@ -199,8 +209,9 @@ impl Restyler {
                 frame.reach.push(id);
             }
         }
-        for opaque in frame.snapshots.keys() {
-            self.slots[opaque.0].set_has_snapshot();
+        self.snapshotted = frame.snapshots.keys().map(|opaque| opaque.0).collect();
+        for at in &self.snapshotted {
+            self.slots[*at].set_has_snapshot();
         }
         for id in frame.reach {
             mark_ancestors(doc, &self.slots, id);
@@ -390,39 +401,81 @@ impl Restyler {
     }
 
     /// [`Self::walk`] for a frame in which no node joined the document,
-    /// left it or moved: each slot holds the node it held, so the slots
-    /// are read in their order rather than the tree walked. Each element
-    /// whose state changed gets a snapshot of the old one. The walk makes
-    /// the slots beside the root element again each frame; styling never
-    /// reaches them, so they hold no style to lose, and their attributes
-    /// are read again when they change, as any element's. No slot went to
-    /// another node.
+    /// left it or moved: each slot holds the node it held, and only the
+    /// elements whose state can have changed are read. Each whose state
+    /// did gets a snapshot of the old one. The walk makes the slots beside
+    /// the root element again each frame; styling never reaches them, so
+    /// they hold no style to lose, and their attributes are read again
+    /// when they change, as any element's. No slot went to another node.
+    ///
+    /// An element's state is what `marks` put on it and what it has of
+    /// itself. The marks change only on the elements marked at the last
+    /// frame or at this one. Its own state follows its attributes and its
+    /// checkedness, which the frame's changes name, and the `disabled`
+    /// attribute of a `fieldset` or `optgroup` around it, which they do
+    /// not: such a change reads every element. Reading every slot took
+    /// B20's keystroke 0.8 ms of its style stage, for the one field it
+    /// changed (M5.14).
     fn restate(
         &mut self,
         doc: &Document,
-        interaction: &Interaction,
+        marks: &[(NodeId, ElementState)],
+        changes: &Changes,
         frame: &mut Frame,
-    ) -> Vec<bool> {
-        let marked = marked_states(doc, interaction);
-        for (at, slot) in self.slots.iter_mut().enumerate() {
-            let Some(id) = slot.owner else {
+    ) {
+        for at in self.snapshotted.drain(..) {
+            self.slots[at].start_frame();
+        }
+        let mut marked = vec![ElementState::empty(); self.slots.len()];
+        for (id, state) in marks {
+            marked[id.index() as usize] |= *state;
+        }
+        let disabled = changes
+            .attrs
+            .iter()
+            .any(|change| change.names.iter().any(|name| name == "disabled"));
+        let read: Vec<NodeId> = if disabled {
+            self.slots.iter().filter_map(|slot| slot.owner).collect()
+        } else {
+            self.marks
+                .iter()
+                .chain(marks)
+                .map(|(id, _)| *id)
+                .chain(changes.attrs.iter().map(|change| change.node))
+                .chain(changes.checked.iter().copied())
+                .collect()
+        };
+        // One read twice finds its state set already.
+        for id in read {
+            let at = id.index() as usize;
+            let slot = &mut self.slots[at];
+            if slot.owner != Some(id) {
+                continue;
+            }
+            let Some(element) = doc.node(id).and_then(|node| node.as_element()) else {
                 continue;
             };
-            slot.start_frame();
-            let Some(node) = doc.node(id) else {
-                continue;
-            };
-            let Some(element) = node.as_element() else {
-                continue;
-            };
-            let state = own_state(doc, id, element)
-                | marked.get(at).copied().unwrap_or(ElementState::empty());
+            let state = own_state(doc, id, element) | marked[at];
             if slot.state() != state {
                 frame.snapshot(id).state = Some(slot.state());
                 slot.set_state(state);
             }
         }
-        vec![false; self.slots.len()]
+        // The tests and the fuzz targets check what was not read.
+        debug_assert!(
+            self.slots.iter().enumerate().all(|(at, slot)| {
+                !slot.has_snapshot()
+                    && !slot.handled_snapshot()
+                    && slot.owner.is_none_or(|id| {
+                        doc.node(id)
+                            .and_then(|node| node.as_element())
+                            .is_none_or(|element| {
+                                slot.state() == own_state(doc, id, element) | marked[at]
+                            })
+                    })
+            }),
+            "an element's state changed where restate did not read"
+        );
     }
 
     /// Read the attributes that changed again, and give each styled
