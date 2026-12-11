@@ -279,6 +279,46 @@ impl Layouts {
             .map_or(&[], |laid_out| laid_out.anonymous.as_slice())
     }
 
+    /// The arena slots whose box's text, its own or an anonymous
+    /// paragraph's, measures otherwise than in `before`: width, height or
+    /// band. `None` unless every box is the one it was there, laid out
+    /// alike: the same slots with boxes, each with the same layout and
+    /// anonymous paragraphs. What the scrolling and extent tables read of
+    /// the boxes is then the same but for those texts (M5.14).
+    pub(crate) fn text_changed_since(&self, before: &Layouts) -> Option<Vec<usize>> {
+        if self.at != before.at {
+            return None;
+        }
+        let measures =
+            |shaped: &ShapedText| (shaped.layout.width(), shaped.layout.height, shaped.band);
+        let alike = |a: Option<&Arc<ShapedText>>, b: Option<&Arc<ShapedText>>| match (a, b) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || measures(a) == measures(b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        let mut changed = Vec::new();
+        for (slot, &at) in self.at.iter().enumerate() {
+            let (Some(new), Some(old)) =
+                (self.boxes.get(at as usize), before.boxes.get(at as usize))
+            else {
+                continue;
+            };
+            if new.layout != old.layout || new.anonymous.len() != old.anonymous.len() {
+                return None;
+            }
+            let mut text = !alike(new.text.as_ref(), old.text.as_ref());
+            for (new, old) in new.anonymous.iter().zip(&old.anonymous) {
+                if new.layout != old.layout {
+                    return None;
+                }
+                text |= !alike(Some(&new.text), Some(&old.text));
+            }
+            if text {
+                changed.push(slot);
+            }
+        }
+        Some(changed)
+    }
+
     /// The heap the result holds for its slots and boxes, their texts and
     /// images shared and not counted.
     #[cfg(test)]

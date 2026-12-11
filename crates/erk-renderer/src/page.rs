@@ -141,6 +141,10 @@ struct Last<'a> {
     /// The last frame's list, when the layout, the styles and the
     /// resources still hold.
     list: Option<KeptList>,
+    /// The last frame's list and layout, when the document's structure,
+    /// the styles and the resources still hold but the layout does not:
+    /// a layout that left every box as it was keeps its tables.
+    before: Option<(KeptList, &'a layout::Layouts)>,
     /// Whether a list may leave out boxes by their extents. The oracle
     /// walks every box: a wrong extent shows as a difference.
     bounded: bool,
@@ -249,6 +253,21 @@ struct KeptList {
     /// needs no check here: it styles everything from nothing, and the
     /// frame is not quiet.
     bars: Vec<NodeId>,
+    /// Where the scrolling and extent tables came from, for the tests.
+    #[cfg(test)]
+    tables: TablesFrom,
+}
+
+/// Where a frame's scrolling and extent tables came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TablesFrom {
+    /// The last frame's, as they were: only the document scrolled.
+    Kept,
+    /// The last frame's, with the fields whose text changed measured
+    /// again.
+    Patched,
+    /// A walk of every box.
+    Walked,
 }
 
 /// What a frame asks the host for: URLs it names that are not known yet.
@@ -428,12 +447,12 @@ impl Page {
         // but in the text of the fields whose value or composition changed
         // and of the selects whose option did: only those are read, not
         // the whole document, which B20's keystroke walked (M5.14).
-        let ask = if same_resources
+        let still = same_resources
             && changes.text.is_empty()
             && changes.attrs.is_empty()
             && changes.children.is_empty()
-            && styles.damage().is_empty()
-        {
+            && styles.damage().is_empty();
+        let ask = if still {
             let shown: Vec<NodeId> = changes
                 .values
                 .iter()
@@ -480,11 +499,15 @@ impl Page {
         if shaped_at != revision {
             shapes = ShapeCache::sleeping();
         }
-        // A list holds while the layout, the styles and the resources do.
-        let list = self
-            .list
-            .take()
-            .filter(|_| reusable && quiet && same_resources);
+        // A list holds while the layout, the styles and the resources do;
+        // its tables may while only the fields' text changed.
+        let (list, before) = match self.list.take() {
+            Some(list) if reusable && quiet && same_resources => (Some(list), None),
+            Some(list) if still && !reusable => {
+                (None, stale.as_ref().map(|stale| (list, &stale.layouts)))
+            }
+            _ => (None, None),
+        };
         let (built, requests) = self.build(
             (w, h),
             styles,
@@ -493,6 +516,7 @@ impl Page {
                 shapes: &mut shapes,
                 tree: &mut tree,
                 list,
+                before,
                 bounded: true,
             },
             resources,
@@ -723,6 +747,7 @@ impl Page {
                 shapes: &mut ShapeCache::default(),
                 tree: &mut None,
                 list: None,
+                before: None,
                 bounded: false,
             },
             resources,
@@ -759,6 +784,7 @@ impl Page {
             shapes,
             tree,
             list: last_list,
+            before,
             bounded,
         } = last;
         let reused = kept.is_some();
@@ -801,22 +827,49 @@ impl Page {
             .collect();
         let document = offsets.get(&doc.root()).copied().unwrap_or_default();
         // The last frame's boxes, if only the document scrolled.
-        let (scrolling, extents, kept_content) = match last_list.filter(|kept| kept.inner == inner)
-        {
-            Some(mut kept) => {
-                kept.scrolling.scroll_document(document);
-                (
-                    kept.scrolling,
-                    kept.extents,
-                    Some((kept.content, kept.bars)),
-                )
-            }
-            None => {
-                let scrolling = Scrolling::new(doc, &styles, &layouts, (w, h), &offsets);
-                let extents = Extents::new(doc, &styles, &layouts, &scrolling);
-                (scrolling, extents, None)
-            }
-        };
+        let (scrolling, extents, kept_content, _tables) =
+            match last_list.filter(|kept| kept.inner == inner) {
+                Some(mut kept) => {
+                    kept.scrolling.scroll_document(document);
+                    (
+                        kept.scrolling,
+                        kept.extents,
+                        Some((kept.content, kept.bars)),
+                        TablesFrom::Kept,
+                    )
+                }
+                None => {
+                    // The last frame's tables, if layout moved no box and only
+                    // the text of fields changed: B20's keystroke walked every
+                    // box for both (M5.14).
+                    let patched = before.and_then(|(kept, old)| {
+                        let changed = layouts.text_changed_since(old)?;
+                        let (scrolling, ids) = kept
+                            .scrolling
+                            .with_text_changed(doc, &layouts, &changed, &offsets)?;
+                        let extents = kept
+                            .extents
+                            .with_text_changed(doc, &styles, &layouts, &scrolling, &ids);
+                        Some((scrolling, extents))
+                    });
+                    let walk = || {
+                        let scrolling = Scrolling::new(doc, &styles, &layouts, (w, h), &offsets);
+                        let extents = Extents::new(doc, &styles, &layouts, &scrolling);
+                        (scrolling, extents)
+                    };
+                    // A patch is what a walk makes, bit for bit: every test and
+                    // fuzzed frame checks it.
+                    debug_assert!(
+                        patched.as_ref().is_none_or(|patched| *patched == walk()),
+                        "the patched tables are not those a walk makes"
+                    );
+                    let (tables, (scrolling, extents)) = match patched {
+                        Some(patched) => (TablesFrom::Patched, patched),
+                        None => (TablesFrom::Walked, walk()),
+                    };
+                    (scrolling, extents, None, tables)
+                }
+            };
         // The scroll bars of this frame's scroll containers: a document that
         // has just grown long enough to scroll shows its own.
         let bars = self.bars_in(&scrolling, self.hover);
@@ -927,6 +980,8 @@ impl Page {
                 content,
                 inner,
                 bars,
+                #[cfg(test)]
+                tables: _tables,
             },
             list,
             styles,
@@ -3582,5 +3637,122 @@ mod tests {
             );
             assert!(frame.rgba() == fresh.rgba(), "{width}x{height}@{scale}");
         }
+    }
+
+    /// A page of a narrow text field holding `value` before fifty rows,
+    /// as B20's, framed once, and the field.
+    fn field_before_rows(value: &str) -> (Page, Resources, u64) {
+        let rows = r#"<div style="display: flex"><span>satır</span></div>"#.repeat(50);
+        let mut page = Page::parse(&format!(
+            r#"<body style="margin: 0"><input id=f style="width: 60px" value="{value}">{rows}"#
+        ));
+        let mut resources = Resources::default();
+        page.prepare(200, 150, 1.0, &mut resources, &mut |_| {});
+        let field = page.query(None, "#f").unwrap().unwrap().to_bits();
+        (page, resources, field)
+    }
+
+    /// Frame `page` and check it against the oracle: where its tables came
+    /// from. Debug builds check a patch against a walk as well.
+    fn tables_of_a_frame(page: &mut Page, resources: &mut Resources) -> TablesFrom {
+        let (list, _) = page.prepare(200, 150, 1.0, resources, &mut |_| {});
+        assert_eq!(list, page.oracle(200, 150, 1.0, resources));
+        page.list.as_ref().expect("a frame keeps its list").tables
+    }
+
+    #[test]
+    fn a_value_set_in_a_field_patches_the_tables_a_walk_would_make() {
+        let (mut page, mut resources, field) = field_before_rows("ab");
+        page.set_value(field, "abcdefghijklmnopqrstuvwxyz").unwrap();
+        assert_eq!(
+            tables_of_a_frame(&mut page, &mut resources),
+            TablesFrom::Patched
+        );
+        let scrolling = &page.list.as_ref().unwrap().scrolling;
+        let scope = scrolling.scopes.iter().find(|s| s.node.to_bits() == field);
+        assert!(
+            scope.is_some_and(|scope| scope.max.0 > 0.0),
+            "the longer text scrolls"
+        );
+    }
+
+    #[test]
+    fn a_field_scrolled_past_its_shortened_text_scrolls_back() {
+        let long = "abcdefghijklmnopqrstuvwxyz".repeat(2);
+        let (mut page, mut resources, field) = field_before_rows(&long);
+        let node = page.node(field).unwrap();
+        page.offsets.insert(node, (1000.0, 0.0));
+        page.prepare(200, 150, 1.0, &mut resources, &mut |_| {});
+        let scrolled = page.offsets.get(&node).copied().unwrap_or_default();
+        assert!(scrolled.0 > 0.0, "{scrolled:?}");
+        page.set_value(field, "ab").unwrap();
+        assert_eq!(
+            tables_of_a_frame(&mut page, &mut resources),
+            TablesFrom::Patched
+        );
+        assert_eq!(page.offsets.get(&node), None, "at the start again");
+    }
+
+    #[test]
+    fn a_value_that_moves_a_box_walks_the_boxes() {
+        // A select is as wide as its label: the option selected moves
+        // what follows it on the line.
+        let mut resources = Resources::default();
+        let select = r#"<select id=s><option>a</option><option>uzun bir seçenek</option></select><span>yanı</span>"#;
+        let mut page = Page::parse(select);
+        page.prepare(200, 150, 1.0, &mut resources, &mut |_| {});
+        let long = page.query(None, "option:last-child").unwrap().unwrap();
+        page.set_checked(long.to_bits(), true).unwrap();
+        assert_eq!(
+            tables_of_a_frame(&mut page, &mut resources),
+            TablesFrom::Walked
+        );
+    }
+
+    #[test]
+    fn a_text_area_given_more_lines_patches_where_its_text_reaches() {
+        // A block: an inline one's baseline moves with its last line.
+        let mut page = Page::parse(
+            r#"<body style="margin: 0"><textarea id=t rows=2 style="display: block">bir</textarea><p>altı</p>"#,
+        );
+        let mut resources = Resources::default();
+        page.prepare(200, 150, 1.0, &mut resources, &mut |_| {});
+        let area = page.query(None, "#t").unwrap().unwrap().to_bits();
+        page.set_value(area, "bir\niki\nüç\ndört\nbeş\naltı\nyedi")
+            .unwrap();
+        assert_eq!(
+            tables_of_a_frame(&mut page, &mut resources),
+            TablesFrom::Patched
+        );
+    }
+
+    #[test]
+    fn a_container_scrolled_in_the_frame_a_value_changes_walks_the_boxes() {
+        let mut page = Page::parse(
+            r#"<body style="margin: 0"><input id=f><div id=s style="height: 40px; overflow: auto"><div style="height: 400px; background: linear-gradient(red, blue)"></div><p>sonu</p></div>"#,
+        );
+        let mut resources = Resources::default();
+        page.prepare(200, 150, 1.0, &mut resources, &mut |_| {});
+        let field = page.query(None, "#f").unwrap().unwrap().to_bits();
+        let scroller = page.query(None, "#s").unwrap().unwrap();
+        page.set_value(field, "yazı").unwrap();
+        page.offsets.insert(scroller, (0.0, 100.0));
+        assert_eq!(
+            tables_of_a_frame(&mut page, &mut resources),
+            TablesFrom::Walked
+        );
+    }
+
+    #[test]
+    fn a_field_restyled_in_the_frame_its_value_changes_walks_the_boxes() {
+        // Its corners round its clip: the style changed what scrolls.
+        let (mut page, mut resources, field) = field_before_rows("ab");
+        page.set_value(field, "abcdefghijklmnopqrstuvwxyz").unwrap();
+        page.set_style_property(field, "border-radius", "8px")
+            .unwrap();
+        assert_eq!(
+            tables_of_a_frame(&mut page, &mut resources),
+            TablesFrom::Walked
+        );
     }
 }
