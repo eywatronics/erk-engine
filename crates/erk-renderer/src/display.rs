@@ -428,12 +428,26 @@ pub(crate) fn paragraphs_near(
 /// depends on the document's offset but the band it was made for, so a
 /// scroll inside the band needs only [`Content::scrolled`] (p2-incremental
 /// §3.7.1).
+#[derive(PartialEq)]
 pub(crate) struct Content {
     canvas: Rgba,
     items: Vec<DisplayItem>,
     moves: Vec<bool>,
     /// The band it was made for; `None`: the whole document.
     pub(crate) band: Option<Frame>,
+    /// Where the items painted in each scope are, by the scope's index.
+    runs: Vec<Run>,
+}
+
+/// Where the items painted in one scope are in a [`Content`]'s list.
+#[derive(Clone, Debug, PartialEq)]
+enum Run {
+    /// It has none.
+    Empty,
+    /// One after another, nothing between them.
+    At(std::ops::Range<usize>),
+    /// In more than one place.
+    Split,
 }
 
 impl Content {
@@ -460,6 +474,51 @@ impl Content {
             }) => (Some(view), extents, shapes),
             None => (None, None, None),
         };
+        let waker = shapes.as_ref().map(|_| Waker::new(resources.fonts()));
+        let (content, text, waker) = Self::list(
+            (doc, styles, layouts, resources),
+            scrolling,
+            bars,
+            (view, extents),
+            waker,
+        );
+        if let (Some(shapes), Some(waker)) = (shapes, waker) {
+            waker.finish(shapes);
+        }
+        (content, text)
+    }
+
+    /// What a fresh list for `view` is, waking what it paints but putting
+    /// nothing to sleep: what [`Self::with_relisted`] must make, as debug
+    /// builds check.
+    pub(crate) fn fresh(
+        doc: &Document,
+        styles: &Styles,
+        layouts: &Layouts,
+        resources: &Resources,
+        scrolling: &Scrolling,
+        bars: &[NodeId],
+        (view, extents): (Frame, Option<&Extents>),
+    ) -> Self {
+        let waker = Some(Waker::new(resources.fonts()));
+        Self::list(
+            (doc, styles, layouts, resources),
+            scrolling,
+            bars,
+            (Some(view), extents),
+            waker,
+        )
+        .0
+    }
+
+    /// The list, its text fragments, and the waker after it.
+    fn list<'a>(
+        (doc, styles, layouts, resources): (&'a Document, &'a Styles, &'a Layouts, &'a Resources),
+        scrolling: &'a Scrolling,
+        bars: &'a [NodeId],
+        (view, extents): (Option<Frame>, Option<&'a Extents>),
+        waker: Option<Waker<'a>>,
+    ) -> (Self, Vec<TextFragment>, Option<Waker<'a>>) {
         let mut list = DisplayList {
             canvas: WHITE,
             items: Vec::new(),
@@ -479,9 +538,7 @@ impl Content {
             moving: std::cell::Cell::new(true),
             extents,
             transformed: std::cell::Cell::new(0),
-            waker: shapes
-                .as_ref()
-                .map(|_| std::cell::RefCell::new(Waker::new(resources.fonts()))),
+            waker: waker.map(std::cell::RefCell::new),
         };
         let mut items = stacking_context(&walk, doc.root());
         // The top layer above everything, the last added on top, each
@@ -508,17 +565,115 @@ impl Content {
             }
             items.extend(stacking_context(&walk, *id));
         }
-        if let (Some(shapes), Some(waker)) = (shapes, walk.waker) {
-            waker.into_inner().finish(shapes);
-        }
-        let (items, moves) = clipped(items, scrolling);
+        let (items, moves, runs) = clipped(items, scrolling);
         let content = Self {
             canvas: list.canvas,
             items,
             moves,
             band,
+            runs,
         };
-        (content, walk.text.into_inner())
+        (
+            content,
+            walk.text.into_inner(),
+            walk.waker.map(std::cell::RefCell::into_inner),
+        )
+    }
+
+    /// This content, kept from the last frame, with the items of the
+    /// fields `fields`, whose value changed, made again, and how many were
+    /// made. Each must paint its text in a scroll container of its own
+    /// (holding no box, as a field holds none), sit in no transform, and
+    /// have had items and have them still: those are its scope's, one after
+    /// another, and only they change. `None` where that does not hold. Everything else the list
+    /// reads must be as it was: the document but the fields' values, the
+    /// styles, the boxes, the band and the scroll bars shown. Listing the
+    /// band again took B20's keystroke a millisecond for the one field it
+    /// changed (M5.14).
+    #[expect(clippy::too_many_arguments)]
+    pub(crate) fn with_relisted(
+        mut self,
+        doc: &Document,
+        styles: &Styles,
+        layouts: &Layouts,
+        resources: &Resources,
+        scrolling: &Scrolling,
+        bars: &[NodeId],
+        view: Frame,
+        fields: &[NodeId],
+    ) -> Option<(Self, usize)> {
+        let walk = Walk {
+            doc,
+            styles,
+            layouts,
+            resources,
+            scrolling,
+            bars,
+            canvas_source: None,
+            text: std::cell::RefCell::new(Vec::new()),
+            band: self.band,
+            viewport: Some(view),
+            moving: std::cell::Cell::new(true),
+            extents: None,
+            transformed: std::cell::Cell::new(0),
+            // A field whose value changed was laid out again: awake.
+            waker: None,
+        };
+        let mut made = 0;
+        for &id in fields {
+            // In a transform its items are in other coordinates, and none
+            // is left out.
+            let mut current = Some(id);
+            while let Some(node) = current {
+                if styles
+                    .computed(node)
+                    .is_some_and(|style| crate::transform::transforms(&style))
+                {
+                    return None;
+                }
+                current = doc.node(node).and_then(|node| node.parent());
+            }
+            let layout = layouts.get(id)?;
+            let inner = scrolling.inner_scope(id)?;
+            if scrolling.scopes[inner].node != id {
+                return None;
+            }
+            // What a field's value shows is its own text.
+            debug_assert!(
+                !crate::scroll::holds_a_box(doc, layouts, id),
+                "a field holds no box"
+            );
+            let Some(Run::At(range)) = self.runs.get(inner).cloned() else {
+                return None;
+            };
+            let visible = styles
+                .computed(id)
+                .is_none_or(|style| style.clone_visibility() == Visibility::Visible);
+            walk.painting_in(Some(inner));
+            let origin = scrolling.content_origin(id)?;
+            let mut items = own_text(&walk, id, layout, origin, visible);
+            if bars.contains(&id) {
+                items.extend(scroll_bars(scrolling, inner));
+            }
+            if items.is_empty() {
+                return None;
+            }
+            let (count, start, end) = (items.len(), range.start, range.end);
+            made += count;
+            let moves = scrolling.moves(Some(inner));
+            self.moves
+                .splice(range.clone(), std::iter::repeat_n(moves, count));
+            self.items.splice(range, items);
+            for run in &mut self.runs {
+                if let Run::At(other) = run
+                    && other.start >= end
+                {
+                    *other = other.start + count - (end - start)..other.end + count - (end - start);
+                }
+            }
+            self.runs[inner] = Run::At(start..start + count);
+        }
+        Some((self, made))
     }
 
     /// The list, with what moves with the document moved by its offset
@@ -915,7 +1070,7 @@ fn stacking_context(walk: &Walk<'_>, id: NodeId) -> Vec<Tagged> {
 /// item inside it that escapes them (an absolutely positioned box whose
 /// containing block is outside a clip, inside a translucent box) stays
 /// clipped.
-fn clipped(items: Vec<Tagged>, scrolling: &Scrolling) -> (Vec<DisplayItem>, Vec<bool>) {
+fn clipped(items: Vec<Tagged>, scrolling: &Scrolling) -> (Vec<DisplayItem>, Vec<bool>, Vec<Run>) {
     let chain = |scope: Option<usize>| {
         let mut chain = Vec::new();
         let mut current = scope;
@@ -934,6 +1089,7 @@ fn clipped(items: Vec<Tagged>, scrolling: &Scrolling) -> (Vec<DisplayItem>, Vec<
     let mut open: Vec<(usize, Frame, Radii)> = Vec::new();
     // How many clips each open opacity group started in.
     let mut floors: Vec<usize> = Vec::new();
+    let mut runs = vec![Run::Empty; scrolling.scopes.len()];
     let enter = |open: &mut Vec<(usize, Frame, Radii)>,
                  out: &mut Vec<DisplayItem>,
                  moves: &mut Vec<bool>,
@@ -965,6 +1121,15 @@ fn clipped(items: Vec<Tagged>, scrolling: &Scrolling) -> (Vec<DisplayItem>, Vec<
         }
         enter(&mut open, &mut out, &mut moves, &wanted);
         moves.push(scrolling.moves(scope));
+        if let Some(index) = scope {
+            let at = out.len();
+            let run = &mut runs[index];
+            match run {
+                Run::Empty => *run = Run::At(at..at + 1),
+                Run::At(range) if range.end == at => range.end = at + 1,
+                _ => *run = Run::Split,
+            }
+        }
         match item {
             DisplayItem::PushOpacity(_) => {
                 out.push(item);
@@ -978,7 +1143,7 @@ fn clipped(items: Vec<Tagged>, scrolling: &Scrolling) -> (Vec<DisplayItem>, Vec<
         }
     }
     enter(&mut open, &mut out, &mut moves, &[]);
-    (out, moves)
+    (out, moves, runs)
 }
 
 /// The thumbs of scope `index`'s overlay scroll bars, along its padding
@@ -1162,11 +1327,40 @@ fn add_box(walk: &Walk<'_>, id: NodeId, context: &mut Context, context_root: boo
         context.backgrounds.extend(tag(decoration, scope));
     }
 
-    // Hidden text is laid out all the same: its fragments are kept, only
-    // its painting is skipped.
     // Its content is painted in its own scope.
     walk.painting_in(inner);
-    // A paragraph out of view is not walked at all.
+    context
+        .inline
+        .extend(tag(own_text(walk, id, layout, (cx, cy), visible), inner));
+
+    for child in walk.doc.children(id) {
+        add_box(walk, child, context, false);
+    }
+
+    // A shown scroll bar is over the content it scrolls, in its clip.
+    if inner != scope
+        && walk.bars.contains(&id)
+        && let Some(index) = inner
+    {
+        context
+            .inline
+            .extend(scroll_bars(walk.scrolling, index).map(|item| (inner, item)));
+    }
+}
+
+/// The items of `id`'s own text and of its anonymous paragraphs, its
+/// content's corner at `(cx, cy)`, in the walk's present scope.
+fn own_text(
+    walk: &Walk<'_>,
+    id: NodeId,
+    layout: &taffy::Layout,
+    (cx, cy): (f32, f32),
+    visible: bool,
+) -> Vec<DisplayItem> {
+    let mut items = Vec::new();
+    // Hidden text is laid out all the same: its fragments are kept, only
+    // its painting is skipped. A paragraph out of view is not walked at
+    // all.
     let shown = |shaped: &ShapedText, top: f32| {
         walk.view()
             .is_none_or(|view| crosses(view, top + shaped.band.0, top + shaped.band.1))
@@ -1180,12 +1374,10 @@ fn add_box(walk: &Walk<'_>, id: NodeId, context: &mut Context, context_root: boo
         let content_x = cx + layout.border.left + layout.padding.left;
         let content_y = cy + layout.border.top + layout.padding.top;
         let fragments = text_fragments(shaped, (content_x, content_y), walk.view());
-        let mut items = Vec::new();
         if visible {
             items.extend(inline_content(shaped, (content_x, content_y), walk, id));
         }
         text_hits(walk, &fragments, &mut items);
-        context.inline.extend(tag(items, inner));
         walk.text.borrow_mut().extend(fragments);
     }
 
@@ -1203,28 +1395,13 @@ fn add_box(walk: &Walk<'_>, id: NodeId, context: &mut Context, context_root: boo
             cy + anonymous.layout.location.y,
         );
         let fragments = text_fragments(&anonymous.text, origin, walk.view());
-        let mut items = Vec::new();
         if visible {
             items.extend(inline_content(&anonymous.text, origin, walk, id));
         }
         text_hits(walk, &fragments, &mut items);
-        context.inline.extend(tag(items, inner));
         walk.text.borrow_mut().extend(fragments);
     }
-
-    for child in walk.doc.children(id) {
-        add_box(walk, child, context, false);
-    }
-
-    // A shown scroll bar is over the content it scrolls, in its clip.
-    if inner != scope
-        && walk.bars.contains(&id)
-        && let Some(index) = inner
-    {
-        context
-            .inline
-            .extend(scroll_bars(walk.scrolling, index).map(|item| (inner, item)));
-    }
+    items
 }
 
 /// A paragraph whose content box starts at `origin`: the backgrounds of its
