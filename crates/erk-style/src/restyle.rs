@@ -139,7 +139,8 @@ impl Restyler {
         // No node joined the document, left it or moved: only the states
         // can have changed. The walk down the tree read every node for
         // what came and went, which B20's keystroke never has (M5.14).
-        let gone = if made_again || changes.everything || !changes.children.is_empty() {
+        let walked = made_again || changes.everything || !changes.children.is_empty();
+        let gone = if walked {
             self.walk(doc, interaction, &mut frame)
         } else {
             self.restate(doc, interaction, &mut frame)
@@ -206,7 +207,7 @@ impl Restyler {
         }
 
         let stylist = self.stylist.as_mut().expect("made above");
-        let backdrops = self.engine.traverse(
+        let (backdrops, touched) = self.engine.traverse(
             stylist,
             doc,
             &self.slots,
@@ -223,9 +224,21 @@ impl Restyler {
         // has to, every frame, or it grows with every change.
         stylist.rule_tree().gc();
 
+        // The walk made slots again and emptied those of the nodes that
+        // left: any slot's style may have changed. Otherwise only those of
+        // the elements the traversal reached can have, and only they are
+        // read; reading every slot took B20's keystroke as long as the
+        // traversal (M5.14). One reached twice finds its style read
+        // already, and nothing reads the damage in order.
+        let read: Vec<usize> = if walked {
+            (0..self.slots.len()).collect()
+        } else {
+            touched.iter().map(|id| id.index() as usize).collect()
+        };
         let mut styled = 0;
         let mut damage = Vec::new();
-        for (at, slot) in self.slots.iter().enumerate() {
+        for at in read {
+            let slot = &self.slots[at];
             let new = primary(slot);
             let old = std::mem::replace(&mut self.computed[at], new.clone());
             let same = match (&old, &new) {
