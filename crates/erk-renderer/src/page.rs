@@ -181,7 +181,7 @@ fn decorated(style: &ComputedValues) -> bool {
 /// changed needs no layout or shaping, and paints an inline background or
 /// border only if it did before (whether one paints decides the
 /// paragraph's decorations; their colours are the frame's).
-fn only_repaints(old: &Styles, new: &Styles, changes: &Changes) -> bool {
+fn only_repaints(new: &Styles, changes: &Changes) -> bool {
     let layout =
         Invalidation::LAYOUT_SELF | Invalidation::LAYOUT_ANCESTOR | Invalidation::TEXT_SHAPE;
     !changes.everything
@@ -195,13 +195,17 @@ fn only_repaints(old: &Styles, new: &Styles, changes: &Changes) -> bool {
                 .iter()
                 .any(|name| LAYOUT_ATTRIBUTES.contains(&name.as_str()))
         })
-        && new.damage().iter().all(|(node, bits)| {
-            !bits.intersects(layout)
-                && match (old.computed(*node), new.computed(*node)) {
-                    (Some(old), Some(new)) => decorated(&old) == decorated(&new),
-                    _ => false,
-                }
-        })
+        && new
+            .damage()
+            .iter()
+            .zip(new.before())
+            .all(|((node, bits), old)| {
+                !bits.intersects(layout)
+                    && match (old, new.computed(*node)) {
+                        (Some(old), Some(new)) => decorated(old) == decorated(&new),
+                        _ => false,
+                    }
+            })
 }
 
 thread_local! {
@@ -451,7 +455,7 @@ impl Page {
         };
         let reusable = last.as_ref().is_some_and(|kept| {
             kept.revision == revision
-                && only_repaints(&self.styles, &styles, &changes)
+                && only_repaints(&styles, &changes)
                 // An option selected changes its select's label (M5.10).
                 && !changes
                     .checked
@@ -587,6 +591,9 @@ impl Page {
             {
                 std::mem::take(&mut self.styles).unchanged()
             } else {
+                // The restyler changes the styles it shares with the last
+                // frame's in place once they are let go (M5.14).
+                drop(std::mem::take(&mut self.styles));
                 entry.restyler.restyle(&self.doc, &interaction, changes)
             };
             entry.interaction = interaction;

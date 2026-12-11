@@ -58,7 +58,7 @@ impl<'a> ErkNode<'a> {
 
     fn node_id(&self) -> NodeId {
         self.0
-            .id
+            .id()
             .expect("style traversal reached a slot outside the document")
     }
 

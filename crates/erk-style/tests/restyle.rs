@@ -172,6 +172,41 @@ fn a_class_restyles_only_the_element_it_is_on() {
 }
 
 #[test]
+fn the_styles_keep_what_each_restyled_element_had_before() {
+    use erk_style::style::color::AbsoluteColor;
+    let color =
+        |style: &erk_style::style::properties::ComputedValues| style.get_inherited_text().color;
+    let mut s = Session::new(
+        "<style>.x { color: rgb(0, 0, 255) } .y { color: rgb(0, 128, 0) }\
+         .on { color: rgb(255, 0, 0) }</style><p id=a class=x>a</p><p id=b class=y>b</p>",
+    );
+    let (a, b) = (s.find("a"), s.find("b"));
+    s.set_attr(a, "class", "on");
+    s.set_attr(b, "class", "on");
+    let styles = s.frame();
+    // In the order of the damage, each the style it had.
+    let damaged: Vec<NodeId> = styles.damage().iter().map(|(id, _)| *id).collect();
+    assert_eq!(damaged.len(), 2);
+    assert!(damaged.contains(&a) && damaged.contains(&b));
+    assert_eq!(styles.before().len(), 2);
+    for (id, old) in damaged.iter().zip(styles.before()) {
+        let was = if *id == a {
+            AbsoluteColor::srgb_legacy(0, 0, 255, 1.0)
+        } else {
+            AbsoluteColor::srgb_legacy(0, 128, 0, 1.0)
+        };
+        assert_eq!(color(old.as_ref().unwrap()), was);
+        assert_eq!(
+            color(&styles.computed(*id).unwrap()),
+            AbsoluteColor::srgb_legacy(255, 0, 0, 1.0)
+        );
+    }
+    // Styles kept for a frame that changed nothing have nothing before.
+    let kept = styles.unchanged();
+    assert!(kept.damage().is_empty() && kept.before().is_empty());
+}
+
+#[test]
 fn an_inherited_property_restyles_the_descendants_that_inherit_it() {
     let html = format!(
         "<style>.on {{ color: red }}</style><div>{}</div>",
