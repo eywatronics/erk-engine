@@ -88,6 +88,10 @@ pub(crate) struct Layouts {
     /// How many boxes were laid out: those whose inputs or descendants
     /// changed since the layout before (M5.4).
     laid_out: usize,
+    /// How many boxes were placed: those that moved since the layout
+    /// before, or all of them (M5.14).
+    #[cfg(test)]
+    placed: usize,
 }
 
 /// What [`Layouts::at`] holds for a slot with no box.
@@ -98,11 +102,16 @@ const NO_BOX: u32 = u32::MAX;
 /// which a box keeps for its cache; the final layout held in each box as
 /// well was 92 bytes in each of the card page's 30 000 boxes, held from
 /// frame to frame for nothing. It is held here while the frame is laid
-/// out, for the boxes written to alone, and [`Layouts`] keeps it.
+/// out, for the boxes written to alone, and [`Layouts`] keeps it. While
+/// the tree keeps its shape it is kept for the next frame, which places
+/// again only the boxes that moved (M5.14).
+#[derive(Default)]
 struct Placed {
     /// Each slot's place in `layouts`, or [`NO_BOX`] for a slot with no box.
     at: Vec<u32>,
     layouts: Vec<Layout>,
+    /// Each box's unrounded absolute position, by its place in `layouts`.
+    origin: Vec<Point<f32>>,
 }
 
 /// What a slot with no box reads: an empty box's layout.
@@ -123,6 +132,7 @@ impl Placed {
         Self {
             at,
             layouts: vec![Layout::new(); boxes as usize],
+            origin: vec![Point::ZERO; boxes as usize],
         }
     }
 
@@ -130,6 +140,51 @@ impl Placed {
     fn get_mut(&mut self, index: usize) -> Option<&mut Layout> {
         let at = *self.at.get(index).filter(|at| **at != NO_BOX)?;
         self.layouts.get_mut(at as usize)
+    }
+
+    /// The final layout and the unrounded absolute position of the box in
+    /// slot `index`, if it has one to write.
+    fn place_at(&mut self, index: usize) -> Option<(&mut Layout, &mut Point<f32>)> {
+        let at = *self.at.get(index).filter(|at| **at != NO_BOX)? as usize;
+        self.layouts.get_mut(at).zip(self.origin.get_mut(at))
+    }
+
+    /// The final layout of the box in slot `index`, if it has one.
+    fn get(&self, index: usize) -> Option<&Layout> {
+        let at = *self.at.get(index).filter(|at| **at != NO_BOX)?;
+        self.layouts.get(at as usize)
+    }
+
+    /// The slots of a tree of `slots` slots, the boxes `renamed` names
+    /// (each old slot with its new one) in their new slots: a box made
+    /// again in a block built again, an anonymous paragraph or a
+    /// placeholder, is the box it was, in a slot made this frame.
+    fn rename(&mut self, slots: usize, renamed: &[(usize, usize)]) {
+        self.at.resize(slots, NO_BOX);
+        for &(old, new) in renamed {
+            self.at[new] = std::mem::replace(&mut self.at[old], NO_BOX);
+        }
+    }
+
+    /// The unrounded absolute position of the box in slot `index`: zero
+    /// for a slot with no box, or a box no walk reached.
+    fn origin(&self, index: usize) -> Point<f32> {
+        self.at
+            .get(index)
+            .and_then(|at| self.origin.get(*at as usize))
+            .copied()
+            .unwrap_or(Point::ZERO)
+    }
+
+    /// The final absolute position of the box in slot `index`: its
+    /// parent's plus its rounded offset from it, which is its unrounded one
+    /// rounded, the root's parent being at zero.
+    fn absolute(&self, index: usize) -> Point<f32> {
+        let origin = self.origin(index);
+        Point {
+            x: round_px(origin.x),
+            y: round_px(origin.y),
+        }
     }
 }
 
@@ -404,6 +459,13 @@ pub(crate) fn layout(
     previous: Option<(LayoutState, &Touched)>,
 ) -> (Layouts, LayoutState) {
     let slots = doc.capacity_hint();
+    let (previous, kept) = match previous {
+        Some((mut state, touched)) => {
+            let kept = state.placing.take();
+            (Some((state, touched)), kept)
+        }
+        None => (None, None),
+    };
     let builder = match previous {
         // The same arena, and not too many boxes left behind by the
         // anonymous boxes made again: build what changed.
@@ -412,15 +474,26 @@ pub(crate) fn layout(
         }
         _ => Builder::full(doc, styles, (width, height)),
     };
-    let (nodes, calcs, reserved) = builder.run(resources);
+    let (nodes, calcs, reserved, shape) = builder.run(resources);
+    // The last frame's placing, if the tree kept its shape: the boxes
+    // built again are placed again, and those Taffy moves.
+    let mut kept = kept.zip(shape);
+    let placed = match &mut kept {
+        Some((placing, shape)) => {
+            let mut placed = std::mem::take(&mut placing.placed);
+            placed.rename(nodes.len(), &shape.renamed);
+            placed
+        }
+        None => Placed::new(&nodes),
+    };
     let computed = vec![false; nodes.len()];
-    let placed = Placed::new(&nodes);
     let mut tree = LayoutTree {
         nodes,
         placed,
         calcs: &calcs,
         text,
         computed,
+        changed: Vec::new(),
     };
     let root = taffy_id(doc.root());
     compute_root_layout(
@@ -436,35 +509,35 @@ pub(crate) fn layout(
     let laid_out_count = tree.computed.iter().filter(|computed| **computed).count();
     let LayoutTree {
         mut nodes,
-        mut placed,
+        placed,
+        changed,
         ..
     } = tree;
-    let walked = place(doc, &nodes, &mut placed, reserved, usize::from(root));
-    let moved = place_at_static_positions(&nodes, &mut placed, &walked)
-        | move_relative_atoms(&nodes, &mut placed, &walked.paragraphs);
-    // Each element's position relative to its nearest DOM ancestor with a
-    // box. Layout places a box relative to its parent in the layout tree,
-    // which differs from the DOM for atomic inlines inside inline elements
-    // or anonymous boxes, and for absolutely positioned elements, whose
-    // parent is their containing block. Anonymous boxes stay relative to
-    // their block. This walked the DOM; the elements are those the layout
-    // walk reached, and no test, the robustness corpus and the fuzzed host
-    // calls among them, makes a box that walk does not reach.
-    let absolute = if moved {
-        absolute_positions(doc, &nodes, &placed)
-    } else {
-        walked.absolute
-    };
-    for &(index, above) in &walked.elements {
-        let here = absolute[index as usize];
-        let above = absolute.get(above as usize).copied().unwrap_or(Point::ZERO);
-        if let Some(layout) = placed.get_mut(index as usize) {
-            layout.location = Point {
-                x: here.x - above.x,
-                y: here.y - above.y,
-            };
+    let root = usize::from(root);
+    let (mut placing, _placed_count) = match kept {
+        Some((mut placing, shape)) => {
+            placing.placed = placed;
+            let mut moved = shape.rebuilt;
+            moved.extend(changed);
+            let count = place_again(&nodes, &mut placing.placed, &moved, root);
+            debug_assert!(
+                placing.places_as(
+                    &place(doc, &nodes, Placed::new(&nodes), reserved, root).0,
+                    &nodes
+                ),
+                "placing the boxes that moved differs from placing every box"
+            );
+            (placing, count)
         }
-    }
+        None => place(doc, &nodes, placed, reserved, root),
+    };
+    let moved = place_at_static_positions(&nodes, &mut placing)
+        | move_relative_atoms(&nodes, &mut placing.placed, &placing.paragraphs);
+    let moved_absolute = moved.then(|| absolute_positions(doc, &nodes, &placing.placed));
+    let absolute = |index: usize| match &moved_absolute {
+        Some(absolute) => absolute.get(index).copied().unwrap_or(Point::ZERO),
+        None => placing.placed.absolute(index),
+    };
     let mut text: Vec<Option<Arc<ShapedText>>> = nodes
         .iter_mut()
         .enumerate()
@@ -473,7 +546,7 @@ pub(crate) fn layout(
             // A box whose paragraph and inputs are unchanged breaks its lines
             // as before; only where it lands can round its size otherwise,
             // and a relative offset in percent follows the size.
-            let content = content_size(&placed[index]);
+            let content = content_size(&placing.placed[index]);
             if let Some((at, kept)) = &node.result
                 && *at == content
             {
@@ -499,7 +572,7 @@ pub(crate) fn layout(
         }
         at[index] = boxes.len() as u32;
         boxes.push(LaidOut {
-            layout: placed[index],
+            layout: placing.placed[index],
             text: text[index].take(),
             anonymous: Vec::new(),
             image: node.replaced().and_then(|replaced| replaced.image.clone()),
@@ -513,14 +586,37 @@ pub(crate) fn layout(
             && let Some(block) = boxes.get_mut(block as usize)
         {
             block.anonymous.push(AnonymousText {
-                layout: placed[index],
+                layout: placing.placed[index],
                 text: shaped,
             });
+        }
+    }
+    // Each element's position relative to its nearest DOM ancestor with a
+    // box. Layout places a box relative to its parent in the layout tree,
+    // which differs from the DOM for atomic inlines inside inline elements
+    // or anonymous boxes, and for absolutely positioned elements, whose
+    // parent is their containing block. Anonymous boxes stay relative to
+    // their block. This walked the DOM; the elements are those the layout
+    // walk reached, and no test, the robustness corpus and the fuzzed host
+    // calls among them, makes a box that walk does not reach. Written to
+    // the boxes, not to the placing, which the next frame keeps.
+    for &(index, above) in &placing.elements {
+        let (here, above) = (absolute(index as usize), absolute(above as usize));
+        if let Some(laid_out) = at
+            .get(index as usize)
+            .and_then(|at| boxes.get_mut(*at as usize))
+        {
+            laid_out.layout.location = Point {
+                x: here.x - above.x,
+                y: here.y - above.y,
+            };
         }
     }
     let layouts = Layouts {
         laid_out: laid_out_count,
         shaped: shaped_count,
+        #[cfg(test)]
+        placed: _placed_count,
         at,
         boxes,
     };
@@ -530,14 +626,20 @@ pub(crate) fn layout(
             nodes,
             calcs,
             slots: reserved,
+            // A box moved to its static position, or an atom by a relative
+            // offset, is no longer where placing put it.
+            placing: (!moved).then_some(placing),
         },
     )
 }
 
-/// What [`place`] found on its walk down the layout tree.
-struct Walked {
-    /// Each box's absolute position, by slot.
-    absolute: Vec<Point<f32>>,
+/// What [`place`] found on its walk down the layout tree. While the tree
+/// keeps its shape the next frame keeps it, and [`place_again`] places
+/// only the boxes that moved (M5.14).
+struct Placing {
+    /// Each box's final layout, relative to its parent in the layout tree,
+    /// and its absolute position.
+    placed: Placed,
     /// The element boxes it reached, each with the slot of its nearest DOM
     /// ancestor with a box ([`NO_BOX`] for none), to be placed relative to
     /// that one.
@@ -563,41 +665,28 @@ struct Walked {
 /// (found by the Chrome reference test: a `<sup>` line's fraction moved a
 /// `vertical-align: middle` box further down the page). Sizes, borders and
 /// padding are rounded as Taffy rounds them, from the absolute position.
+///
+/// Returns how many boxes it placed: every box it reached.
 fn place(
     doc: &Document,
     nodes: &[LayoutNode],
-    placed: &mut Placed,
+    placed: Placed,
     slots: usize,
     root: usize,
-) -> Walked {
-    let round = |value: f32| (value + 0.5).floor();
-    let mut walked = Walked {
-        absolute: vec![Point::ZERO; nodes.len()],
+) -> (Placing, usize) {
+    let mut walked = Placing {
+        placed,
         elements: Vec::new(),
         statics: Vec::new(),
         paragraphs: Vec::new(),
     };
-    // A box, its parent's unrounded absolute position, its parent's final
-    // one, and its parent's slot.
-    let mut stack = vec![(root, Point::ZERO, Point::ZERO, None::<usize>)];
-    while let Some((index, parent_x, parent_at, parent)) = stack.pop() {
+    let mut count = 0;
+    // A box, its parent's unrounded absolute position and its parent's slot.
+    let mut stack = vec![(root, Point::ZERO, None::<usize>)];
+    while let Some((index, parent_x, parent)) = stack.pop() {
         let node = &nodes[index];
-        let unrounded = node.unrounded;
-        let (x, y) = (
-            parent_x.x + unrounded.location.x,
-            parent_x.y + unrounded.location.y,
-        );
-        if let Some(layout) = placed.get_mut(index) {
-            *layout = rounded(&unrounded, x, y);
-            layout.location.x = round(x) - round(parent_x.x);
-            layout.location.y = round(y) - round(parent_x.y);
-        }
-        let location = placed[index].location;
-        let here = Point {
-            x: parent_at.x + location.x,
-            y: parent_at.y + location.y,
-        };
-        walked.absolute[index] = here;
+        let here = place_box(node, &mut walked.placed, index, parent_x);
+        count += 1;
         if index < slots
             && node.in_tree
             && let Some(id) = node.element
@@ -623,10 +712,97 @@ fn place(
             walked.paragraphs.push(index);
         }
         for child in &node.children {
-            stack.push((usize::from(*child), Point { x, y }, here, Some(index)));
+            stack.push((usize::from(*child), here, Some(index)));
         }
     }
-    walked
+    (walked, count)
+}
+
+impl Placing {
+    /// Whether this placing puts each box in the tree where `other` does,
+    /// and collected the same on its way: the boxes' entries may be in
+    /// another order, one renamed keeping its twin's (debug builds check
+    /// each frame placed again against one placed whole).
+    fn places_as(&self, other: &Placing, nodes: &[LayoutNode]) -> bool {
+        (0..nodes.len())
+            .filter(|index| nodes[*index].in_tree)
+            .all(|index| {
+                self.placed.get(index) == other.placed.get(index)
+                    && self.placed.origin(index) == other.placed.origin(index)
+            })
+            && self.elements == other.elements
+            && self.statics == other.statics
+            && self.paragraphs == other.paragraphs
+    }
+}
+
+/// Place the box in slot `index`, its parent's unrounded absolute position
+/// `parent`: round its layout, and its offset from its parent as their
+/// absolute positions round. Returns its unrounded absolute position.
+fn place_box(
+    node: &LayoutNode,
+    placed: &mut Placed,
+    index: usize,
+    parent: Point<f32>,
+) -> Point<f32> {
+    let unrounded = node.unrounded;
+    let here = Point {
+        x: parent.x + unrounded.location.x,
+        y: parent.y + unrounded.location.y,
+    };
+    if let Some((layout, origin)) = placed.place_at(index) {
+        *layout = rounded(&unrounded, here.x, here.y);
+        layout.location.x = round_px(here.x) - round_px(parent.x);
+        layout.location.y = round_px(here.y) - round_px(parent.y);
+        *origin = here;
+    }
+    here
+}
+
+/// Place again the boxes of a tree that kept its shape since `placed` was
+/// placed: those in `moved` (built again, or given another unrounded
+/// layout by Taffy), and every box below one whose unrounded absolute
+/// position changed. A box's final layout reads only its own unrounded
+/// one and its parent's unrounded absolute position, so the rest keep
+/// theirs, and the walk goes down only to these: on B20's page a
+/// keystroke placed all 22 000 boxes (M5.14). Returns how many it placed.
+fn place_again(nodes: &[LayoutNode], placed: &mut Placed, moved: &[usize], root: usize) -> usize {
+    const ABOVE: u8 = 1;
+    const MOVED: u8 = 2;
+    let mut marks = vec![0_u8; nodes.len()];
+    for &index in moved {
+        marks[index] |= MOVED;
+        let mut up = nodes[index].parent;
+        while let Some(parent) = up.map(|parent| parent as usize) {
+            if marks[parent] & ABOVE != 0 {
+                break;
+            }
+            marks[parent] |= ABOVE;
+            up = nodes[parent].parent;
+        }
+    }
+    let mut count = 0;
+    // A box, its parent's unrounded absolute position, and whether that
+    // changed.
+    let mut stack = vec![(root, Point::ZERO, false)];
+    while let Some((index, parent, parent_moved)) = stack.pop() {
+        let node = &nodes[index];
+        let (here, moves) = if parent_moved || marks[index] & MOVED != 0 {
+            let before = placed.origin(index);
+            let here = place_box(node, placed, index, parent);
+            count += 1;
+            (here, here != before)
+        } else {
+            (placed.origin(index), false)
+        };
+        for child in &node.children {
+            let child = usize::from(*child);
+            if moves || marks[child] != 0 {
+                stack.push((child, here, moves));
+            }
+        }
+    }
+    count
 }
 
 /// The slot of the nearest DOM ancestor of `id` with a box, if any has.
@@ -642,11 +818,16 @@ fn box_above(doc: &Document, nodes: &[LayoutNode], id: NodeId) -> Option<usize> 
     None
 }
 
+/// `value` rounded to a whole pixel as Taffy rounds: halves up.
+fn round_px(value: f32) -> f32 {
+    (value + 0.5).floor()
+}
+
 /// `unrounded` rounded as Taffy's `round_layout` rounds it, its parent's
 /// absolute position plus its own at `(x, y)`: each edge at a whole pixel
 /// of the page. The position is the caller's.
 fn rounded(unrounded: &Unrounded, x: f32, y: f32) -> Layout {
-    let round = |value: f32| (value + 0.5).floor();
+    let round = round_px;
     let mut layout = unrounded.layout();
     let (size, border, padding) = (unrounded.size, unrounded.border, unrounded.padding);
     layout.size.width = round(x + size.width) - round(x);
@@ -688,11 +869,13 @@ fn absolute_positions(doc: &Document, nodes: &[LayoutNode], placed: &Placed) -> 
 /// position before the move (rare; not handled).
 ///
 /// Returns whether it moved any.
-fn place_at_static_positions(nodes: &[LayoutNode], placed: &mut Placed, walked: &Walked) -> bool {
-    let absolute = &walked.absolute;
-    let round = |value: f32| (value + 0.5).floor();
+fn place_at_static_positions(nodes: &[LayoutNode], placing: &mut Placing) -> bool {
+    let Placing {
+        placed, statics, ..
+    } = placing;
+    let round = round_px;
     let mut moved = false;
-    for &index in &walked.statics {
+    for &index in statics.iter() {
         let Some(source) = nodes[index].static_position() else {
             continue;
         };
@@ -707,12 +890,12 @@ fn place_at_static_positions(nodes: &[LayoutNode], placed: &mut Placed, walked: 
         let content = |box_index: usize| {
             let layout = &placed[box_index];
             Point {
-                x: absolute[box_index].x + layout.border.left + layout.padding.left,
-                y: absolute[box_index].y + layout.border.top + layout.padding.top,
+                x: placed.absolute(box_index).x + layout.border.left + layout.padding.left,
+                y: placed.absolute(box_index).y + layout.border.top + layout.padding.top,
             }
         };
         let static_point = match source {
-            StaticPosition::Placeholder(placeholder) => absolute[placeholder],
+            StaticPosition::Placeholder(placeholder) => placed.absolute(placeholder),
             StaticPosition::ContentStart(container) => {
                 let mut point = content(container);
                 let (dx, dy) = sole_flex_item_offset(
@@ -750,12 +933,13 @@ fn place_at_static_positions(nodes: &[LayoutNode], placed: &mut Placed, walked: 
                 }
             }
         };
+        let here = placed.absolute(index);
         let Some(layout) = placed.get_mut(index) else {
             continue;
         };
         let parent = Point {
-            x: absolute[index].x - layout.location.x,
-            y: absolute[index].y - layout.location.y,
+            x: here.x - layout.location.x,
+            y: here.y - layout.location.y,
         };
         if auto_x {
             layout.location.x = static_point.x + layout.margin.left - parent.x;
@@ -1050,7 +1234,7 @@ struct BoxData {
 /// (its order, its scrollbars, the overflow `content_size` measures, which
 /// `stylo_taffy` turns on), and only rounding reads them back; Erk reads
 /// none. Held whole it was 92 bytes in each box, 64 like this (M5.13).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Unrounded {
     location: Point<f32>,
     size: Size<f32>,
@@ -1165,6 +1349,8 @@ struct LayoutTree<'t> {
     text: &'t mut TextEngine,
     /// The boxes laid out this time, Taffy's cache not having them.
     computed: Vec<bool>,
+    /// The boxes Taffy gave another unrounded layout this time.
+    changed: Vec<usize>,
 }
 
 type StyleArc = erk_style::style::servo_arc::Arc<ComputedValues>;
@@ -1250,6 +1436,9 @@ pub(crate) struct LayoutState {
     /// The slots kept for element boxes, at their element's slot: the
     /// arena's size and room to grow. The anonymous boxes come after.
     slots: usize,
+    /// How the last frame placed the boxes: the next places again only
+    /// those that moved, if the tree keeps its shape (M5.14).
+    placing: Option<Placing>,
 }
 
 /// The slots kept for the element boxes of an arena of `capacity`: room
@@ -1335,6 +1524,21 @@ struct Builder<'a> {
     /// Where the boxes made this frame start (anonymous paragraphs and
     /// placeholders).
     first_new: usize,
+    /// Whether the tree may have changed shape: boxes made or gone, or
+    /// moved in it, or what placing them collects otherwise.
+    reshaped: bool,
+    /// The boxes in the tree built this frame.
+    rebuilt: Vec<usize>,
+    /// The boxes made again this frame in a new slot, each with its old.
+    renamed: Vec<(usize, usize)>,
+}
+
+/// A tree that kept its shape since the last frame: the boxes in it built
+/// this frame, and those made again in a new slot, each old slot with its
+/// new one.
+struct Shape {
+    rebuilt: Vec<usize>,
+    renamed: Vec<(usize, usize)>,
 }
 
 impl<'a> Builder<'a> {
@@ -1353,6 +1557,9 @@ impl<'a> Builder<'a> {
             before: HashMap::new(),
             attached: vec![false; slots],
             first_new: slots,
+            reshaped: true,
+            rebuilt: Vec::new(),
+            renamed: Vec::new(),
         }
     }
 
@@ -1364,7 +1571,8 @@ impl<'a> Builder<'a> {
         touched: &Touched,
     ) -> Self {
         let capacity = doc.capacity_hint();
-        if capacity > state.slots {
+        let grown = capacity > state.slots;
+        if grown {
             state.grow(reserved(capacity));
         }
         let slots = state.slots;
@@ -1412,6 +1620,9 @@ impl<'a> Builder<'a> {
             slots,
             before: HashMap::new(),
             first_new,
+            reshaped: grown,
+            rebuilt: Vec::new(),
+            renamed: Vec::new(),
         }
     }
 
@@ -1483,7 +1694,9 @@ impl<'a> Builder<'a> {
 
     /// Build, and return the tree, its calc() values and the slots kept for
     /// element boxes.
-    fn run(mut self, resources: &Resources) -> (Vec<LayoutNode>, CalcTable, usize) {
+    /// The tree, its `calc()` table and the slots kept for element boxes;
+    /// and, if the tree kept its shape, the boxes in it built this frame.
+    fn run(mut self, resources: &Resources) -> (Vec<LayoutNode>, CalcTable, usize, Option<Shape>) {
         let root = self.doc.root();
         self.stack.push((root, root));
         let mut built = Vec::new();
@@ -1530,7 +1743,11 @@ impl<'a> Builder<'a> {
             self.keep_unchanged();
             self.forget_orphans();
         }
-        (self.nodes, self.calcs, self.slots)
+        let shape = (!self.reshaped).then_some(Shape {
+            rebuilt: self.rebuilt,
+            renamed: self.renamed,
+        });
+        (self.nodes, self.calcs, self.slots, shape)
     }
 
     /// Go on from box `at` to the blocks its build went on to that need a
@@ -2138,6 +2355,50 @@ impl<'a> Builder<'a> {
         let rebuilt: Vec<usize> = (0..self.nodes.len())
             .filter(|index| self.built[*index] && self.nodes[*index].in_tree)
             .collect();
+        // Whether the tree kept its shape: the boxes it has, where each is
+        // in it, and what placing them collects on its way down. Then the
+        // boxes built are placed again, with those Taffy moves, and no
+        // others (M5.14).
+        let moves_atoms = |node: &LayoutNode| {
+            node.paragraph
+                .as_ref()
+                .is_some_and(|paragraph| !paragraph.moved_atoms.is_empty())
+        };
+        // A box made, gone, or moved in the tree changes the children of
+        // a box built: its parent's, old or new. A box taking a static
+        // position takes a placeholder's place, or a place under its
+        // containing block. A box made again in a new slot, by its key the
+        // one it was, is renamed. (A paragraph that moves atoms, renamed,
+        // would be collected under its old slot; but a frame that moves
+        // one keeps no placing, and one that starts to is reshaped here.)
+        let mut renamed = Vec::new();
+        let reshaped = self.built.iter().enumerate().any(|(index, built)| {
+            if !*built {
+                return false;
+            }
+            let node = &self.nodes[index];
+            let then = if index < self.slots {
+                self.before.get(&index)
+            } else {
+                match old_index(index, &self.nodes) {
+                    Some(at) => {
+                        renamed.push((at, index));
+                        Some(&self.nodes[at])
+                    }
+                    _ => None,
+                }
+            };
+            !then.is_some_and(|then| {
+                moves_atoms(then) == moves_atoms(node)
+                    && node.children.len() == then.children.len()
+                    && node.children.iter().zip(&then.children).all(|(now, then)| {
+                        old_index(usize::from(*now), &self.nodes) == Some(usize::from(*then))
+                    })
+            })
+        });
+        self.reshaped |= reshaped;
+        self.rebuilt.clone_from(&rebuilt);
+        self.renamed = renamed;
         let mut dirty = vec![false; self.nodes.len()];
         for &index in &rebuilt {
             let node = &self.nodes[index];
@@ -3217,7 +3478,11 @@ impl LayoutPartialTree for LayoutTree<'_> {
     }
 
     fn set_unrounded_layout(&mut self, id: taffy::NodeId, layout: &Layout) {
-        self.node_mut(id).unrounded = Unrounded::of(layout);
+        let unrounded = Unrounded::of(layout);
+        if self.node(id).unrounded != unrounded {
+            self.node_mut(id).unrounded = unrounded;
+            self.changed.push(usize::from(id));
+        }
     }
 
     fn compute_child_layout(&mut self, id: taffy::NodeId, inputs: LayoutInput) -> LayoutOutput {
