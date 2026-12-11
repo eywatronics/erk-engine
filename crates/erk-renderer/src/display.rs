@@ -278,6 +278,7 @@ pub(crate) struct Cull<'a> {
 /// the transform), and so every box that holds one. Made with every new
 /// layout or scroll of a container, in one walk of the document, so that a
 /// list for another band walks only the boxes that may meet it.
+#[derive(PartialEq)]
 pub(crate) struct Extents(Vec<Option<(f32, f32)>>);
 
 impl Extents {
@@ -295,44 +296,80 @@ impl Extents {
             order.push(id);
             stack.extend(doc.children(id));
         }
-        let mut extents: Vec<Option<(f32, f32)>> = vec![None; doc.capacity_hint()];
+        let mut extents = Self(vec![None; doc.capacity_hint()]);
+        for &id in order.iter().rev() {
+            extents.0[id.index() as usize] = extents.at(doc, styles, layouts, scrolling, id);
+        }
+        extents
+    }
+
+    /// These extents, kept from the last frame, after only the text of
+    /// the boxes `changed` measured otherwise and nothing moved
+    /// ([`Scrolling::with_text_changed`]): each of them and its ancestors
+    /// measured again, the rest as they were. Walking every box took
+    /// B20's keystroke a millisecond for the one field it changed (M5.14).
+    pub(crate) fn with_text_changed(
+        mut self,
+        doc: &Document,
+        styles: &Styles,
+        layouts: &Layouts,
+        scrolling: &Scrolling,
+        changed: &[NodeId],
+    ) -> Self {
+        for &id in changed {
+            let mut current = Some(id);
+            while let Some(node) = current {
+                let extent = self.at(doc, styles, layouts, scrolling, node);
+                self.0[node.index() as usize] = extent;
+                current = doc.node(node).and_then(|node| node.parent());
+            }
+        }
+        self
+    }
+
+    /// `id`'s extent from its box, its text and its children's extents.
+    fn at(
+        &self,
+        doc: &Document,
+        styles: &Styles,
+        layouts: &Layouts,
+        scrolling: &Scrolling,
+        id: NodeId,
+    ) -> Option<(f32, f32)> {
         let empty = (f32::INFINITY, f32::NEG_INFINITY);
         let union = |a: (f32, f32), b: (f32, f32)| (a.0.min(b.0), a.1.max(b.1));
-        for &id in order.iter().rev() {
-            let style = styles.computed(id);
-            let elsewhere = style.as_ref().is_some_and(|style| {
-                style.clone_position() == erk_style::style::computed_values::position::T::Fixed
-                    || crate::transform::transforms(style)
-            });
-            let mut extent = Some(empty);
-            if let Some(layout) = layouts.get(id)
-                && let Some((_, y)) = scrolling.position(id)
-            {
-                let reach = style.as_ref().map_or(0.0, |style| shadow_reach(style));
-                let own = (y - reach, y + layout.size.height + reach);
-                extent = extent.map(|extent| union(extent, own));
-                // Text is measured from the box unscrolled: a box that
-                // scrolls its text clips it, and its box holds what shows.
-                if let Some(shaped) = layouts.text(id) {
-                    let top = y + layout.border.top + layout.padding.top;
-                    let band = (top + shaped.band.0, top + shaped.band.1);
-                    extent = extent.map(|extent| union(extent, band));
-                }
-                for anonymous in layouts.anonymous(id) {
-                    let top = y + anonymous.layout.location.y;
-                    let band = (top + anonymous.text.band.0, top + anonymous.text.band.1);
-                    extent = extent.map(|extent| union(extent, band));
-                }
+        let style = styles.computed(id);
+        let elsewhere = style.as_ref().is_some_and(|style| {
+            style.clone_position() == erk_style::style::computed_values::position::T::Fixed
+                || crate::transform::transforms(style)
+        });
+        let mut extent = Some(empty);
+        if let Some(layout) = layouts.get(id)
+            && let Some((_, y)) = scrolling.position(id)
+        {
+            let reach = style.as_ref().map_or(0.0, |style| shadow_reach(style));
+            let own = (y - reach, y + layout.size.height + reach);
+            extent = extent.map(|extent| union(extent, own));
+            // Text is measured from the box unscrolled: a box that scrolls
+            // its text clips it, and its box holds what shows.
+            if let Some(shaped) = layouts.text(id) {
+                let top = y + layout.border.top + layout.padding.top;
+                let band = (top + shaped.band.0, top + shaped.band.1);
+                extent = extent.map(|extent| union(extent, band));
             }
-            for child in doc.children(id) {
-                let child = extents[child.index() as usize];
-                extent = extent
-                    .zip(child)
-                    .map(|(extent, child)| union(extent, child));
+            for anonymous in layouts.anonymous(id) {
+                let top = y + anonymous.layout.location.y;
+                let band = (top + anonymous.text.band.0, top + anonymous.text.band.1);
+                extent = extent.map(|extent| union(extent, band));
             }
-            extents[id.index() as usize] = if elsewhere { None } else { extent };
         }
-        Self(extents)
+        for child in doc.children(id) {
+            let child = self.of(child);
+            extent = extent
+                .zip(child)
+                .map(|(extent, child)| union(extent, child));
+        }
+        if elsewhere { None } else { extent }
     }
 
     /// `id`'s extent; `None` if it cannot be bounded.

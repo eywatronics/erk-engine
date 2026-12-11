@@ -38,6 +38,7 @@ use crate::layout::Layouts;
 /// document's is under the document node.
 pub(crate) type Offsets = HashMap<NodeId, (f32, f32)>;
 
+#[derive(PartialEq)]
 pub(crate) struct Scope {
     /// The element that clips and scrolls, or the document node for the
     /// viewport.
@@ -66,7 +67,7 @@ pub(crate) struct Scope {
 
 /// Where a box is: one for every arena slot, text nodes too, so it is
 /// kept to 16 bytes, and to 16 in an `Option` as well.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Placed {
     /// The border box's corner, unscrolled.
     x: f32,
@@ -80,7 +81,7 @@ struct Placed {
 /// A scope's index, or none, in four bytes that never hold zero, which
 /// leaves `Option<Placed>` a value to mean "no box": the index plus two,
 /// and one for none.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct ScopeIn(NonZeroU32);
 
 impl ScopeIn {
@@ -101,6 +102,7 @@ impl ScopeIn {
     }
 }
 
+#[derive(PartialEq)]
 pub(crate) struct Scrolling {
     boxes: Vec<Option<Placed>>,
     pub(crate) scopes: Vec<Scope>,
@@ -156,13 +158,76 @@ impl Scrolling {
         for child in doc.children(doc.root()) {
             walk.visit(child, (0.0, 0.0), doc.root(), &mut active);
         }
+        scrolling.settle(offsets);
+        scrolling
+    }
 
-        // Parents come before their children.
-        for index in 0..scrolling.scopes.len() {
-            let parent_shift = scrolling.scopes[index]
+    /// These boxes, kept from the last frame, after a layout that left
+    /// every box as it was but measured the text of the boxes at arena
+    /// slots `changed` otherwise ([`Layouts::text_changed_since`]), with
+    /// the scroll offsets `offsets`. Each such box must clip its text in a
+    /// scroll container of its own and hold no box, as a text field does:
+    /// what its container reaches is its text alone, and only it is
+    /// measured again. Returns the boxes and the ids of those boxes, or
+    /// `None` where that does not hold or another container scrolled:
+    /// what it holds moved, and a walk places it. Walking every box took
+    /// B20's keystroke 1.5 ms for the one field it changed (M5.14).
+    pub(crate) fn with_text_changed(
+        mut self,
+        doc: &Document,
+        layouts: &Layouts,
+        changed: &[usize],
+        offsets: &Offsets,
+    ) -> Option<(Self, Vec<NodeId>)> {
+        let mut ids = Vec::with_capacity(changed.len());
+        for &slot in changed {
+            let placed = (*self.boxes.get(slot)?)?;
+            // The scope its content is in must be its own: one another box
+            // opened holds this box as well.
+            let inner = placed.inner.get()?;
+            let id = self.scopes[inner].node;
+            if holds_a_box(doc, layouts, id) {
+                return None;
+            }
+            debug_assert_eq!(id.index() as usize, slot, "a scope of its own");
+            let layout = layouts.get(id)?;
+            let scope = &mut self.scopes[inner];
+            scope.reach = (0.0, 0.0);
+            text_reach(
+                doc,
+                layouts,
+                id,
+                (placed.x, placed.y),
+                layout,
+                |right, bottom| {
+                    scope.reach.0 = scope.reach.0.max(right - scope.area.x);
+                    scope.reach.1 = scope.reach.1.max(bottom - scope.area.y);
+                },
+            );
+            ids.push(id);
+        }
+        let before: Vec<(f32, f32)> = self.scopes.iter().map(|scope| scope.offset).collect();
+        self.settle(offsets);
+        // The document's offset moves the finished list, not the boxes.
+        let moved = self
+            .scopes
+            .iter()
+            .zip(&before)
+            .skip(VIEWPORT + 1)
+            .any(|(scope, before)| scope.offset != *before && !ids.contains(&scope.node));
+        (!moved).then_some((self, ids))
+    }
+
+    /// Each scope's furthest scroll from what it reaches, its offset from
+    /// `offsets` as far as it goes, how far its content moves, and its
+    /// clip where its ancestors' scroll puts it. Parents come before their
+    /// children.
+    fn settle(&mut self, offsets: &Offsets) {
+        for index in 0..self.scopes.len() {
+            let parent_shift = self.scopes[index]
                 .parent
-                .map_or((0.0, 0.0), |parent| scrolling.scopes[parent].shift);
-            let scope = &mut scrolling.scopes[index];
+                .map_or((0.0, 0.0), |parent| self.scopes[parent].shift);
+            let scope = &mut self.scopes[index];
             scope.max = (
                 (scope.reach.0 - scope.area.width).max(0.0),
                 (scope.reach.1 - scope.area.height).max(0.0),
@@ -181,12 +246,15 @@ impl Scrolling {
                     parent_shift.1 + scope.offset.1,
                 )
             };
+            let area = scope.area;
             if let Some(clip) = &mut scope.clip {
-                clip.x -= parent_shift.0;
-                clip.y -= parent_shift.1;
+                *clip = Frame {
+                    x: area.x - parent_shift.0,
+                    y: area.y - parent_shift.1,
+                    ..area
+                };
             }
         }
-        scrolling
     }
 
     /// How far the document is scrolled: not in the positions here.
@@ -387,29 +455,10 @@ impl Walk<'_> {
             inner: ScopeIn::new(inner),
         });
 
-        // Its text, its own or in anonymous boxes, is its content: as far as
-        // the lines go.
-        if let Some(shaped) = self.layouts.text(id) {
-            let left = x + layout.border.left + layout.padding.left;
-            let top = y + layout.border.top + layout.padding.top;
-            let text = &shaped.layout;
-            // A one-line field's caret at its end is a pixel past its text:
-            // it scrolls that far, as browsers let it.
-            let caret = if line_field(self.doc, id) { 1.0 } else { 0.0 };
-            self.reach(inner, left + text.width() + caret, top + text.height);
-        }
-        for anonymous in self.layouts.anonymous(id) {
-            let (left, top) = (
-                x + anonymous.layout.location.x,
-                y + anonymous.layout.location.y,
-            );
-            let text = &anonymous.text.layout;
-            self.reach(
-                inner,
-                left + anonymous.layout.size.width.max(text.width()),
-                top + anonymous.layout.size.height.max(text.height),
-            );
-        }
+        let (doc, layouts) = (self.doc, self.layouts);
+        text_reach(doc, layouts, id, (x, y), layout, |right, bottom| {
+            self.reach(inner, right, bottom);
+        });
         for child in self.doc.children(id) {
             self.visit(child, (x, y), containing_inside, active);
         }
@@ -457,6 +506,51 @@ impl Walk<'_> {
             scope.reach.1 = scope.reach.1.max(bottom - scope.area.y);
         }
     }
+}
+
+/// How far right and down the text of `id`'s box at `(x, y)`, unscrolled,
+/// reaches, its own or in anonymous boxes: its content, as far as the
+/// lines go. `reach` takes each corner.
+fn text_reach(
+    doc: &Document,
+    layouts: &Layouts,
+    id: NodeId,
+    (x, y): (f32, f32),
+    layout: &taffy::Layout,
+    mut reach: impl FnMut(f32, f32),
+) {
+    if let Some(shaped) = layouts.text(id) {
+        let left = x + layout.border.left + layout.padding.left;
+        let top = y + layout.border.top + layout.padding.top;
+        let text = &shaped.layout;
+        // A one-line field's caret at its end is a pixel past its text: it
+        // scrolls that far, as browsers let it.
+        let caret = if line_field(doc, id) { 1.0 } else { 0.0 };
+        reach(left + text.width() + caret, top + text.height);
+    }
+    for anonymous in layouts.anonymous(id) {
+        let (left, top) = (
+            x + anonymous.layout.location.x,
+            y + anonymous.layout.location.y,
+        );
+        let text = &anonymous.text.layout;
+        reach(
+            left + anonymous.layout.size.width.max(text.width()),
+            top + anonymous.layout.size.height.max(text.height),
+        );
+    }
+}
+
+/// Whether a node inside `id` has a box.
+fn holds_a_box(doc: &Document, layouts: &Layouts, id: NodeId) -> bool {
+    let mut stack: Vec<NodeId> = doc.children(id).collect();
+    while let Some(node) = stack.pop() {
+        if layouts.get(node).is_some() {
+            return true;
+        }
+        stack.extend(doc.children(node));
+    }
+    false
 }
 
 /// Whether `node` is `ancestor` or inside it.
@@ -548,5 +642,49 @@ mod tests {
         }
         assert!(scrolling.position(found["flow"]).is_some());
         assert!(size_of::<Option<Placed>>() <= 16);
+    }
+
+    #[test]
+    fn a_patch_measures_only_a_scroller_whose_text_is_all_it_holds() {
+        // A scroller of text alone, one that holds a box besides its text,
+        // and a box that does not scroll.
+        let html = "<body style='margin: 0'>\
+             <div id=alone style='overflow: auto; height: 20px; width: 40px'>yalnız metin</div>\
+             <div id=held style='overflow: auto; height: 20px; width: 40px'>metin \
+               <span style='display: inline-block'>kutu</span></div>\
+             <p id=open>açık</p>";
+        let doc = Document::parse_html(html);
+        let styles =
+            StyleEngine::with_font_metrics(400.0, 300.0, Arc::new(EmbeddedFontMetrics)).style(&doc);
+        let resources = Resources::default();
+        let layouts = crate::layout::layout(
+            &doc,
+            &styles,
+            &resources,
+            &mut TextEngine::with_fonts(resources.fonts()),
+            (400.0, 300.0),
+            None,
+        )
+        .0;
+        let mut found = HashMap::new();
+        let mut stack = vec![doc.root()];
+        while let Some(id) = stack.pop() {
+            stack.extend(doc.children(id));
+            let node = doc.node(id).expect("a node the walk reached");
+            if let Some(name) = node.as_element().and_then(|e| e.attr(&local_name!("id"))) {
+                found.insert(name.to_owned(), id);
+            }
+        }
+        let patch = |name: &str| {
+            let scrolling =
+                Scrolling::new(&doc, &styles, &layouts, (400.0, 300.0), &Offsets::new());
+            let slot = found[name].index() as usize;
+            scrolling
+                .with_text_changed(&doc, &layouts, &[slot], &Offsets::new())
+                .map(|(_, ids)| ids)
+        };
+        assert_eq!(patch("alone"), Some(vec![found["alone"]]));
+        assert_eq!(patch("held"), None, "what it holds reaches as well");
+        assert_eq!(patch("open"), None, "its text reaches its parent's scope");
     }
 }
