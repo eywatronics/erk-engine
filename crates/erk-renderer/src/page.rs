@@ -143,8 +143,10 @@ struct Last<'a> {
     list: Option<KeptList>,
     /// The last frame's list and layout, when the document's structure,
     /// the styles and the resources still hold but the layout does not:
-    /// a layout that left every box as it was keeps its tables.
-    before: Option<(KeptList, &'a layout::Layouts)>,
+    /// a layout that left every box as it was keeps its tables. With the
+    /// fields whose value changed, if nothing else did: its list keeps
+    /// all but their items.
+    before: Option<(KeptList, &'a layout::Layouts, Option<Vec<NodeId>>)>,
     /// Whether a list may leave out boxes by their extents. The oracle
     /// walks every box: a wrong extent shows as a difference.
     bounded: bool,
@@ -501,11 +503,15 @@ impl Page {
         }
         // A list holds while the layout, the styles and the resources do;
         // its tables may while only the fields' text changed.
+        // Only values changed: what else the list shows is as it was.
+        let fields = (changes.checked.is_empty() && changes.layers.is_empty())
+            .then(|| changes.values.clone());
         let (list, before) = match self.list.take() {
             Some(list) if reusable && quiet && same_resources => (Some(list), None),
-            Some(list) if still && !reusable => {
-                (None, stale.as_ref().map(|stale| (list, &stale.layouts)))
-            }
+            Some(list) if still && !reusable => (
+                None,
+                stale.as_ref().map(|stale| (list, &stale.layouts, fields)),
+            ),
             _ => (None, None),
         };
         let (built, requests) = self.build(
@@ -826,6 +832,9 @@ impl Page {
             .map(|(node, offset)| (*node, *offset))
             .collect();
         let document = offsets.get(&doc.root()).copied().unwrap_or_default();
+        // The last frame's list, its bars and the fields whose items alone
+        // changed, if its tables were patched.
+        let mut relisting = None;
         // The last frame's boxes, if only the document scrolled.
         let (scrolling, extents, kept_content, _tables) =
             match last_list.filter(|kept| kept.inner == inner) {
@@ -842,14 +851,20 @@ impl Page {
                     // The last frame's tables, if layout moved no box and only
                     // the text of fields changed: B20's keystroke walked every
                     // box for both (M5.14).
-                    let patched = before.and_then(|(kept, old)| {
+                    let patched = before.and_then(|(kept, old, fields)| {
                         let changed = layouts.text_changed_since(old)?;
-                        let (scrolling, ids) = kept
-                            .scrolling
-                            .with_text_changed(doc, &layouts, &changed, &offsets)?;
-                        let extents = kept
-                            .extents
-                            .with_text_changed(doc, &styles, &layouts, &scrolling, &ids);
+                        let KeptList {
+                            scrolling,
+                            extents,
+                            content,
+                            bars,
+                            ..
+                        } = kept;
+                        let (scrolling, ids) =
+                            scrolling.with_text_changed(doc, &layouts, &changed, &offsets)?;
+                        let extents =
+                            extents.with_text_changed(doc, &styles, &layouts, &scrolling, &ids);
+                        relisting = fields.map(|fields| (content, bars, fields));
                         Some((scrolling, extents))
                     });
                     let walk = || {
@@ -873,15 +888,46 @@ impl Page {
         // The scroll bars of this frame's scroll containers: a document that
         // has just grown long enough to scroll shows its own.
         let bars = self.bars_in(&scrolling, self.hover);
-        // The last frame's list too, inside its band, with the same bars.
-        let (content, listed) = match kept_content {
-            Some((content, kept_bars))
-                if kept_bars == bars
-                    && content.band
-                        == Some(crate::display::band(view, scrolling.document_offset())) =>
-            {
-                (content, false)
+        let band = Some(crate::display::band(view, scrolling.document_offset()));
+        // The last frame's list with the fields whose value changed listed
+        // again, inside its band, with the same bars: B20's keystroke
+        // listed the band again for one field (M5.14).
+        let relisted = relisting
+            .filter(
+                |(content, kept_bars, _): &(Content, Vec<NodeId>, Vec<NodeId>)| {
+                    *kept_bars == bars && content.band == band
+                },
+            )
+            .and_then(|(content, _, fields)| {
+                content.with_relisted(
+                    doc, &styles, &layouts, resources, &scrolling, &bars, view, &fields,
+                )
+            });
+        // A relisting is what a fresh list makes, item for item: every
+        // test and fuzzed frame checks it.
+        debug_assert!(
+            relisted.as_ref().is_none_or(|(content, _)| {
+                *content
+                    == Content::fresh(
+                        doc,
+                        &styles,
+                        &layouts,
+                        resources,
+                        &scrolling,
+                        &bars,
+                        (view, bounded.then_some(&extents)),
+                    )
+            }),
+            "the relisted list is not the one a fresh list makes"
+        );
+        // How many items were made from the document, and whether the
+        // whole band was listed.
+        let (content, listed, built) = match (kept_content, relisted) {
+            // The last frame's list too, inside its band, with the same bars.
+            (Some((content, kept_bars)), _) if kept_bars == bars && content.band == band => {
+                (content, 0, false)
             }
+            (_, Some((content, made))) => (content, made, false),
             _ => {
                 let cull = Cull {
                     view,
@@ -897,7 +943,8 @@ impl Page {
                     &bars,
                     Some(cull),
                 );
-                (content, true)
+                let listed = content.len();
+                (content, listed, true)
             }
         };
         let mut list = content.scrolled(&scrolling, &bars);
@@ -947,13 +994,13 @@ impl Page {
         }
         let (laid_out, shaped) = if reused { (0, 0) } else { layouts.counts() };
         // Waking a sleeping paragraph shapes it again (M5.13).
-        let shaped = shaped + if listed { shapes.woken() } else { 0 };
+        let shaped = shaped + if built { shapes.woken() } else { 0 };
         let stats = FrameStats {
             styled: styles.styled(),
             laid_out,
             shaped,
             items: list.items.len(),
-            listed: if listed { content.len() } else { 0 },
+            listed,
             // The journal's counts are the frame's, set by `prepare`.
             ..FrameStats::default()
         };
@@ -3754,5 +3801,153 @@ mod tests {
             tables_of_a_frame(&mut page, &mut resources),
             TablesFrom::Walked
         );
+    }
+
+    /// Frame `page` and check it against the oracle: how many of its
+    /// items were made from the document, and how many it kept.
+    fn listed_of_a_frame(page: &mut Page, resources: &mut Resources) -> (usize, usize) {
+        let (list, _) = page.prepare(200, 150, 1.0, resources, &mut |_| {});
+        assert_eq!(list, page.oracle(200, 150, 1.0, resources));
+        let content = page
+            .list
+            .as_ref()
+            .expect("a frame keeps its list")
+            .content
+            .len();
+        (page.stats.listed, content)
+    }
+
+    #[test]
+    fn a_value_set_in_a_field_lists_only_its_own_items() {
+        let (mut page, mut resources, field) = field_before_rows("ab");
+        for value in ["abcdefghijklmnopqrstuvwxyz", "ba", "ab"] {
+            page.set_value(field, value).unwrap();
+            let (listed, all) = listed_of_a_frame(&mut page, &mut resources);
+            assert!(
+                0 < listed && listed < all / 10,
+                "{value}: {listed} of {all}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_field_emptied_lists_the_band_again() {
+        // Nothing of it is left to list: where its items went is gone.
+        let (mut page, mut resources, field) = field_before_rows("ab");
+        page.set_value(field, "").unwrap();
+        let (listed, all) = listed_of_a_frame(&mut page, &mut resources);
+        assert_eq!(listed, all);
+    }
+
+    #[test]
+    fn a_value_set_with_a_box_checked_lists_the_band_again() {
+        // The check mark is not the field's: kept, it would not show.
+        let mut page = Page::parse(
+            r#"<body style="margin: 0"><input id=f value=ab><input id=c type=checkbox>"#,
+        );
+        let mut resources = Resources::default();
+        page.prepare(200, 150, 1.0, &mut resources, &mut |_| {});
+        let field = page.query(None, "#f").unwrap().unwrap().to_bits();
+        let check = page.query(None, "#c").unwrap().unwrap().to_bits();
+        page.set_value(field, "abc").unwrap();
+        page.set_checked(check, true).unwrap();
+        let (listed, all) = listed_of_a_frame(&mut page, &mut resources);
+        assert_eq!(listed, all);
+    }
+
+    #[test]
+    fn a_field_in_a_transform_lists_the_band_again() {
+        // Its lines past the band are moved into the viewport: a list for
+        // the band would leave them out.
+        let mut page = Page::parse(
+            r#"<body style="margin: 0"><div style="margin-top: 250px; transform: translateY(-200px)"><textarea id=t rows=6 style="display: block">bir</textarea></div>"#,
+        );
+        let mut resources = Resources::default();
+        page.prepare(200, 150, 1.0, &mut resources, &mut |_| {});
+        let area = page.query(None, "#t").unwrap().unwrap().to_bits();
+        page.set_value(area, "bir\niki\nüç\ndört\nbeş\naltı")
+            .unwrap();
+        let (listed, all) = listed_of_a_frame(&mut page, &mut resources);
+        assert_eq!(listed, all);
+    }
+
+    #[test]
+    fn a_button_given_another_value_lists_the_band_again() {
+        // Its label is in the scope of what is around it.
+        let mut page = Page::parse(r#"<body style="margin: 0"><input id=b type=button value=bir>"#);
+        let mut resources = Resources::default();
+        page.prepare(200, 150, 1.0, &mut resources, &mut |_| {});
+        let button = page.query(None, "#b").unwrap().unwrap().to_bits();
+        page.set_value(button, "iki").unwrap();
+        let (listed, all) = listed_of_a_frame(&mut page, &mut resources);
+        assert_eq!(listed, all);
+    }
+
+    /// `count` lines of text.
+    fn lines(count: usize) -> String {
+        (1..=count)
+            .map(|n| format!("satır {n}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn two_fields_given_more_lines_list_each_where_it_now_is() {
+        // The first one's items grow: the second one's are further on.
+        let mut page = Page::parse(
+            r#"<body style="margin: 0"><textarea id=a rows=2 style="display: block">bir</textarea><textarea id=b rows=2 style="display: block">iki</textarea>"#,
+        );
+        let mut resources = Resources::default();
+        page.prepare(200, 150, 1.0, &mut resources, &mut |_| {});
+        for (name, count) in [("#a", 4), ("#b", 3)] {
+            let field = page.query(None, name).unwrap().unwrap().to_bits();
+            page.set_value(field, &lines(count)).unwrap();
+        }
+        let (listed, all) = listed_of_a_frame(&mut page, &mut resources);
+        assert!(0 < listed && listed < all, "{listed} of {all}");
+        // And the frame after it finds them where they went.
+        let field = page.query(None, "#b").unwrap().unwrap().to_bits();
+        page.set_value(field, &lines(5)).unwrap();
+        let (listed, all) = listed_of_a_frame(&mut page, &mut resources);
+        assert!(0 < listed && listed < all, "{listed} of {all}");
+    }
+
+    #[test]
+    fn a_field_under_the_pointer_lists_its_scroll_bar_again() {
+        // Its thumb shortens as its text grows.
+        let mut page = Page::parse(&format!(
+            r#"<body style="margin: 0"><textarea id=t rows=2 style="display: block">{}</textarea>"#,
+            lines(6)
+        ));
+        let mut resources = Resources::default();
+        let area = page.query(None, "#t").unwrap().unwrap();
+        page.hover = Some(area);
+        page.prepare(200, 150, 1.0, &mut resources, &mut |_| {});
+        assert_eq!(page.list.as_ref().unwrap().bars, [area], "its bar shows");
+        page.set_value(area.to_bits(), &lines(12)).unwrap();
+        let (listed, all) = listed_of_a_frame(&mut page, &mut resources);
+        assert!(0 < listed && listed < all, "{listed} of {all}");
+    }
+
+    #[test]
+    fn a_value_set_as_the_pointer_leaves_a_scroller_lists_the_band_again() {
+        // The scroller's bar goes: it is not the field's to take away.
+        let mut page = Page::parse(
+            r#"<body style="margin: 0"><div id=s style="height: 40px; overflow: auto"><div style="height: 400px"></div></div><textarea id=t rows=2 style="display: block">bir</textarea>"#,
+        );
+        let mut resources = Resources::default();
+        let scroller = page.query(None, "#s").unwrap().unwrap();
+        let area = page.query(None, "#t").unwrap().unwrap();
+        page.hover = Some(scroller);
+        page.prepare(200, 150, 1.0, &mut resources, &mut |_| {});
+        assert_eq!(
+            page.list.as_ref().unwrap().bars,
+            [scroller],
+            "its bar shows"
+        );
+        page.hover = Some(area);
+        page.set_value(area.to_bits(), "iki").unwrap();
+        let (listed, all) = listed_of_a_frame(&mut page, &mut resources);
+        assert_eq!(listed, all);
     }
 }

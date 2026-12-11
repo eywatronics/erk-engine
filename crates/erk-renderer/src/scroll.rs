@@ -542,7 +542,7 @@ fn text_reach(
 }
 
 /// Whether a node inside `id` has a box.
-fn holds_a_box(doc: &Document, layouts: &Layouts, id: NodeId) -> bool {
+pub(crate) fn holds_a_box(doc: &Document, layouts: &Layouts, id: NodeId) -> bool {
     let mut stack: Vec<NodeId> = doc.children(id).collect();
     while let Some(node) = stack.pop() {
         if layouts.get(node).is_some() {
