@@ -261,18 +261,15 @@ impl<'a> StyledTree<'a> {
         }
     }
 
-    /// Create the handles: one per arena slot, with an id for the nodes
-    /// that are in the document, the slots' owners. Walking the document
-    /// for them read every node each frame, a keystroke's too (M5.14).
+    /// Create the handles: one per arena slot, whose owner is the node in
+    /// the document there. Walking the document for the ids read every
+    /// node each frame, a keystroke's too; copying them from the slots
+    /// still read every slot, where the traversal reaches a few (M5.14).
     pub(crate) fn link(&'a self) {
         let nodes: Vec<_> = self
             .slots
             .iter()
-            .map(|slot| StyledNode {
-                tree: self,
-                id: slot.owner,
-                slot,
-            })
+            .map(|slot| StyledNode { tree: self, slot })
             .collect();
         debug_assert!(
             {
@@ -282,7 +279,7 @@ impl<'a> StyledTree<'a> {
                     stack.extend(self.doc.children(id));
                     owned[id.index() as usize] = Some(id);
                 }
-                nodes.iter().map(|node| node.id).eq(owned)
+                nodes.iter().map(StyledNode::id).eq(owned)
             },
             "a slot's owner is not the node in the document at its index"
         );
@@ -302,15 +299,19 @@ impl<'a> StyledTree<'a> {
     }
 }
 
-/// One node's handle for a frame: its id, its slot and its tree.
+/// One node's handle for a frame: its slot and its tree.
 pub(crate) struct StyledNode<'a> {
     pub(crate) tree: &'a StyledTree<'a>,
-    /// `None` for arena slots that are not part of the document.
-    pub(crate) id: Option<NodeId>,
     slot: &'a Slot,
 }
 
 impl<'a> StyledNode<'a> {
+    /// The node: its slot's owner, `None` for arena slots that are not
+    /// part of the document.
+    pub(crate) fn id(&self) -> Option<NodeId> {
+        self.slot.owner
+    }
+
     /// [`Slot::ensure_data`], noting the element: its style may change.
     /// The traversal writes an element's style only in the data this
     /// gives; [`Slot::mutate_data`] sets restyle hints.
@@ -326,7 +327,7 @@ impl<'a> StyledNode<'a> {
     }
 
     fn touch(&self) {
-        if let Some(id) = self.id {
+        if let Some(id) = self.id() {
             self.tree.touched.lock().expect("never poisoned").push(id);
         }
     }

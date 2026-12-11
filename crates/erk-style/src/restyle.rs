@@ -28,6 +28,8 @@
 //! document style everything from nothing. The style each element ends up with must equal
 //! a full style's; the engine checks the frames against one (decision 9).
 
+use std::sync::Arc as StdArc;
+
 use erk_dom::{Document, LocalName, NodeId, ns};
 use erk_invalidation::Invalidation;
 use erk_invalidation::journal::Changes;
@@ -60,8 +62,10 @@ pub struct Restyler {
     sheets: Vec<DocumentStyleSheet>,
     author: Vec<String>,
     slots: Vec<Slot>,
-    /// Each slot's style at the last frame.
-    computed: Vec<Option<Arc<ComputedValues>>>,
+    /// Each slot's style at the last frame, shared with the frame's
+    /// [`Styles`]. Copying it for them took B20's keystroke 0.1 ms
+    /// (M5.14): it changes in place once they are let go.
+    computed: StdArc<Vec<Option<Arc<ComputedValues>>>>,
     /// The transitions running, and the host's clock (M5.12).
     transitions: Transitions,
     /// What the top layer and the user put on elements at the last frame
@@ -90,7 +94,7 @@ impl Restyler {
             sheets: Vec::new(),
             author: Vec::new(),
             slots: Vec::new(),
-            computed: Vec::new(),
+            computed: StdArc::default(),
             transitions: Transitions::default(),
             marks: Vec::new(),
             snapshotted: Vec::new(),
@@ -121,7 +125,9 @@ impl Restyler {
     }
 
     /// Style `doc` as it is now, `changes` being what changed in it since
-    /// the last call and `interaction` what the user is doing.
+    /// the last call and `interaction` what the user is doing. The last
+    /// call's [`Styles`] should be let go first: while they are held, the
+    /// styles they share are copied to change.
     pub fn restyle(
         &mut self,
         doc: &Document,
@@ -140,7 +146,7 @@ impl Restyler {
         let size = doc.capacity_hint();
         if self.slots.len() < size {
             self.slots.resize_with(size, Slot::default);
-            self.computed.resize(size, None);
+            StdArc::make_mut(&mut self.computed).resize(size, None);
         }
 
         let mut frame = Frame::default();
@@ -248,10 +254,12 @@ impl Restyler {
         };
         let mut styled = 0;
         let mut damage = Vec::new();
+        let mut before = Vec::new();
+        let computed = StdArc::make_mut(&mut self.computed);
         for at in read {
             let slot = &self.slots[at];
             let new = primary(slot);
-            let old = std::mem::replace(&mut self.computed[at], new.clone());
+            let old = std::mem::replace(&mut computed[at], new.clone());
             let same = match (&old, &new) {
                 (Some(old), Some(new)) => Arc::ptr_eq(old, new),
                 (None, None) => true,
@@ -266,11 +274,13 @@ impl Restyler {
                 && !bits.is_empty()
             {
                 damage.push((id, bits));
+                before.push(old);
             }
         }
         Styles {
             backdrops,
-            computed: self.computed.clone(),
+            computed: StdArc::clone(&self.computed),
+            before,
             reacts: reacts(stylist),
             styled,
             damage,
@@ -316,7 +326,7 @@ impl Restyler {
                 self.stylist = Some(self.engine.stylist(&self.sheets));
                 self.author = author;
                 self.slots.clear();
-                self.computed.clear();
+                self.computed = StdArc::default();
                 if changes.everything {
                     // Another document: its nodes are not the ones the
                     // transitions belonged to.
@@ -362,7 +372,7 @@ impl Restyler {
             if fresh || !inside || slot.outside {
                 if fresh {
                     // What it holds is another node's.
-                    self.computed[at] = None;
+                    StdArc::make_mut(&mut self.computed)[at] = None;
                 }
                 *slot = Slot::new(id, node);
                 slot.parent = parent;

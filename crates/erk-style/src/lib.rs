@@ -154,9 +154,10 @@ impl StyleEngine {
             reacts: reacts(&stylist),
             styled: computed.iter().flatten().count(),
             damage: Vec::new(),
+            before: Vec::new(),
             moved: Vec::new(),
             animating: false,
-            computed,
+            computed: StdArc::new(computed),
         }
     }
 
@@ -300,7 +301,7 @@ pub fn query(
     let slots = fresh_slots(doc, &url, &guard, &states(doc, interaction));
     let tree = StyledTree::new(doc, &guard, &slots);
     tree.link();
-    if tree.node(scope).id.is_none() {
+    if tree.node(scope).id().is_none() {
         return Ok(Vec::new());
     }
     let mut caches = SelectorCaches::default();
@@ -357,7 +358,10 @@ pub struct Interaction {
 /// The result of styling one document.
 #[derive(Default)]
 pub struct Styles {
-    computed: Vec<Option<Arc<ComputedValues>>>,
+    /// Each arena slot's style, shared with the restyler that made them.
+    computed: StdArc<Vec<Option<Arc<ComputedValues>>>>,
+    /// The style each element of `damage` had at the last frame.
+    before: Vec<Option<Arc<ComputedValues>>>,
     /// Each modal dialog's `::backdrop` style.
     backdrops: Vec<(NodeId, Arc<ComputedValues>)>,
     reacts: Reacts,
@@ -386,6 +390,7 @@ impl Styles {
     pub fn unchanged(mut self) -> Self {
         self.styled = 0;
         self.damage.clear();
+        self.before.clear();
         self.moved.clear();
         self
     }
@@ -428,6 +433,13 @@ impl Styles {
     /// decision 10). Empty when styling from nothing.
     pub fn damage(&self) -> &[(NodeId, Invalidation)] {
         &self.damage
+    }
+
+    /// The style each element of [`Self::damage`] had at the last frame,
+    /// in its order: what the frame's new styles are compared with once
+    /// the last frame's styles are let go (M5.14).
+    pub fn before(&self) -> &[Option<Arc<ComputedValues>>] {
+        &self.before
     }
 
     /// The elements that moved to another parent since the last frame:
