@@ -2097,7 +2097,7 @@ fn deep(nodes: &[NodeId]) -> super::Touched {
 
 /// A frame places only the boxes whose layout or place changed: the rest
 /// keep their final layouts from the frame before. On B20's page of
-/// 10 000 elements a keystroke placed all 22 000 boxes (M5.14).
+/// 10 000 elements a keystroke placed all 10 000 boxes (M5.14).
 #[test]
 fn a_frame_places_again_only_the_boxes_that_moved() {
     let html = "<body style='margin: 0'><div id=a style='height: 10.4px'></div>\
@@ -2307,5 +2307,211 @@ fn an_anonymous_paragraph_made_again_places_only_it_and_those_above() {
     assert_eq!(
         third.placed, 4,
         "and again, from the slot it was renamed to"
+    );
+}
+
+/// `doc` laid out after `previous`, the layouts and the tree the last
+/// layout left, with the nodes `touched` names changed: the last layouts
+/// are handed on to be written in. Each node's layouts and text are
+/// compared with a layout from nothing's.
+fn written_again(
+    text: &mut TextEngine,
+    doc: &Document,
+    previous: Option<(Layouts, super::LayoutState, super::Touched)>,
+) -> (Layouts, super::LayoutState, super::Since) {
+    let styles = StyleEngine::with_font_metrics(
+        WIDTH,
+        HEIGHT,
+        std::sync::Arc::new(crate::text::EmbeddedFontMetrics),
+    )
+    .style(doc);
+    let resources = crate::resources::Resources::default();
+    let (last, state, touched) = match previous {
+        Some((last, state, touched)) => (Some(last), Some(state), Some(touched)),
+        None => (None, None, None),
+    };
+    let (layouts, state, since) = super::layout_over(
+        doc,
+        &styles,
+        &resources,
+        text,
+        (WIDTH, HEIGHT),
+        state.zip(touched.as_ref()),
+        last,
+    );
+    let (fresh, _) = layout(
+        doc,
+        &styles,
+        &resources,
+        &mut TextEngine::new(),
+        (WIDTH, HEIGHT),
+        None,
+    );
+    let text_of = |shaped: &super::ShapedText| {
+        (
+            shaped.text().to_owned(),
+            shaped.layout.width(),
+            shaped.layout.height,
+        )
+    };
+    let mut stack = vec![doc.root()];
+    while let Some(node) = stack.pop() {
+        assert_eq!(layouts.get(node), fresh.get(node), "{node:?}");
+        assert_eq!(
+            layouts.text(node).map(text_of),
+            fresh.text(node).map(text_of),
+            "{node:?}"
+        );
+        let anonymous = |layouts: &Layouts| {
+            layouts
+                .anonymous(node)
+                .iter()
+                .map(|anonymous| (anonymous.layout, text_of(&anonymous.text)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(anonymous(&layouts), anonymous(&fresh), "{node:?}");
+        stack.extend(doc.children(node));
+    }
+    (layouts, state, since)
+}
+
+/// A frame that places again only some boxes writes only those in the
+/// last frame's boxes, and says which changed: B20's keystroke made all
+/// 10 000 again, and the scroll tables compared them all (M5.14).
+#[test]
+fn a_frame_writes_again_only_the_boxes_placed_again() {
+    let html = "<body style='margin: 0'><div id=a style='height: 10.4px'></div>\
+                <div id=b style='height: 20.3px; padding-top: 0.6px'>\
+                <div id=d style='height: 5.5px'></div></div>\
+                <div id=e style='height: 3px'></div></body>";
+    let mut doc = Document::parse_html(html);
+    let (a, e) = (by_id(&doc, "a"), by_id(&doc, "e"));
+    let mut text = TextEngine::new();
+    let (first, state, since) = written_again(&mut text, &doc, None);
+    assert_eq!(first.written, 7, "the document, html, body and four divs");
+    assert!(matches!(since, super::Since::Fresh(None)));
+
+    // The last box grows: it, and the boxes that hold it, are written.
+    doc.set_attr(e, "style", "height: 9px").unwrap();
+    let (second, state, since) = written_again(&mut text, &doc, Some((first, state, deep(&[e]))));
+    assert_eq!(second.written, 4, "e, body, html and the document");
+    assert!(matches!(since, super::Since::Patched(None)), "boxes grew");
+
+    // The first box grows by a fraction: every box moves or rounds
+    // otherwise.
+    doc.set_attr(a, "style", "height: 10.6px").unwrap();
+    let (third, _, _) = written_again(&mut text, &doc, Some((second, state, deep(&[a]))));
+    assert_eq!(third.written, 7);
+}
+
+/// A paragraph whose text changes without its size is written with what
+/// holds it, and is the one slot whose text changed.
+#[test]
+fn text_changed_in_place_writes_its_box_and_tells_it_changed() {
+    let html = "<body style='margin: 0'><div style='height: 10px'></div>\
+                <p id=p style='margin: 0; width: 100px'>abc</p>\
+                <div style='height: 10px'></div></body>";
+    let mut doc = Document::parse_html(html);
+    let p = by_id(&doc, "p");
+    let mut text = TextEngine::new();
+    let (first, state, _) = written_again(&mut text, &doc, None);
+    let abc = doc.children(p).next().unwrap();
+    doc.set_text(abc, "abcabc").unwrap();
+    let touched = super::Touched {
+        deep: Vec::new(),
+        shallow: vec![p],
+    };
+    let (second, _, since) = written_again(&mut text, &doc, Some((first, state, touched)));
+    assert_eq!(second.written, 4, "p, body, html and the document");
+    match since {
+        super::Since::Patched(Some(changed)) => {
+            assert_eq!(changed, [p.index() as usize]);
+        }
+        _ => panic!("a patch with the text changed"),
+    }
+}
+
+/// An absolutely positioned element sits in its containing block, not in
+/// its DOM parent: its parent moving leaves it where it was in the layout
+/// tree, and moves it from its parent. It is written again.
+#[test]
+fn an_element_whose_dom_parent_moved_is_written_again() {
+    let html = "<body style='margin: 0'><div style='position: relative'>\
+                <div id=g style='height: 10px'></div>\
+                <div id=m style='height: 10px'><div id=x style='position: absolute; \
+                left: 3px; top: 4px; width: 5px; height: 5px'></div></div></div></body>";
+    let mut doc = Document::parse_html(html);
+    let (g, x) = (by_id(&doc, "g"), by_id(&doc, "x"));
+    let mut text = TextEngine::new();
+    let (first, state, _) = written_again(&mut text, &doc, None);
+    assert_eq!(first.get(x).unwrap().location.y, -6.0, "4px below m's top");
+    doc.set_attr(g, "style", "height: 20px").unwrap();
+    let (second, _, since) = written_again(&mut text, &doc, Some((first, state, deep(&[g]))));
+    assert!(matches!(since, super::Since::Patched(_)));
+    assert_eq!(second.get(x).unwrap().location.y, -16.0, "m is 10px lower");
+}
+
+/// An anonymous paragraph that moves in a block that does not is written
+/// again in its block's boxes.
+#[test]
+fn an_anonymous_paragraph_that_moved_writes_its_block_again() {
+    let html = "<body style='margin: 0'><div id=k style='height: 50px'>\
+                <div id=g style='height: 10px'></div>text</div></body>";
+    let mut doc = Document::parse_html(html);
+    let (g, k) = (by_id(&doc, "g"), by_id(&doc, "k"));
+    let mut text = TextEngine::new();
+    let (first, state, _) = written_again(&mut text, &doc, None);
+    assert_eq!(first.anonymous(k)[0].layout.location.y, 10.0);
+    doc.set_attr(g, "style", "height: 20px").unwrap();
+    let (second, _, since) = written_again(&mut text, &doc, Some((first, state, deep(&[g]))));
+    assert!(matches!(since, super::Since::Patched(None)));
+    assert_eq!(second.anonymous(k)[0].layout.location.y, 20.0);
+    assert_eq!(second.written, 5, "g, k, body, html and the document");
+}
+
+/// A text node added to a paragraph grows the arena by a slot with no
+/// box: the boxes are written in, and the slots are not those they were.
+#[test]
+fn a_text_node_added_writes_its_paragraph_and_tells_the_slots_changed() {
+    let html = "<body style='margin: 0'><p id=p style='margin: 0'>abc</p>\
+                <div style='height: 10px'></div></body>";
+    let mut doc = Document::parse_html(html);
+    let p = by_id(&doc, "p");
+    let mut text = TextEngine::new();
+    let (first, state, _) = written_again(&mut text, &doc, None);
+    let slots = doc.capacity_hint();
+    let added = doc.create_text(" def");
+    doc.append(p, added);
+    assert!(doc.capacity_hint() > slots);
+    let touched = super::Touched {
+        deep: Vec::new(),
+        shallow: vec![p],
+    };
+    let (second, _, since) = written_again(&mut text, &doc, Some((first, state, touched)));
+    assert!(matches!(since, super::Since::Patched(None)));
+    assert_eq!(second.text(p).unwrap().text(), "abc def");
+}
+
+/// An element given its insets back moves to its static position after
+/// placing, in a tree that kept its shape: the boxes are laid out whole,
+/// not written in the last frame's.
+#[test]
+fn a_box_moved_to_its_static_position_is_not_written_in_the_last_boxes() {
+    let html = "<body style='margin: 0'><div style='position: relative'>\
+                <div style='height: 7px'></div><div id=s style='position: absolute; \
+                left: 2px; top: 3px; width: 5px; height: 5px'></div></div></body>";
+    let mut doc = Document::parse_html(html);
+    let s = by_id(&doc, "s");
+    let mut text = TextEngine::new();
+    let (first, state, _) = written_again(&mut text, &doc, None);
+    assert_eq!(first.get(s).unwrap().location.y, 3.0);
+    doc.set_attr(s, "style", "position: absolute; width: 5px; height: 5px")
+        .unwrap();
+    let (second, _, since) = written_again(&mut text, &doc, Some((first, state, deep(&[s]))));
+    assert!(matches!(since, super::Since::Fresh(Some(_))));
+    assert_eq!(
+        second.get(s).unwrap().location.y,
+        7.0,
+        "below the first div"
     );
 }

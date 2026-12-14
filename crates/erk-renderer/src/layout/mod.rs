@@ -92,6 +92,10 @@ pub(crate) struct Layouts {
     /// before, or all of them (M5.14).
     #[cfg(test)]
     placed: usize,
+    /// How many boxes were written: those placed again and those whose DOM
+    /// ancestor moved, or all of them (M5.14).
+    #[cfg(test)]
+    written: usize,
 }
 
 /// What [`Layouts::at`] holds for a slot with no box.
@@ -309,6 +313,13 @@ impl Layouts {
         (self.laid_out, self.shaped)
     }
 
+    /// How many boxes the layout wrote: in the last frame's boxes, only
+    /// those it placed again and those whose DOM ancestor moved.
+    #[cfg(test)]
+    pub(crate) fn written(&self) -> usize {
+        self.written
+    }
+
     /// The final (pixel-rounded) layout of a box, relative to its parent box.
     /// `None` for nodes that generate no box. An atomic inline's parent box
     /// is the block it sits in, whichever inline elements are between.
@@ -344,34 +355,50 @@ impl Layouts {
         if self.at != before.at {
             return None;
         }
-        let measures =
-            |shaped: &ShapedText| (shaped.layout.width(), shaped.layout.height, shaped.band);
-        let alike = |a: Option<&Arc<ShapedText>>, b: Option<&Arc<ShapedText>>| match (a, b) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || measures(a) == measures(b),
-            (a, b) => a.is_none() && b.is_none(),
-        };
         let mut changed = Vec::new();
         for (slot, &at) in self.at.iter().enumerate() {
-            let (Some(new), Some(old)) =
+            let (Some(now), Some(then)) =
                 (self.boxes.get(at as usize), before.boxes.get(at as usize))
             else {
                 continue;
             };
-            if new.layout != old.layout || new.anonymous.len() != old.anonymous.len() {
-                return None;
-            }
-            let mut text = !alike(new.text.as_ref(), old.text.as_ref());
-            for (new, old) in new.anonymous.iter().zip(&old.anonymous) {
-                if new.layout != old.layout {
-                    return None;
-                }
-                text |= !alike(Some(&new.text), Some(&old.text));
-            }
-            if text {
+            if text_changed(now, then)? {
                 changed.push(slot);
             }
         }
         Some(changed)
+    }
+
+    /// A copy of these layouts, their texts and images shared (debug builds
+    /// check what a patch says changed against them).
+    #[cfg(debug_assertions)]
+    fn snapshot(&self) -> Layouts {
+        Layouts {
+            at: self.at.clone(),
+            boxes: self
+                .boxes
+                .iter()
+                .map(|laid_out| LaidOut {
+                    layout: laid_out.layout,
+                    text: laid_out.text.clone(),
+                    anonymous: laid_out
+                        .anonymous
+                        .iter()
+                        .map(|anonymous| AnonymousText {
+                            layout: anonymous.layout,
+                            text: anonymous.text.clone(),
+                        })
+                        .collect(),
+                    image: laid_out.image.clone(),
+                })
+                .collect(),
+            shaped: self.shaped,
+            laid_out: self.laid_out,
+            #[cfg(test)]
+            placed: self.placed,
+            #[cfg(test)]
+            written: self.written,
+        }
     }
 
     /// The heap the result holds for its slots and boxes, their texts and
@@ -455,9 +482,25 @@ pub(crate) fn layout(
     styles: &Styles,
     resources: &Resources,
     text: &mut TextEngine,
-    (width, height): (f32, f32),
+    size: (f32, f32),
     previous: Option<(LayoutState, &Touched)>,
 ) -> (Layouts, LayoutState) {
+    let (layouts, state, _) = layout_over(doc, styles, resources, text, size, previous, None);
+    (layouts, state)
+}
+
+/// [`layout`], given the last frame's layouts, `last`, made with the tree in
+/// `previous`: where this frame placed again only some boxes, it writes
+/// those again in them (M5.14). What it made of them comes back too.
+pub(crate) fn layout_over(
+    doc: &Document,
+    styles: &Styles,
+    resources: &Resources,
+    text: &mut TextEngine,
+    (width, height): (f32, f32),
+    previous: Option<(LayoutState, &Touched)>,
+    last: Option<Layouts>,
+) -> (Layouts, LayoutState, Since) {
     let slots = doc.capacity_hint();
     let (previous, kept) = match previous {
         Some((mut state, touched)) => {
@@ -514,12 +557,12 @@ pub(crate) fn layout(
         ..
     } = tree;
     let root = usize::from(root);
-    let (mut placing, _placed_count) = match kept {
+    let (mut placing, again, _placed_count) = match kept {
         Some((mut placing, shape)) => {
             placing.placed = placed;
             let mut moved = shape.rebuilt;
             moved.extend(changed);
-            let count = place_again(&nodes, &mut placing.placed, &moved, root);
+            let again = place_again(&nodes, &mut placing.placed, &moved, root);
             debug_assert!(
                 placing.places_as(
                     &place(doc, &nodes, Placed::new(&nodes), reserved, root).0,
@@ -527,13 +570,160 @@ pub(crate) fn layout(
                 ),
                 "placing the boxes that moved differs from placing every box"
             );
-            (placing, count)
+            let count = again.len();
+            (placing, Some(again), count)
         }
-        None => place(doc, &nodes, placed, reserved, root),
+        None => {
+            let (placing, count) = place(doc, &nodes, placed, reserved, root);
+            (placing, None, count)
+        }
     };
     let moved = place_at_static_positions(&nodes, &mut placing)
         | move_relative_atoms(&nodes, &mut placing.placed, &placing.paragraphs);
-    let moved_absolute = moved.then(|| absolute_positions(doc, &nodes, &placing.placed));
+    // The last frame's boxes, if this one placed again only some: those
+    // are written again, and the boxes below DOM ancestors among them.
+    let patched = match (again.filter(|_| !moved), last) {
+        (Some(again), Some(mut last)) => {
+            #[cfg(debug_assertions)]
+            let before = last.snapshot();
+            let (changed, _written) = patch_boxes(
+                &mut last,
+                (doc, styles),
+                &mut nodes,
+                &placing,
+                &again,
+                (slots, reserved),
+            );
+            // A patch is the boxes laid out whole, and what it says changed
+            // is what a comparison finds: every test and fuzzed frame
+            // checks it.
+            #[cfg(debug_assertions)]
+            {
+                let (at, boxes) =
+                    lay_boxes((doc, styles), &mut nodes, &placing, false, slots, reserved);
+                debug_assert!(
+                    last.at == at && boxes_alike(&last.boxes, &boxes),
+                    "the patched boxes are not those laid out whole"
+                );
+                debug_assert_eq!(
+                    changed,
+                    last.text_changed_since(&before),
+                    "the patch tells another change than a comparison"
+                );
+            }
+            last.laid_out = laid_out_count;
+            last.shaped = shaped_count;
+            #[cfg(test)]
+            {
+                last.placed = _placed_count;
+                last.written = _written;
+            }
+            Ok((last, Since::Patched(changed)))
+        }
+        (_, last) => Err(last),
+    };
+    let (layouts, since) = patched.unwrap_or_else(|last| {
+        let (at, boxes) = lay_boxes((doc, styles), &mut nodes, &placing, moved, slots, reserved);
+        let layouts = Layouts {
+            laid_out: laid_out_count,
+            shaped: shaped_count,
+            #[cfg(test)]
+            placed: _placed_count,
+            #[cfg(test)]
+            written: boxes.len(),
+            at,
+            boxes,
+        };
+        (layouts, Since::Fresh(last))
+    });
+    (
+        layouts,
+        LayoutState {
+            nodes,
+            calcs,
+            slots: reserved,
+            // A box moved to its static position, or an atom by a relative
+            // offset, is no longer where placing put it.
+            placing: (!moved).then_some(placing),
+        },
+        since,
+    )
+}
+
+/// What [`layout_over`] made of the last frame's [`Layouts`] it was given.
+pub(crate) enum Since {
+    /// It patched them, for a frame that placed again only some boxes: B20's
+    /// keystroke made 10 000 boxes again, for five, and freed the last
+    /// frame's (M5.14). With the slots whose text measures otherwise than
+    /// before, as [`Layouts::text_changed_since`] finds them; `None` if a
+    /// box is laid out otherwise.
+    Patched(Option<Vec<usize>>),
+    /// It laid the boxes out whole: the last frame's layouts, if given, to
+    /// compare with and to free after the frame.
+    Fresh(Option<Layouts>),
+}
+
+impl Since {
+    /// The slots whose text measures otherwise in `layouts` than in the
+    /// last frame's, as [`Layouts::text_changed_since`] finds them.
+    pub(crate) fn text_changed(&self, layouts: &Layouts) -> Option<Vec<usize>> {
+        match self {
+            Since::Patched(changed) => changed.clone(),
+            Since::Fresh(last) => layouts.text_changed_since(last.as_ref()?),
+        }
+    }
+
+    /// The last frame's layouts, unless they were patched.
+    pub(crate) fn into_last(self) -> Option<Layouts> {
+        match self {
+            Since::Patched(_) => None,
+            Since::Fresh(last) => last,
+        }
+    }
+}
+
+/// A paragraph box's text, laid out at its final `layout`: the text it had,
+/// if its paragraph and inputs are unchanged and its content box the size
+/// it was.
+fn paragraph_text(
+    (doc, styles): (&Document, &Styles),
+    node: &mut LayoutNode,
+    layout: &Layout,
+) -> Option<Arc<ShapedText>> {
+    let paragraph = node.paragraph.as_ref().filter(|_| node.in_tree)?;
+    // A box whose paragraph and inputs are unchanged breaks its lines as
+    // before; only where it lands can round its size otherwise, and a
+    // relative offset in percent follows the size.
+    let content = content_size(layout);
+    if let Some((at, kept)) = &node.result
+        && *at == content
+    {
+        return Some(kept.clone());
+    }
+    let layout = node.shaped.clone()?;
+    let shaped = Arc::new(ShapedText::new(
+        paragraph.clone(),
+        source_colours(doc, styles, &paragraph.sources),
+        relative_offsets(paragraph, content),
+        layout,
+    ));
+    node.result = Some((content, shaped.clone()));
+    Some(shaped)
+}
+
+/// The boxes of a layout placed as `placing` says: each slot's place in
+/// them, and each box with its text, anonymous paragraphs and image. With
+/// `moved`, some box moved after placing (to its static position, or an
+/// atom by a relative offset) and absolute positions are found again.
+fn lay_boxes(
+    (doc, styles): (&Document, &Styles),
+    nodes: &mut [LayoutNode],
+    placing: &Placing,
+    moved: bool,
+    slots: usize,
+    reserved: usize,
+) -> (Vec<u32>, Vec<LaidOut>) {
+    let moved_absolute = moved.then(|| absolute_positions(doc, nodes, &placing.placed));
     let absolute = |index: usize| match &moved_absolute {
         Some(absolute) => absolute.get(index).copied().unwrap_or(Point::ZERO),
         None => placing.placed.absolute(index),
@@ -541,27 +731,7 @@ pub(crate) fn layout(
     let mut text: Vec<Option<Arc<ShapedText>>> = nodes
         .iter_mut()
         .enumerate()
-        .map(|(index, node)| {
-            let paragraph = node.paragraph.as_ref().filter(|_| node.in_tree)?;
-            // A box whose paragraph and inputs are unchanged breaks its lines
-            // as before; only where it lands can round its size otherwise,
-            // and a relative offset in percent follows the size.
-            let content = content_size(&placing.placed[index]);
-            if let Some((at, kept)) = &node.result
-                && *at == content
-            {
-                return Some(kept.clone());
-            }
-            let layout = node.shaped.clone()?;
-            let shaped = Arc::new(ShapedText::new(
-                paragraph.clone(),
-                source_colours(doc, styles, &paragraph.sources),
-                relative_offsets(paragraph, content),
-                layout,
-            ));
-            node.result = Some((content, shaped.clone()));
-            Some(shaped)
-        })
+        .map(|(index, node)| paragraph_text((doc, styles), node, &placing.placed[index]))
         .collect();
     let mut at = vec![NO_BOX; slots.min(nodes.len())];
     let mut boxes =
@@ -591,46 +761,199 @@ pub(crate) fn layout(
             });
         }
     }
-    // Each element's position relative to its nearest DOM ancestor with a
-    // box. Layout places a box relative to its parent in the layout tree,
-    // which differs from the DOM for atomic inlines inside inline elements
-    // or anonymous boxes, and for absolutely positioned elements, whose
-    // parent is their containing block. Anonymous boxes stay relative to
-    // their block. This walked the DOM; the elements are those the layout
-    // walk reached, and no test, the robustness corpus and the fuzzed host
-    // calls among them, makes a box that walk does not reach. Written to
-    // the boxes, not to the placing, which the next frame keeps.
     for &(index, above) in &placing.elements {
-        let (here, above) = (absolute(index as usize), absolute(above as usize));
-        if let Some(laid_out) = at
-            .get(index as usize)
-            .and_then(|at| boxes.get_mut(*at as usize))
+        place_in_dom(&at, &mut boxes, (index, above), absolute);
+    }
+    (at, boxes)
+}
+
+/// Make the box in slot `index` relative to its nearest DOM ancestor with a
+/// box, `above`, from their absolute positions. Layout places a box
+/// relative to its parent in the layout tree, which differs from the DOM
+/// for atomic inlines inside inline elements or anonymous boxes, and for
+/// absolutely positioned elements, whose parent is their containing block.
+/// Anonymous boxes stay relative to their block. This walked the DOM; the
+/// elements are those the layout walk reached, and no test, the robustness
+/// corpus and the fuzzed host calls among them, makes a box that walk does
+/// not reach. Written to the boxes, not to the placing, which the next
+/// frame keeps.
+fn place_in_dom(
+    at: &[u32],
+    boxes: &mut [LaidOut],
+    (index, above): (u32, u32),
+    absolute: impl Fn(usize) -> Point<f32>,
+) {
+    let (here, above) = (absolute(index as usize), absolute(above as usize));
+    if let Some(laid_out) = at
+        .get(index as usize)
+        .and_then(|at| boxes.get_mut(*at as usize))
+    {
+        laid_out.layout.location = Point {
+            x: here.x - above.x,
+            y: here.y - above.y,
+        };
+    }
+}
+
+/// Write again in the last frame's `layouts` the boxes of a frame that
+/// placed again only the boxes `again`, in a tree that kept its shape: each
+/// of those, each block whose anonymous paragraph is one, and each element
+/// whose DOM ancestor is one that moved. The rest are as a layout of every
+/// box makes them: placed where they were, with the text they had. Not
+/// every element under one placed again: B20's body is built again with
+/// its field's paragraph, and holds its 10 000 elements (M5.14).
+///
+/// Returns the slots whose text measures otherwise than before, as
+/// [`Layouts::text_changed_since`] finds them, `None` if a box is laid out
+/// otherwise, and how many boxes it wrote. The arena may have grown by
+/// slots with no box, a text node added to a paragraph: the slots are then
+/// not those they were, and what changed is `None`, as a comparison finds
+/// it. A box made or gone changes the children of a box built, and with
+/// them the tree's shape: a slot has a box here if it had one there.
+fn patch_boxes(
+    layouts: &mut Layouts,
+    (doc, styles): (&Document, &Styles),
+    nodes: &mut [LayoutNode],
+    placing: &Placing,
+    again: &[(usize, bool)],
+    (slots, reserved): (usize, usize),
+) -> (Option<Vec<usize>>, usize) {
+    let boxed = slots.min(nodes.len());
+    debug_assert!(
+        layouts.at.len() <= boxed
+            && nodes[layouts.at.len()..boxed]
+                .iter()
+                .all(|node| !node.in_tree),
+        "a slot the arena gained has a box in a tree that kept its shape"
+    );
+    let mut moved = vec![false; nodes.len()];
+    for &(index, moves) in again {
+        moved[index] = moves;
+    }
+    let mut redo = vec![false; boxed];
+    let mut written = Vec::new();
+    let mut add = |slot: usize| {
+        if slot < boxed && !redo[slot] {
+            redo[slot] = true;
+            written.push(slot);
+        }
+    };
+    for &(index, _) in again {
+        add(index);
+        // An anonymous paragraph made again is made by its block, built
+        // again, and so placed again; one Taffy moves without its block
+        // would need this, though no page found makes one.
+        if index >= reserved
+            && let Some(block) = nodes[index].anonymous_parent
         {
-            laid_out.layout.location = Point {
-                x: here.x - above.x,
-                y: here.y - above.y,
-            };
+            add(block as usize);
         }
     }
-    let layouts = Layouts {
-        laid_out: laid_out_count,
-        shaped: shaped_count,
-        #[cfg(test)]
-        placed: _placed_count,
-        at,
-        boxes,
+    for &(index, above) in &placing.elements {
+        if moved.get(above as usize).is_some_and(|moved| *moved) {
+            add(index as usize);
+        }
+    }
+    let grown = layouts.at.len() < boxed;
+    layouts.at.resize(boxed, NO_BOX);
+    let mut before = Vec::with_capacity(written.len());
+    for &slot in &written {
+        let Some(laid_out) = layouts.boxes.get_mut(layouts.at[slot] as usize) else {
+            continue;
+        };
+        let layout = placing.placed[slot];
+        let node = &mut nodes[slot];
+        let now = LaidOut {
+            layout,
+            text: paragraph_text((doc, styles), node, &layout),
+            anonymous: Vec::new(),
+            image: node.replaced().and_then(|replaced| replaced.image.clone()),
+        };
+        before.push((slot, std::mem::replace(laid_out, now)));
+    }
+    for (index, node) in nodes.iter_mut().enumerate().skip(reserved) {
+        let Some(block) = node
+            .anonymous_parent
+            .map(|block| block as usize)
+            .filter(|block| redo.get(*block).is_some_and(|redo| *redo))
+        else {
+            continue;
+        };
+        let layout = placing.placed[index];
+        if let Some(text) = paragraph_text((doc, styles), node, &layout)
+            && let Some(block) = layouts.boxes.get_mut(layouts.at[block] as usize)
+        {
+            block.anonymous.push(AnonymousText { layout, text });
+        }
+    }
+    for &(index, above) in &placing.elements {
+        if redo.get(index as usize).is_some_and(|redo| *redo) {
+            place_in_dom(&layouts.at, &mut layouts.boxes, (index, above), |index| {
+                placing.placed.absolute(index)
+            });
+        }
+    }
+    if grown {
+        return (None, before.len());
+    }
+    let mut changed = Vec::new();
+    for (slot, then) in &before {
+        let now = &layouts.boxes[layouts.at[*slot] as usize];
+        match text_changed(now, then) {
+            None => return (None, before.len()),
+            Some(true) => changed.push(*slot),
+            Some(false) => {}
+        }
+    }
+    changed.sort_unstable();
+    (Some(changed), before.len())
+}
+
+/// Whether box `now` measures its text otherwise than `then`, its own or an
+/// anonymous paragraph's: width, height or band. `None` if it is laid out
+/// otherwise: its layout, or its anonymous paragraphs'.
+fn text_changed(now: &LaidOut, then: &LaidOut) -> Option<bool> {
+    let measures = |shaped: &ShapedText| (shaped.layout.width(), shaped.layout.height, shaped.band);
+    let alike = |a: Option<&Arc<ShapedText>>, b: Option<&Arc<ShapedText>>| match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b) || measures(a) == measures(b),
+        (a, b) => a.is_none() && b.is_none(),
     };
-    (
-        layouts,
-        LayoutState {
-            nodes,
-            calcs,
-            slots: reserved,
-            // A box moved to its static position, or an atom by a relative
-            // offset, is no longer where placing put it.
-            placing: (!moved).then_some(placing),
-        },
-    )
+    if now.layout != then.layout || now.anonymous.len() != then.anonymous.len() {
+        return None;
+    }
+    let mut text = !alike(now.text.as_ref(), then.text.as_ref());
+    for (now, then) in now.anonymous.iter().zip(&then.anonymous) {
+        if now.layout != then.layout {
+            return None;
+        }
+        text |= !alike(Some(&now.text), Some(&then.text));
+    }
+    Some(text)
+}
+
+/// Whether boxes `a` and `b` are the same: each laid out alike, with the
+/// same text and image (debug builds check each patch against the boxes
+/// laid out whole).
+#[cfg(debug_assertions)]
+fn boxes_alike(a: &[LaidOut], b: &[LaidOut]) -> bool {
+    let same = |a: Option<&Arc<ShapedText>>, b: Option<&Arc<ShapedText>>| match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (a, b) => a.is_none() && b.is_none(),
+    };
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| {
+            a.layout == b.layout
+                && same(a.text.as_ref(), b.text.as_ref())
+                && match (&a.image, &b.image) {
+                    (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                    (a, b) => a.is_none() && b.is_none(),
+                }
+                && a.anonymous.len() == b.anonymous.len()
+                && a.anonymous
+                    .iter()
+                    .zip(&b.anonymous)
+                    .all(|(a, b)| a.layout == b.layout && same(Some(&a.text), Some(&b.text)))
+        })
 }
 
 /// What [`place`] found on its walk down the layout tree. While the tree
@@ -654,9 +977,9 @@ struct Placing {
 /// does, and find each box's absolute position, in one walk down the
 /// layout tree. Taffy's rounding, the snapping and the absolute positions
 /// were a walk over every box each, and the static positions and the move
-/// to DOM parents another: on B20's page of 10 000 elements and 22 000
-/// boxes, a keystroke that lays out five boxes walked all of them six
-/// times (M5.14).
+/// to DOM parents another: on B20's page of 10 000 elements and boxes, a
+/// keystroke that lays out five boxes walked all of them six times
+/// (M5.14).
 ///
 /// Taffy rounds each box's position relative to its parent's, so a
 /// parent's fraction of a pixel is lost and a box can land a pixel away from
@@ -765,8 +1088,14 @@ fn place_box(
 /// position changed. A box's final layout reads only its own unrounded
 /// one and its parent's unrounded absolute position, so the rest keep
 /// theirs, and the walk goes down only to these: on B20's page a
-/// keystroke placed all 22 000 boxes (M5.14). Returns how many it placed.
-fn place_again(nodes: &[LayoutNode], placed: &mut Placed, moved: &[usize], root: usize) -> usize {
+/// keystroke placed all 10 000 boxes (M5.14). Returns the boxes it placed,
+/// each with whether its absolute position changed.
+fn place_again(
+    nodes: &[LayoutNode],
+    placed: &mut Placed,
+    moved: &[usize],
+    root: usize,
+) -> Vec<(usize, bool)> {
     const ABOVE: u8 = 1;
     const MOVED: u8 = 2;
     let mut marks = vec![0_u8; nodes.len()];
@@ -781,7 +1110,7 @@ fn place_again(nodes: &[LayoutNode], placed: &mut Placed, moved: &[usize], root:
             up = nodes[parent].parent;
         }
     }
-    let mut count = 0;
+    let mut again = Vec::new();
     // A box, its parent's unrounded absolute position, and whether that
     // changed.
     let mut stack = vec![(root, Point::ZERO, false)];
@@ -790,7 +1119,7 @@ fn place_again(nodes: &[LayoutNode], placed: &mut Placed, moved: &[usize], root:
         let (here, moves) = if parent_moved || marks[index] & MOVED != 0 {
             let before = placed.origin(index);
             let here = place_box(node, placed, index, parent);
-            count += 1;
+            again.push((index, here != before));
             (here, here != before)
         } else {
             (placed.origin(index), false)
@@ -802,7 +1131,7 @@ fn place_again(nodes: &[LayoutNode], placed: &mut Placed, moved: &[usize], root:
             }
         }
     }
-    count
+    again
 }
 
 /// The slot of the nearest DOM ancestor of `id` with a box, if any has.
