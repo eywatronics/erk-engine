@@ -54,6 +54,10 @@ pub(crate) struct Rasterizer {
     /// The last frame painted on the CPU: its tiles and its pixels, which
     /// the next frame paints again only where it differs (M5.6).
     cpu_frame: Option<(crate::damage::Tiles, Vec<u8>)>,
+    /// The glyph outlines and hinting instances the CPU frames painted,
+    /// kept for the next (`paint::paint_with`); vello_cpu drops those
+    /// unused for a while.
+    glyphs: vello_cpu::Resources,
 }
 
 impl Rasterizer {
@@ -75,6 +79,7 @@ impl Rasterizer {
             #[cfg(feature = "gpu")]
             last: None,
             cpu_frame: None,
+            glyphs: vello_cpu::Resources::new(),
         }
     }
 
@@ -197,12 +202,20 @@ impl Rasterizer {
                     (width, height, scale),
                     &areas,
                     &mut pixels,
+                    &mut self.glyphs,
                 );
                 pixels
             }
-            None => paint::paint(&prepared.list, &self.tables, width, height, scale)
-                .data_as_u8_slice()
-                .to_vec(),
+            None => paint::paint_with(
+                &prepared.list,
+                &self.tables,
+                width,
+                height,
+                scale,
+                &mut self.glyphs,
+            )
+            .data_as_u8_slice()
+            .to_vec(),
         };
         self.cpu_frame = Some((tiles, pixels.clone()));
         let frame = Frame::new(width, height, pixels, prepared.list.dump())
@@ -444,6 +457,55 @@ mod tests {
         );
         assert_eq!(again.display_list(), painted.display_list());
         assert_eq!(again.resources_pending(), painted.resources_pending());
+    }
+
+    /// How many glyph outlines `glyphs` keeps for fonts without variations:
+    /// vello_cpu (pinned) shows the count only in its debug form.
+    fn outlines(glyphs: &vello_cpu::Resources) -> usize {
+        let shown = format!("{glyphs:?}");
+        let count = shown
+            .split("static_map: ")
+            .nth(1)
+            .expect("vello_cpu shows its outline cache");
+        count
+            .split(|c: char| !c.is_ascii_digit())
+            .next()
+            .and_then(|digits| digits.parse().ok())
+            .expect("a count")
+    }
+
+    #[test]
+    fn the_raster_keeps_the_outlines_of_the_glyphs_it_painted() {
+        // Hinting a glyph costs more than painting it: on B20 the outlines
+        // were most of a frame painted again where a field changed. The
+        // raster keeps them from one frame to the next, a whole frame's
+        // and a frame's painted again where it changed.
+        let mut engine = Engine::new();
+        engine.load_html(r#"<p id=p style="font-size: 20px; margin: 0">aa</p>"#);
+        engine.resize(400, 300);
+        let mut rasterizer = Rasterizer::new(Start::Cpu);
+        frame(rasterizer.paint(engine.prepare().0.expect("a frame")));
+        let first = outlines(&rasterizer.glyphs);
+        assert!(first > 0, "the first frame's outlines are kept");
+        let p = engine.query(None, "#p").unwrap().unwrap();
+        engine.set_text(p, "ab").unwrap();
+        let prepared = engine.prepare().0.expect("a frame");
+        let before = rasterizer
+            .cpu_frame
+            .as_ref()
+            .map(|(tiles, _)| tiles.clone());
+        let tiles = crate::damage::Tiles::of(&prepared.list, 400, 300, prepared.scale);
+        assert!(
+            before
+                .and_then(|before| tiles.damage_to_paint(&before))
+                .is_some(),
+            "the second frame is painted again where it changed"
+        );
+        frame(rasterizer.paint(prepared));
+        assert!(
+            outlines(&rasterizer.glyphs) > first,
+            "the new glyph's outline joins the kept ones"
+        );
     }
 
     #[test]

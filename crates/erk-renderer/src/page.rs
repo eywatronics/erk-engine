@@ -3509,6 +3509,9 @@ mod tests {
         let node =
             |page: &Page, selector: &str| page.query(None, selector).unwrap().unwrap().to_bits();
         let mut kept: Option<(crate::damage::Tiles, Vec<u8>)> = None;
+        // The glyph outlines kept from frame to frame, as the raster keeps
+        // them; the whole frame is painted without.
+        let mut glyphs = vello_cpu::Resources::new();
         let (mut partial, mut steps) = (0, 0);
         let mut frame = |page: &mut Page, resources: &mut Resources, tables: &mut Tables| {
             let (list, _) = page.prepare(200, 150, 1.0, resources, &mut |_| {});
@@ -3522,10 +3525,13 @@ mod tests {
             }) {
                 Some((areas, mut pixels)) => {
                     partial += 1;
-                    paint::paint_damage(&list, tables, (200, 150, 1.0), &areas, &mut pixels);
+                    let size = (200, 150, 1.0);
+                    paint::paint_damage(&list, tables, size, &areas, &mut pixels, &mut glyphs);
                     pixels
                 }
-                None => whole.clone(),
+                None => paint::paint_with(&list, tables, 200, 150, 1.0, &mut glyphs)
+                    .data_as_u8_slice()
+                    .to_vec(),
             };
             steps += 1;
             assert!(pixels == whole, "step {steps}: {}", list.dump());
