@@ -116,12 +116,12 @@ pub(crate) fn glyphs(run: &GlyphRun) -> impl Iterator<Item = Glyph> + Clone + '_
 }
 
 /// vello_cpu, with the resources its glyph runs cache.
-struct Cpu {
+struct Cpu<'a> {
     ctx: RenderContext,
-    resources: Resources,
+    resources: &'a mut Resources,
 }
 
-impl Canvas for Cpu {
+impl Canvas for Cpu<'_> {
     fn set_transform(&mut self, transform: Affine) {
         self.ctx.set_transform(transform);
     }
@@ -165,7 +165,7 @@ impl Canvas for Cpu {
     }
     fn glyphs(&mut self, run: &GlyphRun, font: &parley::FontData) {
         self.ctx
-            .glyph_run(&mut self.resources, font)
+            .glyph_run(self.resources, font)
             .font_size(run.size)
             .hint(true)
             .fill_glyphs(glyphs(run));
@@ -188,17 +188,33 @@ pub(crate) fn paint(
     height: u16,
     scale: f32,
 ) -> Pixmap {
+    paint_with(list, tables, width, height, scale, &mut Resources::new())
+}
+
+/// [`paint`] with `glyphs`, the glyph outlines and hinting instances kept
+/// from the frames painted before: hinting a glyph costs more than
+/// painting it, and a raster paints the same glyphs frame after frame.
+/// The pixels are [`paint`]'s: the outline kept for a glyph at a size is
+/// the one it would make again.
+pub(crate) fn paint_with(
+    list: &DisplayList,
+    tables: &Tables,
+    width: u16,
+    height: u16,
+    scale: f32,
+    glyphs: &mut Resources,
+) -> Pixmap {
     let settings = RenderSettings {
         level: Level::fallback(),
         num_threads: 0,
     };
     let mut cpu = Cpu {
         ctx: RenderContext::new_with(width, height, settings),
-        resources: Resources::new(),
+        resources: glyphs,
     };
     paint_list(&mut cpu, list, tables, width, height, scale, None);
     let mut pixmap = Pixmap::new(width, height);
-    cpu.ctx.render(&mut pixmap, &mut cpu.resources);
+    cpu.ctx.render(&mut pixmap, cpu.resources);
     pixmap
 }
 
@@ -206,13 +222,15 @@ pub(crate) fn paint(
 /// the last list at the same size and scale (M5.6): the items that may
 /// paint in them, in the coordinates of a whole frame, and only their
 /// pixels copied. A pixel there comes out as `paint` makes it: the same
-/// items cover it, in the same order, at the same places.
+/// items cover it, in the same order, at the same places. `glyphs` are
+/// kept as in [`paint_with`].
 pub(crate) fn paint_damage(
     list: &DisplayList,
     tables: &Tables,
     (width, height, scale): (u16, u16, f32),
     areas: &[crate::damage::Area],
     frame: &mut [u8],
+    glyphs: &mut Resources,
 ) {
     let settings = RenderSettings {
         level: Level::fallback(),
@@ -220,11 +238,11 @@ pub(crate) fn paint_damage(
     };
     let mut cpu = Cpu {
         ctx: RenderContext::new_with(width, height, settings),
-        resources: Resources::new(),
+        resources: glyphs,
     };
     paint_list(&mut cpu, list, tables, width, height, scale, Some(areas));
     let mut pixmap = Pixmap::new(width, height);
-    cpu.ctx.render(&mut pixmap, &mut cpu.resources);
+    cpu.ctx.render(&mut pixmap, cpu.resources);
     let painted = pixmap.data_as_u8_slice();
     let stride = usize::from(width) * 4;
     for area in areas {
