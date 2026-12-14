@@ -2029,6 +2029,79 @@ mod tests {
         })
     }
 
+    /// B20's page (M5.14): a field above `rows` of B1's rows, focused
+    /// with Tab, then `keys` typed one frame each. What each of those
+    /// frames did, each checked against the oracle.
+    fn typed_above_rows(rows: usize, keys: &str) -> Vec<crate::page::Work> {
+        use crate::messages::Key;
+        let mut html = String::from(
+            "<input id=field><style>body { margin: 0; font-size: 12px } \
+             .row { display: flex; gap: 4px }</style>",
+        );
+        for i in 0..rows {
+            html.push_str(&format!(
+                "<div class=row><span>satır {i}</span><span>bir</span><span>iki</span><span>üç</span></div>"
+            ));
+        }
+        let mut engine = verifying(&html);
+        press(&mut engine, Key::Tab);
+        assert!(engine.prepare().0.is_some());
+        assert_eq!(engine.verify(), Ok(()));
+        keys.chars()
+            .map(|key| {
+                press(&mut engine, Key::Character(key.to_string()));
+                assert!(engine.prepare().0.is_some());
+                assert_eq!(engine.verify(), Ok(()));
+                engine.page.work()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_key_typed_into_a_field_does_work_that_does_not_grow_with_the_page() {
+        // M5's acceptance (B20): typing keeps within a frame however long
+        // the page is. Time is B20's to measure, CI's machines are too
+        // uneven for it; here the same keys typed above four times the
+        // rows must do the same work, counted stage by stage.
+        let keys = "yazı ğ";
+        let small = typed_above_rows(100, keys);
+        let large = typed_above_rows(400, keys);
+        assert_eq!(small, large, "a keystroke's work grew with the page");
+        // What that work is: nothing styled, and no style slot read; the
+        // field and its ancestors laid out and placed, their
+        // boxes written but the root's; the field's paragraph shaped; the
+        // tables patched; the field's items alone listed again. The first
+        // key lists the band, which does not grow with the page either:
+        // the empty field had no items, and a relisting puts the new ones
+        // where they were.
+        for (key, work) in large.iter().enumerate() {
+            let listed = if key == 0 { work.stats.listed } else { 1 };
+            assert_eq!(
+                (
+                    work.stats.styled,
+                    work.style_read,
+                    work.stats.laid_out,
+                    work.placed,
+                    work.written,
+                    work.stats.shaped,
+                    work.stats.listed,
+                    work.tables,
+                ),
+                (
+                    0,
+                    0,
+                    5,
+                    5,
+                    4,
+                    1,
+                    listed,
+                    Some(crate::page::TablesFrom::Patched)
+                ),
+                "key {key}: {work:?}"
+            );
+        }
+    }
+
     #[test]
     fn typing_in_a_focused_field_edits_its_value_at_the_caret() {
         use crate::messages::Key;

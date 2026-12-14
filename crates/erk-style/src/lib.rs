@@ -153,6 +153,7 @@ impl StyleEngine {
             backdrops,
             reacts: reacts(&stylist),
             styled: computed.iter().flatten().count(),
+            read: computed.len(),
             damage: Vec::new(),
             before: Vec::new(),
             moved: Vec::new(),
@@ -367,6 +368,8 @@ pub struct Styles {
     reacts: Reacts,
     /// How many elements were styled.
     styled: usize,
+    /// How many arena slots were read for the styles that changed.
+    read: usize,
     /// What each element whose style changed makes dirty (M5.3).
     damage: Vec<(NodeId, Invalidation)>,
     /// The elements that moved to another parent since the last frame.
@@ -389,6 +392,7 @@ impl Styles {
     /// changed: these, with nothing styled, damaged or moved.
     pub fn unchanged(mut self) -> Self {
         self.styled = 0;
+        self.read = 0;
         self.damage.clear();
         self.before.clear();
         self.moved.clear();
@@ -426,6 +430,15 @@ impl Styles {
     /// styling cost (M5.0's counters).
     pub fn styled(&self) -> usize {
         self.styled
+    }
+
+    /// How many arena slots styling read for the styles that changed:
+    /// every one when styling from nothing or after walking the tree for
+    /// what came and went, only those Stylo's traversal reached otherwise.
+    /// What a frame that kept the tree's shape saved (M5.14): B20's
+    /// keystroke read all 18 000 of them.
+    pub fn read(&self) -> usize {
+        self.read
     }
 
     /// The elements whose style changed since the last frame, each with

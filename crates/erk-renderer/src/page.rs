@@ -263,9 +263,24 @@ struct KeptList {
     tables: TablesFrom,
 }
 
+/// What a frame did, counted more finely than [`FrameStats`]: for the
+/// tests that bound a frame's work (M5.14).
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Work {
+    pub(crate) stats: FrameStats,
+    /// The slots styling read (`Styles::read`).
+    pub(crate) style_read: usize,
+    /// The boxes layout placed and wrote (`layout::Layouts`).
+    pub(crate) placed: usize,
+    pub(crate) written: usize,
+    /// Where the scrolling and extent tables came from.
+    pub(crate) tables: Option<TablesFrom>,
+}
+
 /// Where a frame's scrolling and extent tables came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TablesFrom {
+pub(crate) enum TablesFrom {
     /// The last frame's, as they were: only the document scrolled.
     Kept,
     /// The last frame's, with the fields whose text changed measured
@@ -729,6 +744,19 @@ impl Page {
     /// What the last frame did, counted.
     pub(crate) fn stats(&self) -> FrameStats {
         self.stats
+    }
+
+    /// What the last frame did, counted more finely.
+    #[cfg(test)]
+    pub(crate) fn work(&self) -> Work {
+        let layouts = self.layout.as_ref().map(|kept| &kept.layouts);
+        Work {
+            stats: self.stats,
+            style_read: self.styles.read(),
+            placed: layouts.map_or(0, layout::Layouts::placed),
+            written: layouts.map_or(0, layout::Layouts::written),
+            tables: self.list.as_ref().map(|list| list.tables),
+        }
     }
 
     /// The display list of the page as it is now, recomputed from nothing

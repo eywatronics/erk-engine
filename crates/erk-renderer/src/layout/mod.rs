@@ -320,6 +320,13 @@ impl Layouts {
         self.written
     }
 
+    /// How many boxes the layout placed: only those that moved, when it
+    /// kept the last frame's placing.
+    #[cfg(test)]
+    pub(crate) fn placed(&self) -> usize {
+        self.placed
+    }
+
     /// The final (pixel-rounded) layout of a box, relative to its parent box.
     /// `None` for nodes that generate no box. An atomic inline's parent box
     /// is the block it sits in, whichever inline elements are between.
