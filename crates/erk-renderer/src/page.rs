@@ -141,12 +141,15 @@ struct Last<'a> {
     /// The last frame's list, when the layout, the styles and the
     /// resources still hold.
     list: Option<KeptList>,
-    /// The last frame's list and layout, when the document's structure,
-    /// the styles and the resources still hold but the layout does not:
-    /// a layout that left every box as it was keeps its tables. With the
-    /// fields whose value changed, if nothing else did: its list keeps
-    /// all but their items.
-    before: Option<(KeptList, &'a layout::Layouts, Option<Vec<NodeId>>)>,
+    /// The last frame's list, when the document's structure, the styles
+    /// and the resources still hold but the layout does not: a layout that
+    /// left every box as it was keeps its tables. With the fields whose
+    /// value changed, if nothing else did: its list keeps all but their
+    /// items.
+    before: Option<(KeptList, Option<Vec<NodeId>>)>,
+    /// The last frame's layout, when it does not hold: a layout that
+    /// places again only some boxes writes those again in it (M5.14).
+    stale: Option<layout::Layouts>,
     /// Whether a list may leave out boxes by their extents. The oracle
     /// walks every box: a wrong extent shows as a difference.
     bounded: bool,
@@ -312,6 +315,9 @@ struct Built {
     hits: Vec<HitRegion>,
     caret_rect: Option<CaretRect>,
     stats: FrameStats,
+    /// The last frame's layout, if this one did not write in it: freed
+    /// after the frame.
+    stale: Option<layout::Layouts>,
 }
 
 /// The viewport of a `width` × `height` frame of device pixels at `scale`:
@@ -508,13 +514,10 @@ impl Page {
             .then(|| changes.values.clone());
         let (list, before) = match self.list.take() {
             Some(list) if reusable && quiet && same_resources => (Some(list), None),
-            Some(list) if still && !reusable => (
-                None,
-                stale.as_ref().map(|stale| (list, &stale.layouts, fields)),
-            ),
+            Some(list) if still && !reusable => (None, stale.as_ref().map(|_| (list, fields))),
             _ => (None, None),
         };
-        let (built, requests) = self.build(
+        let (mut built, requests) = self.build(
             (w, h),
             styles,
             Last {
@@ -523,6 +526,7 @@ impl Page {
                 tree: &mut tree,
                 list,
                 before,
+                stale: stale.map(|stale| stale.layouts),
                 bounded: true,
             },
             resources,
@@ -533,7 +537,7 @@ impl Page {
         if let Some(tree) = tree {
             self.put_tree((tree, revision));
         }
-        drop(stale);
+        drop(built.stale.take());
         if !reusable {
             // Laid out: the tree has what changed.
             self.touched = layout::Touched::default();
@@ -549,6 +553,7 @@ impl Page {
             hits,
             caret_rect,
             stats,
+            ..
         } = built;
         self.layout = Some(KeptLayout { layouts, revision });
         self.caret_rect = caret_rect;
@@ -754,6 +759,7 @@ impl Page {
                 tree: &mut None,
                 list: None,
                 before: None,
+                stale: None,
                 bounded: false,
             },
             resources,
@@ -791,26 +797,31 @@ impl Page {
             tree,
             list: last_list,
             before,
+            stale,
             bounded,
         } = last;
         let reused = kept.is_some();
-        let layouts = kept.unwrap_or_else(|| {
-            shapes.start_frame();
-            let mut text =
-                TextEngine::with_fonts(resources.fonts()).with_cache(std::mem::take(shapes));
-            let (layouts, state) = layout::layout(
-                doc,
-                &styles,
-                resources,
-                &mut text,
-                (w, h),
-                tree.take().map(|tree| (tree, &self.touched)),
-            );
-            *tree = Some(state);
-            *shapes = text.into_cache();
-            shapes.end_frame();
-            layouts
-        });
+        let (layouts, since) = match kept {
+            Some(layouts) => (layouts, None),
+            None => {
+                shapes.start_frame();
+                let mut text =
+                    TextEngine::with_fonts(resources.fonts()).with_cache(std::mem::take(shapes));
+                let (layouts, state, since) = layout::layout_over(
+                    doc,
+                    &styles,
+                    resources,
+                    &mut text,
+                    (w, h),
+                    tree.take().map(|tree| (tree, &self.touched)),
+                    stale,
+                );
+                *tree = Some(state);
+                *shapes = text.into_cache();
+                shapes.end_frame();
+                (layouts, Some(since))
+            }
+        };
         mark(Stage::Layout);
         // Only what may show in the viewport.
         let view = Rect {
@@ -851,8 +862,8 @@ impl Page {
                     // The last frame's tables, if layout moved no box and only
                     // the text of fields changed: B20's keystroke walked every
                     // box for both (M5.14).
-                    let patched = before.and_then(|(kept, old, fields)| {
-                        let changed = layouts.text_changed_since(old)?;
+                    let patched = before.and_then(|(kept, fields)| {
+                        let changed = since.as_ref()?.text_changed(&layouts)?;
                         let KeptList {
                             scrolling,
                             extents,
@@ -1005,6 +1016,7 @@ impl Page {
             ..FrameStats::default()
         };
         let built = Built {
+            stale: since.and_then(layout::Since::into_last),
             // What the user scrolled, as far as it still goes.
             offsets: scrolling
                 .scopes
@@ -3720,6 +3732,26 @@ mod tests {
         assert!(
             scope.is_some_and(|scope| scope.max.0 > 0.0),
             "the longer text scrolls"
+        );
+    }
+
+    /// A value set in a field writes only the boxes it placed again in the
+    /// last frame's layout: B20's keystroke made all 10 000 boxes again,
+    /// and freed the last frame's (M5.14).
+    #[test]
+    fn a_value_set_in_a_field_writes_its_boxes_in_the_last_layout() {
+        let (mut page, mut resources, field) = field_before_rows("ab");
+        let boxes = page.layout.as_ref().unwrap().layouts.written();
+        page.set_value(field, "abc").unwrap();
+        assert_eq!(
+            tables_of_a_frame(&mut page, &mut resources),
+            TablesFrom::Patched
+        );
+        let written = page.layout.as_ref().unwrap().layouts.written();
+        assert_eq!(
+            (written, boxes),
+            (4, 104),
+            "four boxes written of the page's 104"
         );
     }
 
