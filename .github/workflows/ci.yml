@@ -44,12 +44,14 @@ jobs:
       # have no GPU: Linux gets Mesa's software Vulkan (lavapipe); Windows
       # has WARP, DirectX's software adapter, built in; macOS has Metal.
       # Mesa's GL (llvmpipe, through EGL) is for the GL backend's test
-      # (M5.13), which requires it on Linux.
-      - name: Software GPU (Linux)
+      # (M5.13), which requires it on Linux. Xvfb and xdotool are for the
+      # pumped window (M6.0): a display, and real clicks on it.
+      - name: Software GPU, a virtual display (Linux)
         if: runner.os == 'Linux'
         run: >-
           sudo apt-get update && sudo apt-get install -y
           mesa-vulkan-drivers libegl1 libegl-mesa0 libgl1-mesa-dri
+          xvfb xdotool
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -65,6 +67,21 @@ jobs:
 
       - name: Run tests
         run: cargo test --workspace --locked --verbose
+
+      # M6.0: a window driven from the host's own loop is opened, woken by
+      # work from another thread, clicked and closed by the host; a panic in
+      # a callback comes out of the pump. It needs a display: Linux under
+      # Xvfb, where the click is a real X input event (xdotool), and the
+      # Windows runner's desktop. Without ERK_WINDOW_TESTS the test only
+      # says it was skipped, as in the step above.
+      - name: A window pumped from the host's loop (Linux, Xvfb)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a env ERK_WINDOW_TESTS=1 cargo test -p erk --locked --test window
+      - name: A window pumped from the host's loop (Windows)
+        if: runner.os == 'Windows'
+        env:
+          ERK_WINDOW_TESTS: "1"
+        run: cargo test -p erk --locked --test window
 
       # M3's acceptance: a Rust host and a C host each open a page, click its
       # button and get the event.
@@ -83,6 +100,12 @@ jobs:
             -Iinclude examples/c/hello.c -Ltarget/debug -lerk_ffi \
             -Wl,-rpath,"$PWD/target/debug" -o target/debug/hello
           ./target/debug/hello
+      # The same program pumps a window too (M6.0). Leaks are the run
+      # above's to check: this one loads the platform's X libraries, whose
+      # allocations at exit are not Erk's.
+      - name: The C example pumps a window (Linux, Xvfb, AddressSanitizer)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a env ERK_WINDOW_TESTS=1 ASAN_OPTIONS=detect_leaks=0 ./target/debug/hello
       - name: The C example builds and runs (macOS)
         if: runner.os == 'macOS'
         run: |

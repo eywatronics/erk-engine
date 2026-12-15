@@ -445,7 +445,7 @@ kararlarında, gerekçesiyle:
 
 | Adım | Kapsam | Durum |
 |---|---|---|
-| M6.0 | Pencereyi host'un döngüsünden pompalamak (`erk_app_pump`, ABI 21) | Yeni |
+| M6.0 | Pencereyi host'un döngüsünden pompalamak (`erk_app_pump`, ABI 21) | Bitti: `erk_app_pump` ve `erk_app_close`; pencere testi Linux (Xvfb, gerçek tıklama) ve Windows CI'da |
 | M6.1 | Python, düşük seviye (cffi ABI kipi); C-ABI'den başka yol olmadığının ve kapsamın muhafızları | Yeni |
 | M6.2 | Python, nesne katmanı, README örneği, TodoMVC, wheel'ler | Yeni |
 | M6.3 | Go (cgo), README örneği, TodoMVC | Yeni |

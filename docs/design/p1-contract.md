@@ -300,6 +300,30 @@ olurdu ve fontconfig ayarları ile platformun yedek kuralları yok sayılırdı.
 - **Erk'in döngüsü** (M3): `erk_app_run(app)` pencereyi açar ve pencere
   kapanana kadar döner. Döngü monoton saati okur ve her kareye `now_ns`
   olarak verir.
+- **Erk'in penceresi, host'un döngüsünden** (M6.0, ABI 21):
+  - **Ne yapar:** `erk_app_pump(app, timeout_ns, &running)`,
+    `erk_app_run`'ın bir turudur. İlk çağrı pencereyi açar. Her çağrı
+    gelenleri (girdi, başka iş parçacıklarından gönderilenler, raster'ın
+    kareleri) işler, gerekirse bir kare hazırlar ve döner. Hiçbir şey
+    gelmediyse en çok `timeout_ns` kadar bekler: 0 hiç beklemez,
+    `UINT64_MAX` bir şey gelene kadar bekler. Sayfanın bir sonraki turu
+    (imlecin yanıp sönmesi) daha erkense o zaman döner. `running` pencere
+    açıksa 1. Pencere kapandıktan sonraki her çağrı beklemeden 0 verir.
+  - **Kimin için:** kendi olay döngüsünü bırakamayan host'lar. Node.js ve
+    Bun'ın zamanlayıcıları ve G/Ç'si, Python'un sinyalleri `erk_app_run`
+    dönene kadar durur.
+  - **Kısıtlar:**
+    - Pompalanan pencere `erk_app_run`'la sürülemez, `erk_app_run`'ın
+      penceresi de pompalanamaz: süreçte tek olay döngüsü var.
+    - Ekransız bir uygulama pompalanamaz: `erk_app_run` gibi
+      `ERK_ERR_PLATFORM`.
+    - Callback içinden çağrılamaz (`ERK_ERR_REENTRANT`).
+    - Windows'ta pencere fareyle boyutlanırken platformun kendi döngüsü
+      çalışır ve çağrı bırakılana kadar dönmez.
+  - **Kapatmak:** `erk_app_close(app)` pencereyi o turun sonunda kapatır.
+    `erk_app_run` döner; pompa `running` 0 verir. Callback içinden de
+    çağrılabilir (bir "Çık" düğmesi, Python'da Ctrl+C). Ekransız
+    uygulamada hiçbir şey yapmaz.
 - **Host'un döngüsü** (M3 sonrası, burada tanımlanır): host kendi döngüsünü
   çalıştırır. Kendi penceresini raw-window-handle ile verir, girdiyi
   `erk_app_input` ile iletir ve her turda `erk_app_tick(app, now_ns)` çağırır.
@@ -621,6 +645,10 @@ gerekçeli bir daraltma:
   okuyucunun odak isteği): odak alabilen eleman alır ve gösterir, başka
   düğüm odağı yerinde bırakır; blur ve focus olayları dönmeden
   aboneliklere gider, bu yüzden bir aboneliğin içinden çağrılamaz.
+- **v0.21 (M6.0):** `erk_app_pump` ve `erk_app_close` (§7). Kendi olay
+  döngüsü olan host'lar (Node.js, Bun, Python) Erk'in penceresini
+  döngülerinin bir turunda sürer; host pencereyi kapatabilir. Ekleme;
+  sürüm, M6'nın bağlamaları yüklenirken tam eşitlik aradığı için artıyor.
 - **Kütüphanenin adı:** workspace'te `erk` crate'i ve `erk` ikilisi olduğu
   için (Windows'ta aynı adlı `.pdb` birbirini ezer) derleme çıktısı
   `erk_ffi.dll`/`liberk_ffi.so`/`liberk_ffi.dylib`; dağıtılan kütüphanenin

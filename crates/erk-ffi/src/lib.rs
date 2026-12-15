@@ -36,6 +36,7 @@ use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::ThreadId;
+use std::time::Duration;
 
 use erk::{
     AccessNode, AccessRole, App, AppHandle, Config, Context, Event, EventKind, Input, Key,
@@ -47,7 +48,7 @@ use erk::{
 
 /// The ABI's version: `(major << 16) | minor`. Within a major version
 /// functions, constants and trailing structure fields are only added.
-pub const ERK_ABI_VERSION: u32 = 20;
+pub const ERK_ABI_VERSION: u32 = 21;
 
 /// What a call did: `ERK_OK`, or why it failed.
 pub type ErkStatus = i32;
@@ -1024,6 +1025,39 @@ pub extern "C" fn erk_app_destroy(app: *mut ErkApp) -> ErkStatus {
 pub extern "C" fn erk_app_run(app: *mut ErkApp) -> ErkStatus {
     guard(app, Calls::Loop, |app| {
         app.app().run().map_err(|_| ERK_ERR_PLATFORM)
+    })
+}
+
+/// A turn of Erk's window from the host's own event loop (§7), for hosts
+/// that cannot give their thread to `erk_app_run`. The first turn opens
+/// the window. With nothing to do it waits until something comes, at most
+/// `timeout_ns` (0: not at all; `UINT64_MAX`: no limit) and no later than
+/// the page's next turn. `*running` is 1 while the window is open; once it
+/// has closed every turn gives 0 without waiting. `ERK_ERR_PLATFORM` as
+/// `erk_app_run`, also for a headless app and for a window `erk_app_run`
+/// ran. ABI 21.
+#[allow(unsafe_code)] // SAFETY: an exported symbol; the guard checks the app pointer.
+#[unsafe(no_mangle)]
+pub extern "C" fn erk_app_pump(app: *mut ErkApp, timeout_ns: u64, running: *mut u32) -> ErkStatus {
+    guard(app, Calls::Loop, |app| {
+        if running.is_null() {
+            return Err(ERK_ERR_INVALID_ARGUMENT);
+        }
+        let timeout = (timeout_ns != u64::MAX).then(|| Duration::from_nanos(timeout_ns));
+        let open = app.app().pump(timeout).map_err(|_| ERK_ERR_PLATFORM)?;
+        put(running, u32::from(open))
+    })
+}
+
+/// Close the window at the end of this turn (§7): `erk_app_run` returns,
+/// `erk_app_pump` gives `*running` 0. From inside a callback too. A
+/// headless app has no window: nothing happens. ABI 21.
+#[allow(unsafe_code)] // SAFETY: an exported symbol; the guard checks the app pointer.
+#[unsafe(no_mangle)]
+pub extern "C" fn erk_app_close(app: *mut ErkApp) -> ErkStatus {
+    guard(app, Calls::Document, |app| {
+        app.cx().close();
+        Ok(())
     })
 }
 

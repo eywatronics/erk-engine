@@ -2,9 +2,12 @@
  * subscribes to clicks on it and clicks it; the callback changes the page.
  * CI builds and runs it on every platform, under AddressSanitizer on Linux
  * (p1-contract §11): it also checks that Erk copies the strings it is given,
- * fills buffers whole or not at all, and calls each destroy exactly once. */
+ * fills buffers whole or not at all, and calls each destroy exactly once.
+ * Where there is a display and ERK_WINDOW_TESTS is set (CI: Linux under
+ * Xvfb) it also drives a window from its own loop, a turn at a time. */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "erk.h"
@@ -51,8 +54,54 @@ static void on_destroy(void *user_data) {
   counter->destroyed++;
 }
 
+/* A window driven from this program's loop (p1-contract §7): the first
+ * turn opens it, turns go on until its first frame is painted, and the
+ * program closes it. */
+static void pumped_window(void) {
+  ErkConfig config;
+  memset(&config, 0, sizeof config);
+  config.struct_size = sizeof config;
+  config.width = 200;
+  config.height = 100;
+  config.title = str("hello.c");
+  config.flags = ERK_APP_EMBEDDED_FONTS | ERK_APP_CPU;
+  ErkApp *app = NULL;
+  CHECK(erk_app_create(&config, &app) == ERK_OK);
+  if (app == NULL) {
+    return;
+  }
+  CHECK(erk_load_html(app, str("<p>pencere</p>")) == ERK_OK);
+
+  /* At most 10 ms a turn, 10 s in all. */
+  const uint64_t turn = 10000000u;
+  uint32_t running = 0;
+  int painted = 0;
+  ErkFrameTimings timings;
+  for (int turns = 0; turns < 1000 && !painted; turns++) {
+    CHECK(erk_app_pump(app, turn, &running) == ERK_OK);
+    CHECK(running == 1);
+    memset(&timings, 0, sizeof timings);
+    timings.struct_size = sizeof timings;
+    painted = erk_last_frame_timings(app, &timings) == ERK_OK;
+  }
+  CHECK(painted);
+
+  /* Closed by the program: the window goes at the end of the turn, and
+   * every turn after says so without waiting. */
+  CHECK(erk_app_close(app) == ERK_OK);
+  for (int turns = 0; turns < 1000 && running; turns++) {
+    CHECK(erk_app_pump(app, turn, &running) == ERK_OK);
+  }
+  CHECK(running == 0);
+  CHECK(erk_app_pump(app, UINT64_MAX, &running) == ERK_OK);
+  CHECK(running == 0);
+  /* The process's one event loop was the pump's. */
+  CHECK(erk_app_run(app) == ERK_ERR_PLATFORM);
+  CHECK(erk_app_destroy(app) == ERK_OK);
+}
+
 int main(void) {
-  CHECK(erk_abi_version() == ((0u << 16) | 20u));
+  CHECK(erk_abi_version() == ((0u << 16) | 21u));
 
   ErkConfig config;
   memset(&config, 0, sizeof config);
@@ -250,6 +299,10 @@ int main(void) {
 
   CHECK(erk_app_destroy(app) == ERK_OK);
   CHECK(counter.destroyed == 1);
+
+  if (getenv("ERK_WINDOW_TESTS") != NULL) {
+    pumped_window();
+  }
 
   if (failures != 0) {
     fprintf(stderr, "%d checks failed\n", failures);

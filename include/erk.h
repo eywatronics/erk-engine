@@ -11,7 +11,7 @@
  The ABI's version: `(major << 16) | minor`. Within a major version
  functions, constants and trailing structure fields are only added.
  */
-#define ERK_ABI_VERSION 20
+#define ERK_ABI_VERSION 21
 
 #define ERK_RESOURCE_IMAGE 1
 
@@ -740,6 +740,25 @@ ErkStatus erk_app_destroy(ErkApp *app);
  Erk's event loop: open the window and run until it closes.
  */
 ErkStatus erk_app_run(ErkApp *app);
+
+/*
+ A turn of Erk's window from the host's own event loop (§7), for hosts
+ that cannot give their thread to `erk_app_run`. The first turn opens
+ the window. With nothing to do it waits until something comes, at most
+ `timeout_ns` (0: not at all; `UINT64_MAX`: no limit) and no later than
+ the page's next turn. `*running` is 1 while the window is open; once it
+ has closed every turn gives 0 without waiting. `ERK_ERR_PLATFORM` as
+ `erk_app_run`, also for a headless app and for a window `erk_app_run`
+ ran. ABI 21.
+ */
+ErkStatus erk_app_pump(ErkApp *app, uint64_t timeout_ns, uint32_t *running);
+
+/*
+ Close the window at the end of this turn (§7): `erk_app_run` returns,
+ `erk_app_pump` gives `*running` 0. From inside a callback too. A
+ headless app has no window: nothing happens. ABI 21.
+ */
+ErkStatus erk_app_close(ErkApp *app);
 
 /*
  Run `fn(user_data, app)` on the app's UI thread before its next frame;

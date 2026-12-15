@@ -39,3 +39,10 @@ serde_json = "1"
 
 [lints]
 workspace = true
+
+# A window from the host's own loop (M6.0): the platform wants the event
+# loop on the main thread, and a process gets one, so the test is a program
+# of its own rather than the harness's threads.
+[[test]]
+name = "window"
+harness = false
