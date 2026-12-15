@@ -30,7 +30,7 @@ yapılır; etmiyorsa ilgili taşın planına açık soru olarak yazılır.
 | **M2** | Etkileşim temeli | Bitti ([m2-interaction.md](m2-interaction.md)) |
 | **M3** | Kütüphane (Rust API, C-ABI) | Bitti ([m3-library.md](m3-library.md)) |
 | **M4** | Etkileşimli DOM | Bitti ([m4-interactive-dom.md](m4-interactive-dom.md)) |
-| **M5** | Artımlı render ve formlar | Sürüyor ([m5-incremental-forms.md](m5-incremental-forms.md)) |
+| **M5** | Artımlı render ve formlar | Bitti ([m5-incremental-forms.md](m5-incremental-forms.md)) |
 | **M6** | Bağlamalar: Python, Go, JavaScript/TypeScript (Node.js, Bun) | Yeni |
 | **M7** | Geliştirici araçları | Yeni |
 | **M8** | Ürünleşme | Yeni |
@@ -396,7 +396,7 @@ formlardan sonraya alınması) planın kararlarında, gerekçesiyle:
 | M5.11 | Erişilebilirlik (AccessKit) | Bitti: DOM'dan erişilebilirlik ağacı (rol, ad, değer, durum; `role`, `aria-*`, `<label>`), pencere platforma veriyor, host'un kendi penceresi C-ABI'den okuyor |
 | M5.12 | Temel geçişler | Bitti: `color`, `background-color`, `opacity`, `transform` geçişleri, zaman host'un saatinden; altın görüntüler belirli zamanlarda, fuzz geçişin ortasında |
 | M5.13 | Bellek: önce ölçüm (aşama aşama döküm, B16), sonra diyet; bütçe CI'da | Bitti (2026-12-09, proje sahibinin kararı: seviye yeterli): kartlı sayfa CPU'da 472 → 90 MB, GPU'da 793 → 177 MB; B16'nın yığını 437 → 57 MB ve bütçesi CI'da. Electron'un yarısı çıtası CPU yolunda tutuyor (%22, %45), GPU yolunda tutmuyor (%85, %79): açık soru |
-| M5.14 | Kabul | Yeni |
+| M5.14 | Kabul | Bitti (2026-12-15): alana yazmak (B20) p95 7,18 ms, hedef 16,7; bir tuşun işinin sayfayla büyümediği CI'da; B1–B11 tabana karşı aynı oturumda (B9: 41 kat); IME ve ekran okuyucu elle denendi |
 
 **Kabul:** 10 bin düğümlü bir belgede bir metin alanına yazarken p95 kare süresi
 hedefi (sayı bu taşın planında, M2 tabanına göre) tutuyor. p2-incremental §4'ün

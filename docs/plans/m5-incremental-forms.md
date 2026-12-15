@@ -680,20 +680,20 @@ kendi PR'ı, her biri B16 ve Electron karşılaştırmasıyla.
 
 ### M5.14: Kabul
 
-- [ ] 10 bin düğümlü belgede metin alanına yazarken p95 hedefi tutuyor;
+- [x] 10 bin düğümlü belgede metin alanına yazarken p95 hedefi tutuyor;
   B1–B11 tabana karşı yayımlı; bellek hedefleri tutuyor; `roadmap.md`'de
   M5 "Bitti". Bellek: M5.13'ün kapanışındaki seviye proje sahibinin
   kararıyla yeterli (2026-12-09); bütçesi CI'da (B16).
 
 ### M5 kabulü
 
-- [ ] 10 bin düğümlü bir belgede bir metin alanına yazarken p95 kare süresi
+- [x] 10 bin düğümlü bir belgede bir metin alanına yazarken p95 kare süresi
   hedefi tutuyor (test ve ölçüm).
 - [x] B1–B11 ölçümleri tabana karşı yayımlı (M5.14 notları, on altıncı PR).
-- [ ] Kısmi kare ile tam kare piksel piksel aynı (altın test).
-- [ ] Bellek hedefleri tutuyor ve bütçesi CI'da (M5.13).
-- [ ] Türkçe ve CJK IME girişi çalışıyor (test; gerçek IME ile elle).
-- [ ] Bir ekran okuyucu form etiketlerini okuyor (ağaç testi; ekran
+- [x] Kısmi kare ile tam kare piksel piksel aynı (altın test).
+- [x] Bellek hedefleri tutuyor ve bütçesi CI'da (M5.13).
+- [x] Türkçe ve CJK IME girişi çalışıyor (test; gerçek IME ile elle).
+- [x] Bir ekran okuyucu form etiketlerini okuyor (ağaç testi; ekran
   okuyucuyla elle).
 
 ---
@@ -2141,3 +2141,42 @@ B1–B13, taban (`dc72296`) ve bugün (`e387f64`), altı turun medyanı; sürele
 | B13 | 10 bin elemanda satır içi renk | (dış öneri) | 502,9 / 648,3 | 12,68 / 15,30 | 42× | yerleşen 10003 → 0, şekillenen 8000 → 0 |
 
 Tabanı olmayanlar, bugün (aynı turlar): B2b (bir metin bir karede 100 kez) 13,96 / 17,20; B15 (kartlı sayfada kaydırma) 9,22 / 12,39; B17 (alanın imleci) 3,92 / 4,89; B18 (100 satırın geçişi) 17,19 / 22,73; B20 (alana yazmak) 5,61 / 7,18. Sayfanın açılması (B14) 1041 ms ve genişlik değişikliği (B19) 1078 ms medyan: bir tuşun karesi değiller; B19'un hedefi olmadığı genişlik değişikliği notunda yazılı.
+
+### M5 kabulü (2026-12-15)
+
+- **10 bin düğümlü belgede metin alanına yazarken p95 hedefi tutuyor (test
+  ve ölçüm):** ölçüm B20, alana bir harf: p95 7,18 ms, hedef 16,7 ms (altı
+  tur, yüklü makine; en sakin turda 4,7 ms; on altıncı PR). Test
+  `a_key_typed_into_a_field_does_work_that_does_not_grow_with_the_page`
+  (on beşinci PR): bir tuşun işi aşama aşama sayılıyor ve 100 ile 400
+  satırda aynı; CI'da, dokuz mutasyonla denenmiş.
+- **B1–B11 tabana karşı yayımlı:** M5.14 notları, on altıncı PR. Taban
+  `dc72296`'dan yeniden derlenip aynı oturumda koşuldu; B9 (B1'in oranı)
+  p95'te 41 kat.
+- **Kısmi kare ile tam kare piksel piksel aynı:**
+  `a_frame_painted_again_only_where_it_changed_is_the_whole_frame` ve
+  `every_field_an_item_paints_with_is_in_its_digest` (M5.6), kural
+  tablosunda muhafız.
+- **Bellek hedefleri tutuyor ve bütçesi CI'da:** M5.13'ün kapanışı (proje
+  sahibinin kararı, 2026-12-09); B16'nın yığını CI `size` job'ında
+  (`check-memory-budget.sh`).
+- **Türkçe ve CJK IME girişi çalışıyor:** testler:
+  `an_input_method_composes_at_the_caret_and_commits_into_the_value`
+  (か, 仮名), `an_input_methods_events_reach_the_page_as_composition_and_text`
+  (winit'in IME olayları), `an_input_methods_composition_and_text_come_from_c`
+  (C-ABI), Türkçe tuşlar
+  `typing_in_a_focused_field_edits_its_value_at_the_caret` (ç) ve B20'nin
+  `yazı ğüşiöç`'ü. Elle: proje sahibi `examples/forms.html`'nin yorumundaki
+  adımlarla (Türkçe klavye, CJK IME) denedi: çalışıyor (2026-12-15).
+- **Bir ekran okuyucu form etiketlerini okuyor:** testler:
+  `the_access_tree_names_controls_by_their_labels_and_roles`,
+  `the_access_tree_takes_names_from_references_titles_and_known_roles`,
+  `a_host_reads_the_access_tree_node_by_node` (C-ABI). Elle
+  (`examples/forms.html`): proje sahibi sayfanın yorumundaki adımlarla
+  ekran okuyucuyla denedi: etiketler okunuyor (2026-12-15).
+- **Açık kalanlar (M5'in sonrası):** host'un 10 bin elemanlık sayfadaki tek
+  değişikliği (B1, B5, B13) yüklü turlarda p95'te 15–19 ms: metin düğümü
+  değişince stil ağacı geziyor, bant alanlar dışında baştan listeleniyor;
+  erişilebilirlik ağacı her karede baştan alınıyor (B8, 10–25 ms); boş
+  alana yazılan ilk harf bandı listeliyor; GPU yolunda Electron'un yarısı
+  çıtası (M5.13'ün açık sorusu).
