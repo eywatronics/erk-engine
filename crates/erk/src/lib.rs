@@ -290,6 +290,10 @@ pub struct App {
     /// How many frames were prepared: a window's screen reader is told
     /// again only after one.
     pub(crate) prepared: u64,
+    /// The window and its event loop, between turns of the host's loop
+    /// ([`App::pump`]). After `output`: the raster stops before the window
+    /// goes.
+    pumped: Option<Box<window::Pumped>>,
     /// Not `Send`, not `Sync`: the UI thread's alone.
     _ui_thread: PhantomData<*const ()>,
 }
@@ -365,6 +369,7 @@ impl App {
             timings: None,
             frames: 0,
             prepared: 0,
+            pumped: None,
             _ui_thread: PhantomData,
         }
     }
@@ -379,7 +384,36 @@ impl App {
                 "only an app made with App::new runs a window".to_owned(),
             ));
         }
+        if self.pumped.is_some() {
+            return Err(RunError(
+                "the window is driven by App::pump: the process has one event loop".to_owned(),
+            ));
+        }
         window::run(self)
+    }
+
+    /// A turn of the window from the host's own event loop (p1-contract
+    /// §7), for hosts that cannot give their thread to [`App::run`]: Node.js
+    /// and Bun, whose timers and I/O would stop, or Python, whose signals
+    /// would wait. The first turn opens the window. Each handles what came
+    /// in (input, posted work, the raster's frames) and prepares a frame if
+    /// something that shows changed; with nothing to do it waits until
+    /// something comes, at most `timeout` (`None`: no limit) and no later
+    /// than the page's next turn (the caret's blink).
+    ///
+    /// Whether the window is still open: once closed ([`Context::close`],
+    /// or by the user) every later turn says so without waiting. A panic in
+    /// a callback closes the window and comes out of here. Not for an app
+    /// made with [`App::headless`], nor for one whose window [`App::run`]
+    /// ran: the process has one event loop. On Windows a turn lasts while
+    /// the user drags the window's edge, the platform's own loop running.
+    pub fn pump(&mut self, timeout: Option<Duration>) -> Result<bool, RunError> {
+        if matches!(self.output, Output::Headless { .. }) {
+            return Err(RunError(
+                "only an app made with App::new has a window to pump".to_owned(),
+            ));
+        }
+        window::pump(self, timeout)
     }
 
     /// Answer the document's resource requests (p1-contract §6): `provide`

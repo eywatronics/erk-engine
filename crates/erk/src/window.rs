@@ -20,6 +20,7 @@ use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WinitKey, NamedKey};
+use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
 use winit::window::{CursorIcon, Window, WindowId};
 
 use crate::{
@@ -45,6 +46,72 @@ impl From<accesskit_winit::Event> for UserEvent {
 
 /// Run `app`'s window until it closes.
 pub(crate) fn run(app: &mut App) -> Result<(), RunError> {
+    let (event_loop, mut session) = open(app)?;
+    let mut host = Host {
+        app,
+        s: &mut session,
+    };
+    let result = event_loop.run_app(&mut host);
+    let panic = host.s.panic.take();
+    // The raster stops with the window.
+    host.app.output = Output::Window(None);
+    if let Some(panic) = panic {
+        resume_unwind(panic);
+    }
+    result.map_err(|error| RunError(error.to_string()))
+}
+
+/// A window driven a turn at a time from the host's loop (`App::pump`):
+/// what lasts from one turn to the next. The session before the loop, so
+/// the window goes before the loop it belongs to.
+pub(crate) struct Pumped {
+    session: Session,
+    event_loop: EventLoop<UserEvent>,
+    /// The window closed: every later turn says so and does nothing.
+    closed: bool,
+}
+
+/// A turn of `app`'s window; the first opens it. Whether it is still open.
+pub(crate) fn pump(app: &mut App, timeout: Option<Duration>) -> Result<bool, RunError> {
+    let mut pumped = match app.pumped.take() {
+        Some(pumped) => pumped,
+        None => {
+            let (event_loop, session) = open(app)?;
+            Box::new(Pumped {
+                session,
+                event_loop,
+                closed: false,
+            })
+        }
+    };
+    if !pumped.closed {
+        let Pumped {
+            session,
+            event_loop,
+            closed,
+        } = &mut *pumped;
+        let mut host = Host { app, s: session };
+        let status = event_loop.pump_app_events(timeout, &mut host);
+        if let PumpStatus::Exit(_) = status {
+            *closed = true;
+            // The raster stops, and the window closes with it.
+            host.app.output = Output::Window(None);
+            host.s.frame = None;
+            host.s.window = None;
+        }
+    }
+    let (open, panic) = (!pumped.closed, pumped.session.panic.take());
+    app.pumped = Some(pumped);
+    if let Some(panic) = panic {
+        resume_unwind(panic);
+    }
+    Ok(open)
+}
+
+/// The process's event loop for `app`'s window, and the window's session
+/// before it opens: the system's clipboard, and messages from other threads
+/// waking the loop.
+fn open(app: &mut App) -> Result<(EventLoop<UserEvent>, Session), RunError> {
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
         .map_err(|error| RunError(error.to_string()))?;
@@ -59,8 +126,7 @@ pub(crate) fn run(app: &mut App) -> Result<(), RunError> {
     app.cx.wake_with(move || {
         let _ = waker.send_event(UserEvent::Wake);
     });
-    let mut host = Host {
-        app,
+    let session = Session {
         proxy,
         window: None,
         frame: None,
@@ -74,14 +140,7 @@ pub(crate) fn run(app: &mut App) -> Result<(), RunError> {
         access: None,
         panic: None,
     };
-    let result = event_loop.run_app(&mut host);
-    let panic = host.panic.take();
-    // The raster stops with the window.
-    host.app.output = Output::Window(None);
-    if let Some(panic) = panic {
-        resume_unwind(panic);
-    }
-    result.map_err(|error| RunError(error.to_string()))
+    Ok((event_loop, session))
 }
 
 /// The clipboard a window copies to and pastes from: the host's if it set
@@ -150,8 +209,16 @@ struct WindowState {
     surface: Option<Surface<Arc<Window>, Arc<Window>>>,
 }
 
+/// The event loop's handler for a run of it, or a turn: the app, and the
+/// window's session.
 struct Host<'a> {
     app: &'a mut App,
+    s: &'a mut Session,
+}
+
+/// What the window keeps from one event to the next, and, when the host
+/// pumps it, from one turn to the next.
+struct Session {
     proxy: EventLoopProxy<UserEvent>,
     window: Option<WindowState>,
     /// A CPU frame not yet in the window's buffer. Once there it goes: the
@@ -185,11 +252,11 @@ impl Host<'_> {
     /// `run` (p1-contract §8), instead of unwinding through the platform's
     /// event loop.
     fn guarded(&mut self, event_loop: &ActiveEventLoop, work: impl FnOnce(&mut App)) {
-        if self.panic.is_some() {
+        if self.s.panic.is_some() {
             return;
         }
         if let Err(panic) = catch_unwind(AssertUnwindSafe(|| work(self.app))) {
-            self.panic = Some(panic);
+            self.s.panic = Some(panic);
             event_loop.exit();
         }
     }
@@ -201,10 +268,10 @@ impl Host<'_> {
     fn pointer(&mut self, event_loop: &ActiveEventLoop, kind: PointerKind, button: PointerButton) {
         let input = Input::Pointer(PointerInput {
             kind,
-            x: self.pointer.0,
-            y: self.pointer.1,
+            x: self.s.pointer.0,
+            y: self.s.pointer.1,
             button,
-            modifiers: self.modifiers,
+            modifiers: self.s.modifiers,
         });
         self.input(event_loop, input);
     }
@@ -221,17 +288,18 @@ impl Host<'_> {
     }
 
     fn scale(&self) -> f64 {
-        self.window
+        self.s
+            .window
             .as_ref()
             .map_or(1.0, |state| state.window.scale_factor())
     }
 
     fn redraw(&mut self) {
         // Only frames the CPU painted are this window's to show.
-        if self.frame.is_none() && self.shown.is_none() {
+        if self.s.frame.is_none() && self.s.shown.is_none() {
             return;
         }
-        let Some(state) = &mut self.window else {
+        let Some(state) = &mut self.s.window else {
             return;
         };
         if state.surface.is_none() {
@@ -262,20 +330,20 @@ impl Host<'_> {
             return;
         };
         let now = (size.width, size.height);
-        match redraw_plan(self.frame.is_some(), self.shown, now, buffer.age()) {
+        match redraw_plan(self.s.frame.is_some(), self.s.shown, now, buffer.age()) {
             Redraw::Show => {
                 let _ = buffer.present();
             }
             Redraw::Blit => {
-                let frame = self.frame.take().expect("a frame arrived");
+                let frame = self.s.frame.take().expect("a frame arrived");
                 let (width, height) = (size.width as usize, size.height as usize);
                 // White until the raster has caught up with the window's size.
                 buffer.fill(0x00ff_ffff);
                 blit(&frame, &mut buffer, width, height);
                 if buffer.present().is_ok() {
-                    self.shown = Some(now);
+                    self.s.shown = Some(now);
                 } else {
-                    self.frame = Some(frame);
+                    self.s.frame = Some(frame);
                 }
             }
             Redraw::Ask => {
@@ -290,7 +358,7 @@ impl Host<'_> {
     /// listening, a click on a node, or nothing more once it has gone.
     fn access_event(&mut self, event: accesskit_winit::WindowEvent) {
         let scale = self.scale();
-        let Some(state) = &mut self.window else {
+        let Some(state) = &mut self.s.window else {
             return;
         };
         match event {
@@ -298,14 +366,14 @@ impl Host<'_> {
                 let mut sync = crate::access::AccessSync::default();
                 let update = sync.full(self.app.cx.engine.access_tree(), scale, self.app.prepared);
                 state.access.update_if_active(|| update);
-                self.access = Some(sync);
+                self.s.access = Some(sync);
             }
             accesskit_winit::WindowEvent::ActionRequested(request) => {
-                if let Some(sync) = &self.access {
+                if let Some(sync) = &self.s.access {
                     sync.act(self.app, request.action, request.target_node.0);
                 }
             }
-            accesskit_winit::WindowEvent::AccessibilityDeactivated => self.access = None,
+            accesskit_winit::WindowEvent::AccessibilityDeactivated => self.s.access = None,
         }
     }
 
@@ -314,7 +382,7 @@ impl Host<'_> {
     /// kept the scale, has nothing new to tell.
     fn tell_screen_reader(&mut self) {
         let (scale, frame) = (self.scale(), self.app.prepared);
-        let (Some(sync), Some(state)) = (&mut self.access, &mut self.window) else {
+        let (Some(sync), Some(state)) = (&mut self.s.access, &mut self.s.window) else {
             return;
         };
         if !sync.behind(frame, scale) {
@@ -328,11 +396,11 @@ impl Host<'_> {
     /// Show the cursor the page asks for, when it changes.
     fn show_cursor(&mut self) {
         let now = self.app.cx.engine.cursor();
-        if self.cursor == Some(now) {
+        if self.s.cursor == Some(now) {
             return;
         }
-        self.cursor = Some(now);
-        if let Some(state) = &self.window {
+        self.s.cursor = Some(now);
+        if let Some(state) = &self.s.window {
             match icon(now) {
                 Some(icon) => {
                     state.window.set_cursor(icon);
@@ -348,18 +416,18 @@ impl Host<'_> {
     fn show_caret(&mut self) {
         // The input method works only where it may compose.
         let ime = self.app.cx.engine.takes_composition();
-        if ime != self.ime {
-            self.ime = ime;
-            if let Some(state) = &self.window {
+        if ime != self.s.ime {
+            self.s.ime = ime;
+            if let Some(state) = &self.s.window {
                 state.window.set_ime_allowed(ime);
             }
         }
         let now = self.app.caret_rect();
-        if self.caret == now {
+        if self.s.caret == now {
             return;
         }
-        self.caret = now;
-        if let (Some(state), Some(rect)) = (&self.window, now) {
+        self.s.caret = now;
+        if let (Some(state), Some(rect)) = (&self.s.window, now) {
             let (position, size) = ime_area(rect);
             state.window.set_ime_cursor_area(position, size);
         }
@@ -395,7 +463,7 @@ fn ime_area(rect: CaretRect) -> (LogicalPosition<f64>, LogicalSize<f64>) {
 
 impl ApplicationHandler<UserEvent> for Host<'_> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
+        if self.s.window.is_some() {
             return;
         }
         let config = &self.app.config;
@@ -413,7 +481,7 @@ impl ApplicationHandler<UserEvent> for Host<'_> {
                 return;
             }
         };
-        let proxy = self.proxy.clone();
+        let proxy = self.s.proxy.clone();
         let sink = move |painted| {
             let _ = proxy.send_event(UserEvent::Painted(painted));
         };
@@ -431,10 +499,10 @@ impl ApplicationHandler<UserEvent> for Host<'_> {
         let access = accesskit_winit::Adapter::with_event_loop_proxy(
             event_loop,
             &window,
-            self.proxy.clone(),
+            self.s.proxy.clone(),
         );
         window.set_visible(true);
-        self.window = Some(WindowState {
+        self.s.window = Some(WindowState {
             window,
             access,
             surface: None,
@@ -442,13 +510,13 @@ impl ApplicationHandler<UserEvent> for Host<'_> {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
-        if let Some(state) = &mut self.window {
+        if let Some(state) = &mut self.s.window {
             state.access.process_event(&state.window, &event);
         }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                if let Some(window) = self.window.as_ref().map(|state| state.window.clone()) {
+                if let Some(window) = self.s.window.as_ref().map(|state| state.window.clone()) {
                     self.fit(&window);
                     window.request_redraw();
                 }
@@ -457,12 +525,12 @@ impl ApplicationHandler<UserEvent> for Host<'_> {
             WindowEvent::CursorMoved { position, .. } => {
                 // The engine works in CSS pixels.
                 let scale = self.scale();
-                self.pointer = ((position.x / scale) as f32, (position.y / scale) as f32);
+                self.s.pointer = ((position.x / scale) as f32, (position.y / scale) as f32);
                 self.pointer(event_loop, PointerKind::Move, PointerButton::None);
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let (dx, dy) = wheel_delta(delta, self.scale(), self.modifiers.shift);
-                let (x, y) = self.pointer;
+                let (dx, dy) = wheel_delta(delta, self.scale(), self.s.modifiers.shift);
+                let (x, y) = self.s.pointer;
                 self.input(event_loop, Input::Wheel { dx, dy, x, y });
             }
             WindowEvent::CursorLeft { .. } => {
@@ -494,7 +562,7 @@ impl ApplicationHandler<UserEvent> for Host<'_> {
                         ElementState::Pressed => KeyState::Down,
                         ElementState::Released => KeyState::Up,
                     },
-                    modifiers: self.modifiers,
+                    modifiers: self.s.modifiers,
                 });
                 self.input(event_loop, input);
             }
@@ -505,7 +573,7 @@ impl ApplicationHandler<UserEvent> for Host<'_> {
             }
             WindowEvent::ModifiersChanged(modifiers) => {
                 let state = modifiers.state();
-                self.modifiers = Modifiers {
+                self.s.modifiers = Modifiers {
                     shift: state.shift_key(),
                     control: state.control_key(),
                     alt: state.alt_key(),
@@ -520,8 +588,8 @@ impl ApplicationHandler<UserEvent> for Host<'_> {
         match event {
             UserEvent::Painted(Painted::Frame(frame)) => {
                 self.app.painted();
-                self.frame = Some(frame);
-                if let Some(state) = &self.window {
+                self.s.frame = Some(frame);
+                if let Some(state) = &self.s.window {
                     state.window.request_redraw();
                 }
             }
@@ -531,9 +599,9 @@ impl ApplicationHandler<UserEvent> for Host<'_> {
                     .log(LogLevel::Info, &format!("drawing on the GPU: {adapter}"));
                 // The raster draws into the window from now on: a CPU frame
                 // kept from before would be blitted over it.
-                self.frame = None;
-                self.shown = None;
-                if let Some(state) = &mut self.window {
+                self.s.frame = None;
+                self.s.shown = None;
+                if let Some(state) = &mut self.s.window {
                     state.surface = None;
                 }
             }
@@ -549,14 +617,18 @@ impl ApplicationHandler<UserEvent> for Host<'_> {
 
     /// Everything that came in is handled: a turn of the app.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        let now = u64::try_from(self.started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        let now = u64::try_from(self.s.started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         self.guarded(event_loop, |app| app.tick(now));
+        // The host asked for the window to close, in a callback or before.
+        if self.app.cx.closing() {
+            event_loop.exit();
+        }
         self.show_cursor();
         self.show_caret();
         self.tell_screen_reader();
         // Wake for what moves by itself (the caret's blink), else for input.
         event_loop.set_control_flow(match self.app.next_tick() {
-            Some(at) => ControlFlow::WaitUntil(self.started + Duration::from_nanos(at)),
+            Some(at) => ControlFlow::WaitUntil(self.s.started + Duration::from_nanos(at)),
             None => ControlFlow::Wait,
         });
     }

@@ -56,8 +56,36 @@ fn text_of(app: *mut ErkApp, node: ErkNodeId) -> Result<String, ErkStatus> {
 const PAGE: &str = r#"<body style="margin: 0"><button id="b" style="display: block; width: 100px; height: 40px">düğme</button><p id="p">metin</p>"#;
 
 #[test]
-fn the_abi_version_is_0_20() {
-    assert_eq!(erk_abi_version(), 20);
+fn the_abi_version_is_0_21() {
+    assert_eq!(erk_abi_version(), 21);
+}
+
+#[test]
+fn a_windowless_app_is_not_pumped_and_closing_it_does_nothing() {
+    let app = app_with(PAGE);
+    let mut running = 7;
+    // As erk_app_run: no window to open.
+    assert_eq!(erk_app_pump(app, 0, &mut running), ERK_ERR_PLATFORM);
+    assert_eq!(running, 7, "left alone on failure");
+    assert_eq!(
+        erk_app_pump(app, 0, std::ptr::null_mut()),
+        ERK_ERR_INVALID_ARGUMENT
+    );
+    assert_eq!(
+        erk_app_pump(std::ptr::null_mut(), 0, &mut running),
+        ERK_ERR_INVALID_ARGUMENT
+    );
+    assert_eq!(
+        erk_app_close(std::ptr::null_mut()),
+        ERK_ERR_INVALID_ARGUMENT
+    );
+    // Closing a windowless app leaves it working.
+    assert_eq!(erk_app_close(app), ERK_OK);
+    let p = query(app, "#p");
+    assert_eq!(erk_node_set_text(app, p, s("açık")), ERK_OK);
+    assert_eq!(erk_app_tick(app, 1), ERK_OK);
+    assert_eq!(text_of(app, p).unwrap(), "açık");
+    assert_eq!(erk_app_destroy(app), ERK_OK);
 }
 
 #[test]
@@ -862,17 +890,20 @@ fn a_call_from_another_thread_does_nothing() {
     let statuses = std::thread::spawn(move || {
         let app = carried;
         let mut out = ERK_NODE_NONE;
+        let mut running = 0;
         [
             erk_load_html(app.0, s("<p>başka</p>")),
             erk_node_set_text(app.0, p, s("değişti")),
             erk_query(app.0, ERK_NODE_NONE, s("p"), &mut out),
             erk_app_tick(app.0, 1),
+            erk_app_pump(app.0, 0, &mut running),
+            erk_app_close(app.0),
             erk_app_destroy(app.0),
         ]
     })
     .join()
     .unwrap();
-    assert_eq!(statuses, [ERK_ERR_WRONG_THREAD; 5]);
+    assert_eq!(statuses, [ERK_ERR_WRONG_THREAD; 7]);
     assert_eq!(text_of(app, p).unwrap(), "metin");
     assert_eq!(erk_app_destroy(app), ERK_OK);
 }
@@ -884,9 +915,12 @@ static POSTED_DESTROYED: AtomicU32 = AtomicU32::new(0);
 unsafe extern "C" fn posted(user_data: *mut c_void, app: *mut ErkApp) {
     let node = user_data as ErkNodeId;
     assert_eq!(erk_node_set_text(app, node, s("arka plandan")), ERK_OK);
-    // The loop may not run inside a callback.
+    // The loop may not run inside a callback; closing the window may.
     assert_eq!(erk_app_tick(app, 9), ERK_ERR_REENTRANT);
+    let mut running = 0;
+    assert_eq!(erk_app_pump(app, 0, &mut running), ERK_ERR_REENTRANT);
     assert_eq!(erk_app_destroy(app), ERK_ERR_REENTRANT);
+    assert_eq!(erk_app_close(app), ERK_OK);
     POSTED_RAN.fetch_add(1, Ordering::SeqCst);
 }
 

@@ -203,13 +203,22 @@ yalnızca derlemede), TypeScript (Apache-2.0, yalnızca CI'da). Erk'in
 
 ### M6.0: Pompalanan pencere
 
-- [ ] `erk_app_pump` p1-contract §7'de; `erk`'te `App::pump`, C-ABI'de
-  ABI 21. `erk_app_run` aynı; ekransız bir uygulamada pompa
-  `ERK_ERR_INVALID_ARGUMENT`; callback içinden `ERK_ERR_REENTRANT`.
-- [ ] Linux CI'da Xvfb altında pencere açılıyor, pompalanıyor, bir tıklama
-  (pencereye gönderilen gerçek bir girdi olayı) callback'e varıyor,
-  pencere kapanınca `running` 0. Windows'ta aynı test yerelde.
-- [ ] `hello.c` pompayı da çağırıyor (Linux'ta Xvfb ile).
+- [x] `erk_app_pump` ve `erk_app_close` p1-contract §7'de; `erk`'te
+  `App::pump` ve `Context::close`, C-ABI'de ABI 21. `erk_app_run` aynı.
+  Ekransız bir uygulamada pompa `ERK_ERR_PLATFORM` (`erk_app_run` gibi),
+  callback içinden `ERK_ERR_REENTRANT`; kapatmak callback içinden de
+  çağrılabilir.
+- [x] Pencere testi (`crates/erk/tests/window.rs`):
+  - Linux CI'da Xvfb altında, tıklama `xdotool`'un gönderdiği gerçek bir
+    X girdi olayı;
+  - Windows'ta runner'ın masaüstünde, kapatma gönderilen işten.
+
+  Sınadıkları: pencere ilk turda açılıyor; ilk karesi çiziliyor; beklemesi
+  söylenen tur o sürede dönüyor; sınırsız bekleyen tur başka bir iş
+  parçacığının gönderdiği işle uyanıyor; tıklamanın callback'i pencereyi
+  kapatıyor ve `running` 0 oluyor, sonraki turlar beklemeden 0 veriyor;
+  bir callback'teki panik pompadan çıkıyor (ikinci süreçte).
+- [x] `hello.c` pencereyi pompalıyor ve kapatıyor (Linux'ta Xvfb ile).
 
 ### M6.1: Python, düşük seviye
 
@@ -328,3 +337,17 @@ gelir ve bağlama kararlarının (karar 5) dayanağıdır.
 | Yol haritasından sapmalar | Python wheel'leri maturin'le değil, önceden derlenmiş kütüphaneden (karar 2); yol haritasının satırı bu PR'da düzeltildi. Pencereyi pompalamak (M6.0) yol haritasında yoktu; p1-embedded §3.3'ün açık soru 2'sinin cevabı |
 | p1-embedded §3.3'ün açık soruları | 1: Node-API eklentisi (karar 5), M6.4'ün ölçümüyle kesinleşir. 2: pompalanan pencere (karar 6). 3: paket adı ve dağıtım açık soru, M6.2 ve M6.5'te |
 | İnceleme raporları | Planın yazıldığı gün `docs/reviews/`'ta izlenmeyen rapor yoktu |
+
+### M6.0
+
+| Konu | Not |
+|---|---|
+| Kapatma | Plan yalnızca pompayı söylüyordu. Ama pencereyi host'un kapatmasının hiçbir yolu yoktu, yalnızca kullanıcı kapatabiliyordu. Böyle olunca pompanın kapanışta `running` 0 vermesi sınanamazdı; Python'un Ctrl+C'si de (karar 6) pencereyi kapatamazdı. `erk_app_close` (`Context::close`) eklendi: pencere turun sonunda kapanır, `erk_app_run` da döner. Callback içinden de çağrılabilir; ekransız uygulamada bir şey yapmaz |
+| Ekransız pompa | Plan `ERK_ERR_INVALID_ARGUMENT` diyordu; `ERK_ERR_PLATFORM` oldu. `erk_app_run` ekransız uygulamada zaten bunu veriyor; iki giriş aynı cevabı verir |
+| Bir süreç, bir pencere | winit süreçte tek olay döngüsüne izin veriyor ve onu ana iş parçacığında istiyor. Bu yüzden test, test harness'ının iş parçacıklarında değil, kendi ikilisinde (`harness = false`) koşuyor. Panik ikinci bir süreçte: aynı ikili, `--panicking` ile. Pompalanan pencere kapandıktan sonra `run` da reddediliyor; döngü pompanındı |
+| Pencerenin turlar arası durumu | Döngünün işleyicisi uygulamayı ödünç alıyordu. Pencerenin kalıcı durumu ayrı bir yapıya (`Session`) taşındı: `run`'da yığında durur, pompada olay döngüsüyle birlikte uygulamada (`Pumped`). Kapanınca raster durur, pencere bırakılır |
+| Mutasyonlar | Altısı da yakalandı: kapatma yok sayılınca ("still open"); başka iş parçacığından uyandırma silinince (sınırsız tur, 60 sn'lik bekçi); pompa süreyi yok sayınca (`None`); panik yutulunca; `erk_app_close` döngü çağrısı sayılınca (callback içinde `REENTRANT`); `erk_app_pump` belge çağrısı sayılınca. Süre mutasyonu ilk testten sağ çıktı: yeni açılan pencere hâlâ olay aldığı için tek bir 100 ms'lik tur zaten dönüyordu. Test art arda yirmi tura çıkarıldı: son turlara olay gelmiyor ve sınırsız bekleyen tur bekçiye kalıyor |
+| Linux'ta ilk CI koşusu | Pencere testi Xvfb altında pencereyi açamadan düştü: winit X11 penceresinin klavyesi için `libxkbcommon-x11.so`'yu çalışırken yüklüyor ve runner'da yok (masaüstü dağıtımlarında var). CI'ın kurduğu paketlere `libxkbcommon-x11-0` eklendi. Bu, Linux'ta Erk penceresi açan her host'un çalışma zamanı bağımlılığı; M6.2'nin wheel'i ve README'nin Linux gereksinimleri yazar |
+| Linux'ta ikinci CI koşusu | Pencere açıldı, tıklama geldi, test yine düştü: tıklamanın callback'i pencereyi kapatıyor, o tıklamayı işleyen tur zaten "kapandı" diyor. Testin döngüsü ise tıklamanın gelip gelmediğine bakmadan önce "açık" bekliyordu. Hata testteydi; Windows'ta kapatma gönderilen işten geldiği için bu yol yerelde hiç koşmamıştı. Test artık pencere kapanana kadar pompalıyor, sonra Linux'ta kapatanın tıklama olduğunu denetliyor |
+| Windows'ta ilk CI koşusu | Pencere testi geçti. `hello.c` derlenmedi: Windows'un C çalışma zamanı `getenv`'i "güvensiz" diye eskimiş sayıyor ve `-Werror` bunu hataya çeviriyor. Pencereli koşu ortam değişkeniyle değil argümanla seçiliyor (`hello --window`) |
+| AddressSanitizer | `hello.c`'nin pencereli koşusunda sızıntı denetimi kapalı (`detect_leaks=0`): sızıntıları başsız koşu denetliyor. Pencereli koşu platformun X kütüphanelerini yüklüyor; onların çıkıştaki ayırımları Erk'in değil. Bellek hataları yine yakalanıyor |

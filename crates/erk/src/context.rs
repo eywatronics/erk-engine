@@ -113,6 +113,8 @@ pub struct Context {
     inbox: Receiver<Message>,
     /// Messages taken off the inbox, not handled yet.
     queued: VecDeque<Message>,
+    /// Set by [`Context::close`]: the window closes at the end of the turn.
+    closing: bool,
 }
 
 impl Context {
@@ -130,6 +132,7 @@ impl Context {
             },
             inbox,
             queued: VecDeque::new(),
+            closing: false,
         }
     }
 
@@ -670,6 +673,20 @@ impl Context {
     /// event still goes on to the other subscriptions.
     pub fn prevent_default(&mut self) {
         self.prevented = true;
+    }
+
+    /// Close the app's window at the end of this turn (p1-contract §7):
+    /// [`App::run`](crate::App::run) returns, and [`App::pump`](crate::App::pump)
+    /// says the window is no longer open. From a callback too: a "Quit"
+    /// button, or the host's own signal to stop. A windowless app has no
+    /// window, and this does nothing to it.
+    pub fn close(&mut self) {
+        self.closing = true;
+    }
+
+    /// Whether [`Context::close`] was called.
+    pub(crate) fn closing(&self) -> bool {
+        self.closing
     }
 
     /// A handle any thread may use to reach this app.
