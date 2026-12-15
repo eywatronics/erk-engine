@@ -222,14 +222,14 @@ yalnızca derlemede), TypeScript (Apache-2.0, yalnızca CI'da). Erk'in
 
 ### M6.1: Python, düşük seviye
 
-- [ ] `bindings/python`: cffi'nin ABI kipi, `cdef` `erk.h`'den üretiliyor,
+- [x] `bindings/python`: cffi'nin ABI kipi, `cdef` `erk.h`'den üretiliyor,
   paketin kütüphanesi tam yoluyla yükleniyor; ABI sürümü denetimi
   (karar 9); durum kodları hatalara (karar 7); `user_data` ve `destroy`
   ile callback tablosu (karar 8); callback'ten çıkan istisna `tick` ve
   `run` dönünce yeniden atılıyor.
-- [ ] Testler (pytest) `hello.c`'nin sınadıklarını sınıyor; üç işletim
+- [x] Testler (pytest) `hello.c`'nin sınadıklarını sınıyor; üç işletim
   sisteminde CI'da, ekransız.
-- [ ] **Muhafızlar** (proje kurallarının M6 satırı):
+- [x] **Muhafızlar** (proje kurallarının M6 satırı):
   - (a) workspace'te `erk`'e bağımlı olan yalnızca `erk-ffi` ve
     `erk-shell` (`cargo tree --invert`, her hedef ve özellik, normal ve
     derleme bağımlılıkları);
@@ -351,3 +351,20 @@ gelir ve bağlama kararlarının (karar 5) dayanağıdır.
 | Linux'ta ikinci CI koşusu | Pencere açıldı, tıklama geldi, test yine düştü: tıklamanın callback'i pencereyi kapatıyor, o tıklamayı işleyen tur zaten "kapandı" diyor. Testin döngüsü ise tıklamanın gelip gelmediğine bakmadan önce "açık" bekliyordu. Hata testteydi; Windows'ta kapatma gönderilen işten geldiği için bu yol yerelde hiç koşmamıştı. Test artık pencere kapanana kadar pompalıyor, sonra Linux'ta kapatanın tıklama olduğunu denetliyor |
 | Windows'ta ilk CI koşusu | Pencere testi geçti. `hello.c` derlenmedi: Windows'un C çalışma zamanı `getenv`'i "güvensiz" diye eskimiş sayıyor ve `-Werror` bunu hataya çeviriyor. Pencereli koşu ortam değişkeniyle değil argümanla seçiliyor (`hello --window`) |
 | AddressSanitizer | `hello.c`'nin pencereli koşusunda sızıntı denetimi kapalı (`detect_leaks=0`): sızıntıları başsız koşu denetliyor. Pencereli koşu platformun X kütüphanelerini yüklüyor; onların çıkıştaki ayırımları Erk'in değil. Bellek hataları yine yakalanıyor |
+
+### M6.1
+
+| Konu | Not |
+|---|---|
+| `cdef` derleme anında | `erk.h`'yi cffi'ye çalışırken vermek içe aktarmayı 561 ms uzatıyordu (bu makinede, ayrıştırma ve yükleme). cffi'nin out-of-line ABI kipi kullanıldı: `build_ffi.py` başlığı bir kez ayrıştırıp düz bir Python modülü (`erk/_erk_cffi.py`) yazıyor. Derleyici yine gerekmiyor; çalışırken pycparser da gerekmiyor. Başlıktan yalnızca önişlemci satırları ve C++ koruması atılıyor, tamsayı `#define`'lar sabit olarak kalıyor; bilinmeyen bir önişlemci satırı üretimi düşürüyor. Üretilen modül ve kopyalanan başlık depoda değil (`.gitignore`); wheel'de (M6.2) bulunacaklar |
+| Kütüphane tam yoluyla | `ffi.dlopen` paketin kendi dizinindeki kütüphaneyi tam yoluyla açıyor (`LIBRARY`); arama yolundaki başka bir kopya kazanamaz. Göreli yolu Windows'ta açamadı (`error 0x57`) |
+| İstisnanın geri atılması | Plan "`tick` ve `run` dönünce" diyordu. Ekransız uygulamada tıklama `erk_app_input`'un içinde dağıtılıyor; istisnayı sonraki `tick`'e saklamak onu yanlış satırda gösterirdi. İstisna, callback'i çalıştıran Erk çağrısı dönünce atılıyor: `tick`, `pump`, `run`, `input` ve callback çalıştıran öbürleri. Callback'in içindeki iç içe bir çağrıda olursa o çağrıdan atılıyor. Aynı çağrıda birden çok istisna olursa ilki atılıyor, kalanların sayısı istisnaya not olarak ekleniyor (`add_note`); Rust'ın `resume_unwind`'i de ilk paniği sürdürüyor |
+| `ErkStr` değerle | cffi'nin ABI kipi yapıyı değerle geçirmeyi libffi'yle yapıyor: hem çağrılarda hem C'nin çağırdığı callback'lerde (`ErkResourceFn`'in `url`'si, `ErkLogFn`, pano yazma). Bu makinede test edildi, CI üç işletim sisteminde sınıyor. Go'da purego'yu reddettiren sorun (karar 4) cffi'de yok |
+| Kapsam muhafızının yazımı | Muhafız bağlamanın paketinde `lib.erk_ad` yazımını arıyor. İlk sürümde yardımcılar C işlevini adıyla alıyordu (`getattr(lib, "erk_query")`), muhafız bunu göremezdi. Yardımcılar artık işlevin kendisini alıyor; hata iletisindeki ad, yüklemede kurulan bir tablodan geliyor (ABI kipinde cffi işlevlerinin adı yok). `getattr` yazımı da muhafızı düşürüyor (ihlallerden biri) |
+| `cargo tree --invert` | `cargo tree -p erk --invert` hiçbir bağımlı göstermiyor: tersine çevrilecek paket `--invert`'in argümanı. Böyle yazılmış bir muhafız her ihlali geçirirdi. Muhafız `--workspace --invert erk` kullanıyor ve çıktının ilk satırının `erk` olduğunu denetliyor. `fuzz` crate'i `erk`'e bilerek bağımlı (mutasyon yorumlayıcısı) ve workspace'te değil; muhafızın kapsamı workspace |
+| Kasıtlı ihlaller | 25'i de kendi iletisiyle yakalandı. (a) `erk-wpt`'e `erk`: normal, derleme, yalnızca Windows'ta, isteğe bağlı (özellik arkasında), yeniden adlandırılmış; geliştirici bağımlılığı bilerek geçiyor. (b) `Cargo.toml`, başka dizinde küçük harfle `cargo.toml`, `build.rs`, paketin içinde `.rs`, `[tool.maturin]`, `setuptools-rust`, tırnaklı bir proje başlığı, açılı ayraçlı `../` yolu, cgo önsözünde ikinci başlık, boşluklu yönerge, `bindings/`'in hiç olmaması. Cgo önsözündeki `#include`'lar yorum satırında durduğu için ilk desen onları görmüyordu; desen genişletildi. (c) sarılmayan işlev, `getattr` ile sarılan, yalnızca testlerde çağrılan, listede olup sarılan, listede olup başlıkta olmayan, gerekçesiz satır, başlıkta olmayan bir çağrı, listenin hiç olmaması. Her ihlal geri alınınca üç muhafız temiz |
+| Mutasyonlar | 26'sı da yakalandı: başlığın ya da kütüphanenin ABI'si denetlenmeyince; saklanan istisna hiç atılmayınca ya da hiç saklanmayınca; `destroy` girdiyi tablodan çıkarmayınca; başarısız aboneliğin anahtarı kalınca; gönderilen iş `destroy`'suz gidince; metin ve `query_all` tamponu büyütülmeyince; metnin uzunluğu bayt yerine karakterle verilince; olayın `target`'ı ile `current_target`'ı yer değiştirince; uygulamanın yapılandırma callback'leri onunla gitmeyince (bu mutasyon için kaynak testine tablo denetimi eklendi); `failed_at` söylenmeyince; `checked` tamsayı dönünce; eski düğüm düz `ErkError` olunca; iletide durumun adı olmayınca; pano okuma ya da yazma yok sayılınca; kaynağın URL'si ya da log iletisi geçmeyince; sabitler dışa açılmayınca; kare yarım kopyalanınca; kutunun kenarları düşünce; özniteliğin adı ile değeri yer değiştirince; erişilebilirlik düğümünün adı düşünce; ekransız pompa reddedilmeyince |
+| Sınanmayanlar | Testlerin göremediği üç şey var. (1) `erk_string_free`'nin çağrılmaması bir sızıntıdır, Python'dan görünmez; C'de `hello.c` AddressSanitizer altında bunu denetliyor. (2) Panodan okunan metnin bir sonraki okumaya kadar yaşaması (`entry.keep`): erken bırakılan bellek çoğu zaman yine okunabildiği için bir test bunu güvenilir biçimde yakalayamaz. (3) `app_pump`'ın süre çevirisi: pencere gerektiriyor; M6.2'nin `App.run()`'ı pencere testiyle gelir |
+| Python sürümü | CI bağlamayı desteklenen en eski sürümle, Python 3.11 ile sınıyor (`actions/setup-python`). Kurulum, Stylo'nun derleme betiği imajın kendi Python'unu kullansın diye derleme ve testlerden sonra. Yerelde 3.14 ile koştu |
+| Bağımlılıklar | Bağlamanın tek bağımlılığı cffi (MIT-0); onun getirdiği pycparser (BSD-3-Clause) yalnızca `build_ffi.py`'de kullanılıyor. Testleri pytest (MIT) koşuyor. Sürümleri `requirements-test.txt`'te sabit |
+| Windows'ta faulthandler | Bu makinede pytest'in faulthandler'ı `erk_app_create` sırasında "access violation" bildirdi; testler yine geçti. İstisnanın adresi, güvenlik yazılımının süreçlere enjekte ettiği bir DLL'e (`TmUmEvt64.dll`) çıktı; istisnayı o DLL kendisi yakalıyor. Erk'in değil; CI'da yok |

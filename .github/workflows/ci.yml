@@ -122,6 +122,29 @@ jobs:
             target/debug/erk_ffi.dll.lib -o target/debug/hello.exe
           ./target/debug/hello.exe
 
+      # The Python binding (M6.1) over the library just built, on the oldest
+      # Python it supports. Staged into a new directory holding the binding,
+      # erk.h and the library alone, where its declarations are generated
+      # from that erk.h and its tests run: a binding reaching into crates/
+      # or target/ fails here (M6 guard b). After the build and tests above,
+      # whose Stylo build script uses the image's own Python.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: The Python binding's test dependencies
+        run: python -m pip install -r bindings/python/requirements-test.txt
+      - name: The Python binding, staged, passes its tests
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) library=target/debug/liberk_ffi.so ;;
+            macOS) library=target/debug/liberk_ffi.dylib ;;
+            Windows) library=target/debug/erk_ffi.dll ;;
+          esac
+          stage="$RUNNER_TEMP/erk-python"
+          bash .github/scripts/stage-python-binding.sh "$library" "$stage"
+          cd "$stage" && python -m pytest -q -p no:cacheprovider
+
   # Architecture guards. Each one arrives in the same pull request as the thing
   # it protects; see docs/design/p0-verification.md for the schedule and the
   # deliberate violation each was tested with.
@@ -255,6 +278,18 @@ jobs:
             echo "$erk"
             exit 1
           fi
+
+      # The language bindings go through the C ABI (M6): in the workspace
+      # only erk-ffi and the shell depend on erk; nothing under bindings/
+      # is Rust, and the one project header a binding includes is erk.h;
+      # every function of erk.h is wrapped by each binding or left out in
+      # its unwrapped.txt with a reason, checked both ways.
+      - name: Only erk-ffi and erk-shell depend on erk
+        run: bash .github/scripts/check-binding-deps.sh
+      - name: The bindings hold no Rust and include only erk.h
+        run: bash .github/scripts/check-bindings-no-rust.sh
+      - name: Each binding wraps every function of erk.h, or says why not
+        run: bash .github/scripts/check-binding-coverage.sh
 
       # The dependency checks cannot see a DOM type re-exported by the
       # renderer, shared state in what crosses to the raster, or the shell

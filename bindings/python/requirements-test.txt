@@ -1,0 +1,6 @@
+# The binding's one dependency, and its tests' runner. cffi (MIT-0) brings
+# pycparser (BSD-3-Clause), used only when build_ffi.py generates the
+# declarations; pytest (MIT) runs the tests.
+cffi==2.1.1
+pycparser==3.12
+pytest==9.2.0

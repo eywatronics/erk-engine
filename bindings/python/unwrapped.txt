@@ -1,0 +1,7 @@
+# erk.h functions the Python binding does not wrap, one a line: the
+# function's name, then why (M6 plan, decision 10). Checked both ways by
+# .github/scripts/check-binding-coverage.sh: a function wrapped here may
+# not stay listed, and a function erk.h drops must leave the list.
+#
+# None today: lowlevel.py wraps every function of ABI 21, and calls
+# erk_string_free itself for the strings Erk gives.
