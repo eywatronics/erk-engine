@@ -1,6 +1,7 @@
-//! M5's measurements (p2-incremental §4, B1–B19) against the full
-//! recompute every frame does today: the baseline M5's incremental steps
-//! are measured against, and the numbers its acceptance is set from.
+//! M5's measurements (p2-incremental §4, B1–B20). Their baseline is this
+//! example at dc72296, which recomputed the whole frame every frame: M5's
+//! acceptance publishes the two side by side, measured in one session
+//! (B9 is B1's ratio), in docs/plans/m5-incremental-forms.md.
 //!
 //! ```text
 //! cargo run --release -p erk --example bench            # every scenario
@@ -611,7 +612,7 @@ fn main() {
         ("B20", b20),
     ];
     let mut afters = Vec::new();
-    println!("{WIDTH}x{HEIGHT}, incremental style, full layout and display list, CPU raster");
+    println!("{WIDTH}x{HEIGHT}, incremental, CPU raster");
     println!(
         "| | Scenario | median | p95 | p99 | max | style | layout | display list | raster | styled | laid out | shaped | items | listed | recorded | changes |"
     );
@@ -664,6 +665,5 @@ fn main() {
             "{name}: the accessibility tree took {median:.2} ms (median), {p95:.2} ms (p95) of each frame"
         );
     }
-    println!("B9 (incremental against full) once there is an incremental path, B11 (tile sizes)");
-    println!("with M5.6.");
+    println!("B9 is B1 against the baseline (dc72296); B11 (tile sizes) was measured with M5.6.");
 }
