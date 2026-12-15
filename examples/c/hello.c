@@ -3,11 +3,10 @@
  * CI builds and runs it on every platform, under AddressSanitizer on Linux
  * (p1-contract §11): it also checks that Erk copies the strings it is given,
  * fills buffers whole or not at all, and calls each destroy exactly once.
- * Where there is a display and ERK_WINDOW_TESTS is set (CI: Linux under
- * Xvfb) it also drives a window from its own loop, a turn at a time. */
+ * Run as `hello --window` where there is a display (CI: Linux under Xvfb)
+ * it also drives a window from its own loop, a turn at a time. */
 
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "erk.h"
@@ -100,7 +99,7 @@ static void pumped_window(void) {
   CHECK(erk_app_destroy(app) == ERK_OK);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
   CHECK(erk_abi_version() == ((0u << 16) | 21u));
 
   ErkConfig config;
@@ -300,7 +299,9 @@ int main(void) {
   CHECK(erk_app_destroy(app) == ERK_OK);
   CHECK(counter.destroyed == 1);
 
-  if (getenv("ERK_WINDOW_TESTS") != NULL) {
+  /* An argument, not the environment: getenv is deprecated in the
+   * Windows C runtime, an error with -Werror. */
+  if (argc > 1 && strcmp(argv[1], "--window") == 0) {
     pumped_window();
   }
 

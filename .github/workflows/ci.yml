@@ -107,7 +107,7 @@ jobs:
       # allocations at exit are not Erk's.
       - name: The C example pumps a window (Linux, Xvfb, AddressSanitizer)
         if: runner.os == 'Linux'
-        run: xvfb-run -a env ERK_WINDOW_TESTS=1 ASAN_OPTIONS=detect_leaks=0 ./target/debug/hello
+        run: xvfb-run -a env ASAN_OPTIONS=detect_leaks=0 ./target/debug/hello --window
       - name: The C example builds and runs (macOS)
         if: runner.os == 'macOS'
         run: |
