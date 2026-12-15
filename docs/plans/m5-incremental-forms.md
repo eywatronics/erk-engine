@@ -689,7 +689,7 @@ kendi PR'ı, her biri B16 ve Electron karşılaştırmasıyla.
 
 - [ ] 10 bin düğümlü bir belgede bir metin alanına yazarken p95 kare süresi
   hedefi tutuyor (test ve ölçüm).
-- [ ] B1–B11 ölçümleri tabana karşı yayımlı.
+- [x] B1–B11 ölçümleri tabana karşı yayımlı (M5.14 notları, on altıncı PR).
 - [ ] Kısmi kare ile tam kare piksel piksel aynı (altın test).
 - [ ] Bellek hedefleri tutuyor ve bütçesi CI'da (M5.13).
 - [ ] Türkçe ve CJK IME girişi çalışıyor (test; gerçek IME ile elle).
@@ -2110,3 +2110,34 @@ On beşinci PR: bir tuşun işini CI'da sınırlamak (kabulün "test" yarısı).
 | Mutasyonlar | Kabul testi: layout'a önceki ağacı vermemek, her kutuyu yeniden yerleştirmek, her kutuyu yeniden yazmak, tabloları gezmek, bandı yeniden listelemek, stilde ağacı her karede gezmek: altısı da yakalandı (sonuncusu yalnızca `Styles::read` eklenince). Sayacın kendisi (`erk-style`'da yeni test `a_frame_that_keeps_the_trees_shape_reads_only_the_slots_it_restyles`): restyle'ın hiç okumadığını söylemesi, gezinti, `unchanged`'in sayacı sıfırlamaması: üçü de yakalandı |
 | Açık kalan | Sayılmayanlar: Taffy, kurucu, DOM'a göre ofsetler (bütün elemanlar, B20'de hâlâ O(n)), yazar sayfalarının okunması (#152'nin ilk yarısı: okumak sonucu değiştirmezse görünmüyor), kaynak taraması (#153), raster. Boş alana yazılan ilk harfin bandı listelemesi |
 | Sıradaki | B1–B11'in tabana karşı yayımlanması, kabul raporu, `roadmap.md`'de M5 "Bitti". IME ve ekran okuyucu: proje sahibinin elle denetimi |
+
+On altıncı PR: B1–B11 tabana karşı (kabulün ikinci maddesi).
+
+| Konu | Not |
+|---|---|
+| Yöntem | Taban M5.0'ın kodu: ölçüm aracı `dc72296`'da (her kare baştan, B12 ve B13 eklenmiş, hiçbir artımlı yol yok) ayrı bir worktree'de derlendi. B4 o günden beri değişti (`:has()` yerine kartın sınıfı, M5.3): taban derlemesine bugünkü B4 sayfası verildi, iki taraf aynı sayfayı ölçüyor. Taban ve bugünkü kod (`e387f64`) aynı oturumda tur tur dönüşümlü, altı tur; tablodaki sayı turların medyanı. 800×600, CPU raster, yayın derlemesi, i7-10750H |
+| Makine | Yük turdan tura %12–62: taban da şişik (B1 medyanı M5.0'da 333 ms, bugün 544). Oranlar aynı yükü paylaşan turlardan; mutlak sayılar sakin bir makinede daha küçük (en sakin turda B1 p95 10,9 ms, B20 4,7 ms) |
+| B9 | B1'in oranı: p95'te 41 kat (737,8 → 17,95 ms), medyanda 39 kat |
+| B11 | M5.6'da ölçüldü: 16, 32, 64 px döşemede raster farkı gürültü düzeyinde, 32 kaldı (M5.6 notları) |
+| Hedef | Kabulün ölçüsü B20 (metin alanına yazmak): p95 7,18 ms, hedef 16,7 ms. Altı turun p95'leri 4,0–9,2 ms |
+| Bulgu | Host'un 10 bin elemanlık sayfada yaptığı tek değişiklikler (B1, B5, B13, B2b) p95'te 15–19 ms, yüklü turlarda hedefin çevresinde; B20'nin yarısı stil ve listede. B1'de stil ~4,5 ms (metin düğümü değiştiği için ağacın şekli değişiyor, stil bütün ağacı geziyor: #152'nin hızlı yolu yalnızca şekli koruyan karelerde) ve liste ~4,9 ms (bant baştan, 929 öğe: #159'un yeniden listelemesi yalnızca alanlar için). Kabulün maddesi değil (ölçü B20); M5'in sonrası için açık iş |
+| B8 | Erişilebilirlik ağacı her karede baştan alınıp gönderilenle karşılaştırılıyor: karenin payı turlara göre 10–25 ms (M5.11'deki ölçüm 18,6). B1 ile B8 arasındaki fark bu. Ağaç ancak bir ekran okuyucu bağlıyken alınıyor; günlükten artımlı eşitleme M5'in sonrası için açık iş |
+| Ölçüm aracı | Başlığı ("full layout and display list") ve B9/B11 için "artımlı yol gelince" satırı eskimişti; düzeltildi, belge yorumu tabanın commit'ini söylüyor |
+
+B1–B13, taban (`dc72296`) ve bugün (`e387f64`), altı turun medyanı; süreler ms, sayaçlar son kare:
+
+| | Senaryo | §4'ün ölçtüğü | taban medyan / p95 | bugün medyan / p95 | p95 oranı | taban → bugün |
+|---|---|---|---|---|---|---|
+| B1 | 10 bin eleman, bir metin | Stillenen, yerleşen, boyanan | 544,0 / 737,8 | 14,04 / 17,95 | 41× | stillenen 10003 → 0, yerleşen 10003 → 5, şekillenen 8000 → 1, öğe 26002 → 929 |
+| B2 | Bir karede 100 metin | Yerleşim geçişi | 472,9 / 765,2 | 17,70 / 20,95 | 37× | karede bir yerleşim geçişi; yerleşen 10003 → 203, şekillenen 8000 → 100 |
+| B3 | 1000 düzey, yaprağa sınıf | Yayılma süresi | 11,2 / 14,1 | 3,93 / 4,71 | 3× | stil 1,72 → 0,60 ms; stillenen 1004 → 1, yerleşen 1004 → 0 |
+| B4 | 1000 karttan birine sınıf, içi ona bağlı | Stil süresi, stillenen | 39,6 / 55,3 | 3,75 / 5,57 | 10× | stil 2,44 → 0,43 ms; stillenen 2003 → 2 |
+| B5 | `contain: size layout` içinde, 10 bin | Sınırın dışındaki yerleşim | 450,0 / 599,3 | 15,85 / 18,92 | 32× | yerleşen 10004 → 4 (B1'de 5). Sınır, yerleşim sınırı olarak kullanılmıyor: M5.4'te iş zaten birkaç kutuya indiği için gerekmedi |
+| B6 | 5000 elemanda imleç | Hasar alanı | 219,7 / 295,1 | 7,38 / 9,39 | 31× | raster 22,4 → 2,9 ms: yalnızca özeti değişen döşemeler (M5.6); hasar alanı ayrıca sayılmıyor |
+| B7 | 5000 elemanda sürükleme | p99 | p99 387,8 | p99 10,39 (medyan 7,06) | 37× | 120 Hz'in 8,3 ms'si p99'da yüklü turlarda tutmuyor, medyanda tutuyor |
+| B8 | B1, erişilebilirlik ağacıyla | Ağaca giden süre | — | 34,31 / 44,67 | — | ağacın payı 10–25 ms (yukarıda) |
+| B10 | Bir karede 100 işlem | Aşama aşama sayı | 483,7 / 636,9 | 20,03 / 26,50 | 24× | günlükte 200 kayıt, birleşince 100 değişiklik, bir yerleşim geçişi (203 kutu), 100 paragraf, bir kare |
+| B12 | 10 bin kelimelik paragrafa bir harf | (dış öneri) | 183,8 / 229,4 | 4,51 / 5,72 | 40× | raster 84,5 → 2,4 ms |
+| B13 | 10 bin elemanda satır içi renk | (dış öneri) | 502,9 / 648,3 | 12,68 / 15,30 | 42× | yerleşen 10003 → 0, şekillenen 8000 → 0 |
+
+Tabanı olmayanlar, bugün (aynı turlar): B2b (bir metin bir karede 100 kez) 13,96 / 17,20; B15 (kartlı sayfada kaydırma) 9,22 / 12,39; B17 (alanın imleci) 3,92 / 4,89; B18 (100 satırın geçişi) 17,19 / 22,73; B20 (alana yazmak) 5,61 / 7,18. Sayfanın açılması (B14) 1041 ms ve genişlik değişikliği (B19) 1078 ms medyan: bir tuşun karesi değiller; B19'un hedefi olmadığı genişlik değişikliği notunda yazılı.
