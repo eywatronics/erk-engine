@@ -45,13 +45,15 @@ jobs:
       # has WARP, DirectX's software adapter, built in; macOS has Metal.
       # Mesa's GL (llvmpipe, through EGL) is for the GL backend's test
       # (M5.13), which requires it on Linux. Xvfb and xdotool are for the
-      # pumped window (M6.0): a display, and real clicks on it.
+      # pumped window (M6.0): a display, and real clicks on it. winit loads
+      # libxkbcommon-x11 at run time for an X11 window's keyboard; a desktop
+      # has it, the runner does not.
       - name: Software GPU, a virtual display (Linux)
         if: runner.os == 'Linux'
         run: >-
           sudo apt-get update && sudo apt-get install -y
           mesa-vulkan-drivers libegl1 libegl-mesa0 libgl1-mesa-dri
-          xvfb xdotool
+          xvfb xdotool libxkbcommon-x11-0
 
       - name: Check formatting
         run: cargo fmt --all -- --check
