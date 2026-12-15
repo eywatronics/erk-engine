@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Erk: form acceptance page</title>
+<!--
+  M5's acceptance, the checks a person makes (the tests cover the rest):
+
+    cargo run --release -p erk-shell -- examples/forms.html
+
+  Input methods: type "ığüşöçİ" into "Ad soyad" on a Turkish keyboard;
+  type "toukyou" into "Şehir" with a Japanese IME (or "beijing" with a
+  Chinese one): the composition shows underlined at the caret, the
+  candidate window opens beside it, and choosing a candidate puts it in
+  the value.
+  Screen reader (Narrator: Ctrl+Win+Enter, or NVDA): Tab through the form;
+  each control is read with its label: the three fields, the checkbox and
+  that it is checked, the two radio buttons, "Beden" with "Orta", the
+  coupon field by its aria-label, and the button.
+-->
+<style>
+  body { margin: 0; background: #ffffff; color: #1f2933; font-family: "Noto Sans", sans-serif; font-size: 15px; }
+  form { margin: 20px; padding: 16px; width: 460px; border: 2px solid #cbd5e1; }
+  .row { margin-bottom: 12px; }
+  .key { display: inline-block; width: 120px; }
+  input[type=text], input:not([type]), textarea, select { font-family: inherit; font-size: 15px; }
+  input:not([type]), input[type=text] { width: 260px; }
+  textarea { width: 380px; height: 66px; }
+  fieldset { margin: 0 0 12px; }
+</style>
+</head>
+<body>
+  <form>
+    <div class="row"><label class="key" for="name">Ad soyad</label><input id="name" value="Ayşe Yılmaz"></div>
+    <div class="row"><label class="key" for="city">Şehir</label><input id="city" placeholder="İstanbul, 東京, 北京"></div>
+    <div class="row"><label class="key" for="note">Not</label></div>
+    <div class="row"><textarea id="note">Çok satırlı alan: ı İ ş ğ ü ö ç</textarea></div>
+    <div class="row"><label><input type="checkbox" checked> Haber bültenine abone ol</label></div>
+    <fieldset>
+      <legend>Teslimat</legend>
+      <label><input type="radio" name="delivery" checked> Kargo</label>
+      <label><input type="radio" name="delivery"> Mağazadan teslim</label>
+    </fieldset>
+    <div class="row"><label class="key" for="size">Beden</label>
+      <select id="size"><option>Küçük</option><option selected>Orta</option><option>Büyük</option></select>
+    </div>
+    <div class="row"><input aria-label="Kupon kodu" placeholder="kupon"> <button type="button">Gönder</button></div>
+  </form>
+</body>
+</html>

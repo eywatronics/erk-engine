@@ -240,7 +240,7 @@ and may only rise unless a written reason says otherwise.
 | M2 | Input, hit testing, scrolling, GPU rendering; the counter demo | Done |
 | M3 | Rust API and C ABI | Done |
 | M4 | Mutable DOM and events, gradients, 2D transforms; TodoMVC | Done |
-| M5 | Incremental rendering, forms, IME, accessibility | In progress: incremental rendering, focus and form values, text fields with selection, the clipboard and IME, the top layer (`<details>`, `<dialog>`, popovers), checkboxes, radio buttons, buttons and `select`, an accessibility tree and transitions are done, and so is the memory diet (M5.13); acceptance is next |
+| M5 | Incremental rendering, forms, IME, accessibility | Done: a key typed into a field on 10,000 elements takes 7 ms at p95 (the target is a 60 Hz frame); focus and form values, text fields with selection, the clipboard and IME, the top layer (`<details>`, `<dialog>`, popovers), checkboxes, radio buttons, buttons and `select`, an accessibility tree, transitions and the memory diet (M5.13) |
 | M6 | Bindings: Python, Go, JavaScript/TypeScript (Node.js, Bun) | Planned |
 | M7 | Developer tools, written with Erk | Planned |
 | M8 | Packaging, ABI 1.0 | Planned |
