@@ -1,0 +1,13 @@
+# The Python binding (M6.1, docs/plans/m6-bindings.md). The wheel and its
+# build backend come in M6.2; for now the package is staged and tested in
+# place (.github/scripts/stage-python-binding.sh).
+[project]
+name = "erk"
+version = "0.1.0"
+description = "Python binding of Erk, an embedded HTML/CSS UI engine, over its C ABI"
+requires-python = ">=3.11"
+dependencies = ["cffi>=2.0"]
+license = "MIT OR Apache-2.0"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
