@@ -137,15 +137,10 @@ fn a_pumped_window_opens_wakes_clicks_and_closes() {
         assert_eq!(app.pump(None), Ok(true));
     }
 
-    // Closed by the click's callback, or by the host from posted work.
+    // Closed by the click's callback, or by the host from posted work. The
+    // turn that handles either already says the window has closed.
     if cfg!(target_os = "linux") {
         click(TITLE, 100, 60);
-        pump_until(
-            &mut app,
-            Duration::from_millis(50),
-            Duration::from_secs(10),
-            |_| clicked.get(),
-        );
     } else {
         app.handle().post(|cx| cx.close()).unwrap();
     }
@@ -153,6 +148,8 @@ fn a_pumped_window_opens_wakes_clicks_and_closes() {
     while app.pump(Some(Duration::from_millis(50))) == Ok(true) {
         assert!(start.elapsed() < Duration::from_secs(10), "still open");
     }
+    // On Linux it was the click that closed it.
+    assert_eq!(clicked.get(), cfg!(target_os = "linux"));
 
     // Once closed it stays closed, and a pump says so without waiting.
     let start = Instant::now();
