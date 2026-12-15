@@ -718,3 +718,47 @@ fn random_changes_restyle_as_a_full_style_styles() {
         s.frame();
     }
 }
+
+/// How many nodes `doc` holds, the document node among them.
+fn nodes(doc: &Document) -> usize {
+    let mut stack = vec![doc.root()];
+    let mut count = 0;
+    while let Some(id) = stack.pop() {
+        count += 1;
+        stack.extend(doc.children(id));
+    }
+    count
+}
+
+#[test]
+fn a_frame_that_keeps_the_trees_shape_reads_only_the_slots_it_restyles() {
+    // Reading every slot for the styles that changed took B20's keystroke
+    // as long as Stylo's traversal (M5.14). A frame that adds, removes or
+    // moves no node reads only the slots the traversal reached; one that
+    // does walks the tree and reads them all.
+    let html = format!(
+        "<style>.on {{ background: red }}</style><div id=list>{}</div>",
+        items("p", 200)
+    );
+    let mut s = Session::new(&html);
+    let p = s.find("i7");
+    s.set_attr(p, "class", "on");
+    let styles = s.frame();
+    assert_eq!(
+        (styles.styled(), styles.read()),
+        (2, 5),
+        "the paragraph and its span styled; read, they and the div, body \
+         and html the traversal passed on its way down"
+    );
+    assert_eq!(styles.unchanged().read(), 0, "a frame that styles nothing");
+    let list = s.find("list");
+    let added = s.create("p");
+    s.insert(list, added, None);
+    let styles = s.frame();
+    assert!(
+        styles.read() >= nodes(&s.doc),
+        "a node added reads every slot: {} of {}",
+        styles.read(),
+        nodes(&s.doc)
+    );
+}

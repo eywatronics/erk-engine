@@ -255,6 +255,7 @@ impl Restyler {
         let mut styled = 0;
         let mut damage = Vec::new();
         let mut before = Vec::new();
+        let read_count = read.len();
         let computed = StdArc::make_mut(&mut self.computed);
         for at in read {
             let slot = &self.slots[at];
@@ -283,6 +284,7 @@ impl Restyler {
             before,
             reacts: reacts(stylist),
             styled,
+            read: read_count,
             damage,
             moved: frame.moved,
             animating: self.transitions.running(),
