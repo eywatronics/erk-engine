@@ -31,7 +31,7 @@ yapılır; etmiyorsa ilgili taşın planına açık soru olarak yazılır.
 | **M3** | Kütüphane (Rust API, C-ABI) | Bitti ([m3-library.md](m3-library.md)) |
 | **M4** | Etkileşimli DOM | Bitti ([m4-interactive-dom.md](m4-interactive-dom.md)) |
 | **M5** | Artımlı render ve formlar | Bitti ([m5-incremental-forms.md](m5-incremental-forms.md)) |
-| **M6** | Bağlamalar: Python, Go, JavaScript/TypeScript (Node.js, Bun) | Yeni |
+| **M6** | Bağlamalar: Python, Go, JavaScript/TypeScript (Node.js, Bun) | Sürüyor ([m6-bindings.md](m6-bindings.md)) |
 | **M7** | Geliştirici araçları | Yeni |
 | **M8** | Ürünleşme | Yeni |
 | **M9** | Kompozitör ve performans | Yeni |
@@ -414,7 +414,9 @@ Hepsi Erk'i dışarıdan süren host dilleri; Erk hiçbir zaman betik
 paylaşımlı kütüphanesi); hiçbiri `erk`'in Rust API'sine doğrudan bağlanmaz
 ([p1-embedded.md](../design/p1-embedded.md) §3.3, 2026-10-07).
 
-- `erk-python`: C-ABI üstünde cffi, maturin ile platform wheel'leri
+- `erk-python`: C-ABI üstünde cffi (ABI kipi); platform wheel'leri
+  önceden derlenmiş kütüphaneden, Rust araç zinciri olmadan (M6 planı,
+  karar 2; ilk taslakta maturin'di)
 - Nesne yönelimli sarmalayıcı (`App`, `Element`, `on("click", ...)`)
 - `erk-go`: C-ABI üstünde cgo sarmalayıcısı. Seçici tabanlı kolaylıklar
   (`OnClick("send", ...)`) düşük seviye `NodeId` API'sinin üstünde durur,
@@ -436,6 +438,20 @@ paylaşımlı kütüphanesi); hiçbiri `erk`'in Rust API'sine doğrudan bağlanm
   paketleri yalnızca `erk.h`'yi ve paylaşımlı kütüphaneyi kullanır;
   bağlamayla aynı PR'da
 - Diğer diller topluluğa açık; C başlığı ve örnekler yeterli
+
+M6 de adımlara bölünür; her adım kendi PR'ı ([m6-bindings.md](m6-bindings.md)).
+Açık soruların cevapları (Node-API eklentisi, pompalanan pencere) planın
+kararlarında, gerekçesiyle:
+
+| Adım | Kapsam | Durum |
+|---|---|---|
+| M6.0 | Pencereyi host'un döngüsünden pompalamak (`erk_app_pump`, ABI 21) | Yeni |
+| M6.1 | Python, düşük seviye (cffi ABI kipi); C-ABI'den başka yol olmadığının ve kapsamın muhafızları | Yeni |
+| M6.2 | Python, nesne katmanı, README örneği, TodoMVC, wheel'ler | Yeni |
+| M6.3 | Go (cgo), README örneği, TodoMVC | Yeni |
+| M6.4 | JS/TS: B21 ölçümü, Node-API eklentisi, pompa Node ve Bun'ın döngüsünde | Yeni |
+| M6.5 | JS/TS: npm paketleri, sayaç ve TodoMVC TypeScript ile Node ve Bun'da | Yeni |
+| M6.6 | Kabul: bellek, B21, README | Yeni |
 
 **Kabul:** `pip install erk` Windows ve Linux'ta çalışıyor; README'deki Python
 örneği bir pencere açıp bir tıklamaya yanıt veriyor. Aynı örnek Go ile de

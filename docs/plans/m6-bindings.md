@@ -1,0 +1,330 @@
+# Erk Engine M6 (Bağlamalar: Python, Go, JavaScript/TypeScript) Uygulama Planı
+
+**Hedef:** Erk'i Rust dışındaki dillerden sürmek: Python, Go ve Node.js ile
+Bun'da JavaScript/TypeScript. Hepsi aynı C-ABI'den (`include/erk.h`,
+`erk_ffi` paylaşımlı kütüphanesi); hiçbiri `erk`'in Rust API'sine
+bağlanmaz ve hiçbiri Erk'e bir betik motoru getirmez: dil süreci host'tur,
+Erk çizer ve olayları bildirir. Kabul: `pip install erk` Windows ve
+Linux'ta çalışıyor ve README'deki Python örneği bir pencere açıp bir
+tıklamaya yanıt veriyor; aynı örnek Go ile çalışıyor; sayaç ve TodoMVC
+TypeScript ile hem Node.js'te hem Bun'da çalışıyor (`npm install`, `bun add`;
+Windows ve Linux); silinmiş bir düğüme dokunan kod dilin hatasını alıyor,
+süreç çökmüyor; Erk'in hiçbir derlemesinde JS motoru yok; Python örneğinin
+belleği yayımlı, yorumlayıcının payı ayrı.
+
+**Mimari:** [p1-embedded.md](../design/p1-embedded.md) §3.3 (2026-10-07,
+proje sahibinin kararı: bütün diller C-ABI'den) ve
+[p1-contract.md](../design/p1-contract.md). Sözleşme değişmez: UI iş
+parçacığı uygulamayı oluşturan iş parçacığıdır (§4), callback'ler kareler
+arasında ve UI iş parçacığında çalışır, her aboneliğin `destroy`'u tam bir
+kez çalışır (§5), panik sınırı geçmez ve uygulamayı zehirler (§8), 1.0'a
+kadar her küçük ABI sürümü kırıcı olabilir (§9). Bu plan bunlara tek bir
+ekleme yapar: host'un döngüsünden pompalanan pencere (karar 6).
+
+**Teknoloji:** Python'da cffi (ABI kipi), Go'da cgo, Node.js ve Bun'da
+`erk.h` üstünde C ile yazılmış bir Node-API eklentisi. Yeni bağımlılıklar
+motorun değil, bağlama paketlerinin: cffi (MIT), Node-API başlıkları (MIT,
+yalnızca derlemede), TypeScript (Apache-2.0, yalnızca CI'da). Erk'in
+`Cargo.lock`'una hiçbiri girmez.
+
+## Kararlar
+
+1. **Sıra: ortak döngü, Python, Go, JS/TS.** Yol haritasının sırası korunur
+   (Python ilk bağlama kararı). Önüne bir adım girer (M6.0): pencereyi
+   host'un döngüsünden pompalamak. JS'in önkoşulu bu (karar 6), ama ilk
+   tüketicisi Python: Ctrl+C'nin pencere açıkken çalışması için de
+   gerekiyor. JS'ten önce Python ve Go'da sınanmış olur.
+2. **Bağlamanın derlemesi Rust istemez** (p1-embedded §3.3, gerekçe 4).
+   Her paket `include/erk.h`'den ve CI'ın derlediği `erk_ffi`
+   kütüphanesinden kurulur. **Yol haritasındaki "maturin ile platform
+   wheel'leri" satırından sapma:** maturin Rust crate'ini kendisi derler ve
+   cffi kipinde başlığı kendi cbindgen'iyle yeniden üretir. Bu, testle
+   korunan `erk.h`'nin yanında sapabilecek ikinci bir başlık demek;
+   bağlamanın derlemesi de Rust araç zincirine bağlanır. Yerine: wheel
+   önceden derlenmiş kütüphaneyi ve `erk.h`'yi paketleyen düz bir Python
+   derleme arka ucuyla kurulur (hangisi olacağı M6.2'de). Yol haritasının
+   satırı bu PR'da düzeltildi.
+3. **Python: cffi'nin ABI kipi** (`ffi.dlopen`). Kurulumda C derleyicisi
+   gerekmez. Wheel Python sürümüne bağlı değildir (`py3-none-<platform>`):
+   platform başına tek wheel. `cdef` elle yazılmaz: derleme sırasında
+   `erk.h`'den, önişlemci satırları atılarak üretilir. Reddedilenler:
+   - ctypes: bağımlılık istemez ama yapı düzenleri elle yazılır ve başlıktan
+     sessizce sapar;
+   - cffi'nin API kipi: Python sürümü başına derlenmiş bir uzantı, yani ya
+     kurulumda derleyici ya da sürüm başına wheel.
+
+   Desteklenen en eski sürüm Python 3.11 (3.10 2026-10'da destek dışı
+   kaldı).
+4. **Go: cgo**, önsözde yalnızca `#include "erk.h"`. Go'nun çöp
+   toplayıcısının işaretçisi C'ye geçmez: `user_data` bir `cgo.Handle`'dır,
+   `destroy` onu siler.
+   - **UI iş parçacığı.** Goroutine'ler iş parçacıkları arasında gezer. Bu
+     yüzden paket `init`'te `runtime.LockOSThread()` çağırır: ana goroutine
+     ana iş parçacığına kilitlenir, macOS'un ana iş parçacığı kuralı da
+     böyle tutar. Başka bir goroutine'den çağrı `ErrWrongThread` döner;
+     arka plan işinden dönüş `app.Post(func)` ile (`erk_app_post`).
+   - **purego reddedildi.** cgo'suz `dlopen` sunar ve Windows'ta C
+     derleyicisi istemez. Ama `ErkStr` ve `ErkString` C-ABI'nin her yerinde
+     değerle geçiyor ve purego'nun yapıyı değerle geçirmesi platforma
+     bağlı.
+   - **Bedeli:** Windows'ta Go kullanıcısı MinGW-w64 ister. Belgelenir, CI
+     onunla derler.
+5. **Node.js ve Bun: `erk.h` üstünde C ile yazılmış ince bir Node-API
+   eklentisi** (p1-embedded §3.3, açık soru 1'in cevabı).
+   - **Neden:** Node ve Bun ikisi de Node-API eklentisi yüklüyor. Tek bir
+     ikili iki çalışma zamanında aynı kod yolunu koşar. `koffi` ve
+     `bun:ffi` iki ayrı yol olurdu, kabul ise iki çalışma zamanında aynı
+     davranışı istiyor.
+   - **Callback'ler:** JS fonksiyonları eklentide `napi_ref` ile tutulur,
+     `destroy` onları bırakır. Çöp toplayıcının topladığı bir fonksiyon C'de
+     asılı kalmaz.
+   - **Çağrı maliyeti:** bir FFI kütüphanesinden düşük beklenir. M6.4'ün
+     ilk PR'ı bunu ölçer (B21). Ölçüm kararı tersine çevirirse burada
+     yazılır.
+   - **Eklentinin C'si:** motorun dışında projenin ilk C kodu, bu yüzden
+     muhafızla gelir: `-Wall -Wextra -Werror` ve testleri Linux'ta
+     AddressSanitizer altında koşar (`hello.c` gibi). Gerekçe ve cevaplar
+     M6.4'te p1-embedded §3.3'e yazılır.
+6. **Pencere host'un döngüsünden pompalanır: `erk_app_pump`** (ABI 21,
+   p1-embedded §3.3, açık soru 2'nin cevabı).
+   - **Ne yapar:** `erk_app_pump(app, timeout_ns, &running)` pencereyi ilk
+     çağrıda açar, gelen olayları işler, kareyi çizer. En çok `timeout_ns`
+     kadar bekleyip döner; pencere kapanınca `running` 0 olur. Altında
+     winit'in `pump_app_events`'i var (Windows, macOS, X11 ve Wayland).
+     `erk_app_run` olduğu gibi kalır.
+   - **JS'te:** `app.run()` bir Promise döner. Pompalama Node'un ve Bun'ın
+     zamanlayıcılarıyla yapılır, hiçbir zaman beklemeden (`timeout_ns` 0).
+     Böylece JS'in zamanlayıcıları ve G/Ç'si pencere açıkken de akar.
+   - **Python'da:** `App.run()` en çok 100 ms bekleyerek pompalar (ya da
+     `erk_app_next_tick`'e kadar, hangisi önceyse). Sinyaller turlar
+     arasında işlenir: Ctrl+C pencereyi kapatır.
+   - **Ölçüt, ölçümle (M6.4):**
+     - boştaki pencere bir çekirdeğin %1'inden azını harcıyor;
+     - tıklamadan JS callback'ine p95 ≤ 16,7 ms;
+     - pencere açıkken bir `setTimeout` en çok bir kare gecikiyor.
+
+     Tutmazsa libuv'un arka ucuna bağlanan bir bütünleşme gerekir. Bun
+     libuv'un çoğunu eklentilere açmadığı için o yol iki çalışma zamanında
+     ayrışır; bu yüzden ilk seçenek değil.
+   - **macOS:** Node'un, Bun'ın ve Python'un JS ya da ana iş parçacığı,
+     sürecin ana iş parçacığıdır. Go karar 4'teki gibi.
+7. **Durum kodu dilin hatasıdır; host'un hatası C sınırını geçmez.**
+   - **Çeviri:**
+     - Python'da `ErkError`'ın alt sınıfları (`StaleNodeError`,
+       `WrongThreadError`, …);
+     - Go'da `errors.Is` ile sınanan `ErrStaleNode` gibi `error` değerleri
+       (Go'nun deyimi istisna değil, hata değeri);
+     - JS'te `code` alanlı `ErkError`.
+   - **Host'un hatası:** bir callback'ten çıkan Python istisnası, Go
+     paniği ya da JS istisnası sınırı geçmez. Bağlamanın trambolininde
+     yakalanır; olay öteki aboneliklere yine dağıtılır; `run`, `pump` ya
+     da `tick` dönünce çağırana yeniden atılır. Rust'ın `resume_unwind`'iyle
+     aynı anlam (p1-contract §8).
+   - **Silinmiş düğüm:** silinmiş bir düğüme dokunan kod dilin hatasını
+     alır, süreç ayakta kalır (kabul).
+8. **Eleman nesnesi yalnızca bir `NodeId` taşır.**
+   - **Kimlik:** iki eleman nesnesi aynı `NodeId`'yi taşıyorsa eşittir.
+   - **Tutma yönü:** DOM hiçbir dil nesnesi tutmaz. Callback'ler
+     bağlamanın kendi tablosunda durur, anahtarları `user_data`'dır;
+     `destroy` onları tablodan çıkarır. DOM ile çöp toplayıcı arasında
+     döngü yok (p1-embedded §3.3).
+   - **Test:** her bağlamada 10 bin abone ol/sil döngüsünden sonra tablo
+     boş.
+9. **ABI sürümü yüklerken denetlenir.** Bağlama `erk_abi_version()`'ın
+   derlendiği sürüme tam eşit olmasını ister: 1.0'a kadar her küçük sürüm
+   kırıcı olabilir. Eşit değilse hiçbir çağrı yapılmadan, iki sürümü
+   yazan açık bir hata verir.
+10. **Düşük seviye API'nin tamamı, üstünde kolaylıklar.**
+    - **Kapsam:** her bağlama `erk.h`'nin her işlevini sarar ya da
+      gerekçeli bir listede bırakır.
+    - **Üstündekiler:** nesne yönelimli katman (`App`, `Element`,
+      `on("click", ...)`) ve seçici tabanlı kolaylıklar (Go'da
+      `OnClick("send", ...)`) düşük seviyenin üstünde durur, onun yerini
+      almaz.
+    - **Sabitler:** her dilde `erk.h`'den üretilir ve testle güncel
+      tutulur: olay türleri, durum kodları, `ERK_APP_*`.
+11. **Aynı anlam, aynı pikseller.**
+    - **Davranış:** her bağlamanın testleri C örneğinin (`hello.c`)
+      sınadıklarını sınar: ekransız sayfa, tıklama ve olayı, dizelerin
+      kopyalanması, `destroy`'un bir kez çalışması.
+    - **Görüntü:** TodoMVC'nin ekransız karesi Rust TodoMVC'sinin altın
+      görüntüsüyle (`crates/erk/tests/golden/todomvc.png`) piksel piksel
+      aynı olmak zorunda. Bir bağlamanın farklı davranması böyle
+      görünür; kâhin yine Rust'ın çıktısı.
+12. **Bağlamalar `bindings/` altında, workspace'in dışında.** Yerleri
+    `bindings/python`, `bindings/go` ve `bindings/node`. Go modülünün yolu
+    `github.com/eywatronics/erk-engine/bindings/go`. Hiçbirinin
+    `Cargo.toml`'u yok; olursa muhafız düşer.
+
+## Açık sorular
+
+- **Paket adları ve kayıtlara yayımlama.** `erk` adı PyPI'de ve npm'de dolu
+  olabilir; adımın başında bakılır, yedek `erk-engine`. Kayda (PyPI, npm)
+  yayımlamak dışa dönük bir iş, proje sahibinin kararı. M6'nın kabulü CI'ın
+  derlediği paketlerle de ölçülebilir (`pip install ./dist/erk-….whl`,
+  `npm install ./erk-….tgz`, `bun add ./erk-….tgz`). Öneri: adlar
+  erkenden alınır, gerçek yayımlama M8'in 1.0'ıyla. M6.2'de.
+- **Go'da kütüphanenin dağıtımı.** Go modülü kaynak koddur; `erk_ffi`
+  kullanıcıya nasıl ulaşır?
+  - Paylaşımlı kütüphane, bir sürüm arşivi ve `pkg-config` dosyasıyla
+    (`erk.pc`).
+  - Ya da `staticlib` ile statik bağlama: tek ikili, Go'nun alışkanlığı.
+    Windows'ta MinGW, MSVC'nin `.lib`'ini bağlayamaz; bu da ayrı bir
+    `x86_64-pc-windows-gnu` derlemesi demek.
+
+  M6.3'te; ölçüt kurulum adımlarının sayısı ve CI'daki derleme süresi.
+- **Linux wheel'inin glibc tabanı.** Kütüphane `manylinux_2_28`
+  kapsayıcısında mı derlenir, yoksa wheel CI makinesinin glibc'siyle mi
+  etiketlenir (daha dar)? `auditwheel` denetimi CI'da. M6.2'de.
+- **macOS.** Kabul Windows ve Linux. Bağlamaların ekransız testleri macOS'ta
+  da koşar (CI zaten üç işletim sisteminde), paketler macOS için M8'e kadar
+  derlenmez. Pompalanan pencere macOS'ta elle denenir.
+- **Python'da asyncio.** `App.run()` döngüyü kendisi sürer. asyncio'nun
+  döngüsüyle birlikte çalışmak (`await app.run_async()`) M6'nın kabulünde
+  yok; pompa bunu ucuz kılarsa M6.2'de, değilse "Later".
+
+## Genel kısıtlar
+
+- **Sözleşme önce:** `erk_app_pump` ve C-ABI'ye giren her şey önce
+  p1-contract'ta, gerekçesiyle; ABI sürümü artar.
+- **Adım başına PR**, `main`'den (`m6/...`). C-ABI'ye dokunan adımda
+  `hello.c` ve `erk.h`'nin karşılaştırma testi; bağlama adımlarında o
+  bağlamanın CI işi aynı PR'da.
+- **Yeni bağımlılık bir karardır:** bağlama paketlerinin bağımlılıkları da
+  lisansıyla plana yazılır; GPL ailesinden hiçbiri. Erk'in `Cargo.lock`'una
+  giren bir bağımlılık `deny.toml`'un listesinden geçer.
+- **Test disiplini:** her değişiklik testle başlar; her yeni test bir
+  mutasyonla, her yeni muhafız kasıtlı ve eşdeğer ihlallerle denenir.
+- **M5'ten kalan açık işler bu taşın kapsamı değil:** bir kutunun tek
+  değişikliğinin p95'i, B8'in erişilebilirlik maliyeti, boş alana ilk
+  harf, GPU yolunun bellek çıtası. Onlar M5'in kabul notlarında.
+
+---
+
+### M6.0: Pompalanan pencere
+
+- [ ] `erk_app_pump` p1-contract §7'de; `erk`'te `App::pump`, C-ABI'de
+  ABI 21. `erk_app_run` aynı; ekransız bir uygulamada pompa
+  `ERK_ERR_INVALID_ARGUMENT`; callback içinden `ERK_ERR_REENTRANT`.
+- [ ] Linux CI'da Xvfb altında pencere açılıyor, pompalanıyor, bir tıklama
+  (pencereye gönderilen gerçek bir girdi olayı) callback'e varıyor,
+  pencere kapanınca `running` 0. Windows'ta aynı test yerelde.
+- [ ] `hello.c` pompayı da çağırıyor (Linux'ta Xvfb ile).
+
+### M6.1: Python, düşük seviye
+
+- [ ] `bindings/python`: cffi'nin ABI kipi, `cdef` `erk.h`'den üretiliyor,
+  paketin kütüphanesi tam yoluyla yükleniyor; ABI sürümü denetimi
+  (karar 9); durum kodları hatalara (karar 7); `user_data` ve `destroy`
+  ile callback tablosu (karar 8); callback'ten çıkan istisna `tick` ve
+  `run` dönünce yeniden atılıyor.
+- [ ] Testler (pytest) `hello.c`'nin sınadıklarını sınıyor; üç işletim
+  sisteminde CI'da, ekransız.
+- [ ] **Muhafızlar** (proje kurallarının M6 satırı):
+  - (a) workspace'te `erk`'e bağımlı olan yalnızca `erk-ffi` ve
+    `erk-shell` (`cargo tree --invert`, her hedef ve özellik, normal ve
+    derleme bağımlılıkları);
+  - (b) `bindings/` altında Rust yok (`Cargo.toml`, `.rs`, `build.rs`,
+    `[tool.maturin]`). Projeden içerilen tek başlık `erk.h`. Her bağlama
+    CI'da yalnızca `erk.h`'nin ve kütüphanenin kopyalandığı geçici bir
+    dizinden derlenip test ediliyor;
+  - (c) kapsam: `erk.h`'nin her işlevi bağlamada kullanılıyor ya da
+    `bindings/python/unwrapped.txt`'te gerekçesiyle; iki yönlü (listede
+    olup kullanılan ya da başlıkta olmayan da düşürür).
+
+  Her biri kasıtlı ve eşdeğer ihlallerle; proje kuralları tablosu aynı
+  PR'da.
+
+### M6.2: Python, nesne katmanı ve wheel
+
+- [ ] `App`, `Element`, `app.query("#send")`, `el.on("click", fn)`,
+  `with app.transaction():`, öznitelik, sınıf, metin ve değer
+  özellikleri; `App.run()` pompayla, Ctrl+C pencereyi kapatıyor.
+- [ ] README'deki Python örneği: bir pencere, bir düğme, tıklamaya yanıt.
+  CI'da ekransız sürümü koşuyor.
+- [ ] TodoMVC Python'da; ekransız karesi Rust'ın altın görüntüsüne eşit
+  (karar 11).
+- [ ] Wheel'ler (Windows, Linux) CI'da önceden derlenmiş kütüphaneden;
+  temiz bir sanal ortama kurulup örnek çalıştırılıyor. Dağıtılan
+  kütüphanenin boyutu `size-budget.txt`'te.
+- [ ] Açık sorular: paket adı, glibc tabanı.
+
+### M6.3: Go
+
+- [ ] `bindings/go`: cgo, `cgo.Handle`, `LockOSThread`, `error`
+  değerleri, `Post`; düşük seviye API'nin tamamı; seçici tabanlı
+  kolaylıklar (`OnClick("send", ...)`).
+- [ ] README örneğinin Go sürümü; TodoMVC Go'da, altın görüntüye eşit;
+  `go test` üç işletim sisteminde (Windows'ta MinGW-w64).
+- [ ] M6.1'in muhafızları Go'yu da kapsıyor (cgo önsözü, `unwrapped.txt`).
+- [ ] Açık soru: kütüphanenin dağıtımı.
+
+### M6.4: JavaScript/TypeScript, eklenti
+
+- [ ] İlk PR ölçüm: B21 (aşağıda) C, Python ve Go'da; Node-API eklentisi
+  ile `koffi` arasında çağrı maliyeti. Karar 5 bununla kesinleşiyor.
+- [ ] `bindings/node`: Node-API eklentisi (C), `erk.h`'den üretilen
+  sabitler, TypeScript tipleri, `NodeId` taşıyan elemanlar, `napi_ref`
+  ile callback'ler, `destroy`, `ErkError`.
+- [ ] `app.run()` pompayla (karar 6). Boştaki CPU, tıklamadan callback'e
+  gecikme ve `setTimeout` gecikmesi ölçülüp yayımlanıyor; ölçütler
+  tutuyor.
+- [ ] Testler `node --test` ve `bun test` ile aynı dosyalardan; eklentinin
+  C'si `-Werror` ve Linux'ta AddressSanitizer altında.
+- [ ] p1-embedded §3.3'ün açık soruları cevaplarıyla kapanıyor.
+
+### M6.5: JavaScript/TypeScript, paketler
+
+- [ ] npm'de platform başına isteğe bağlı bağımlılıklar (Windows x64,
+  Linux x64): ana paket ve iki platform paketi. CI'da `npm pack` çıktısı
+  temiz bir dizine `npm install` ve `bun add` ile kuruluyor.
+- [ ] Sayaç ve TodoMVC TypeScript ile, Node ve Bun'da; `tsc --noEmit`
+  örneklere karşı CI'da; TodoMVC'nin ekransız karesi altın görüntüye eşit.
+- [ ] Silinmiş bir düğüme dokunan kod `ErkError` (`code: "STALE_NODE"`)
+  alıyor, süreç ayakta (iki çalışma zamanında test).
+
+### M6.6: Kabul
+
+- [ ] Bellek: Python örneğinin penceresi M1.0'ın yöntemiyle (ilk kareden 3
+  sn sonra özel bellek, çalışma kümesi, tepe). Yorumlayıcının payı, Erk'i
+  yüklemeden aynı süreçle ayrı ölçülüyor. Go, Node ve Bun da aynı
+  yöntemle ölçülüp yayımlanıyor; çıta değil, bilgi.
+- [ ] B21 bütün dillerde yayımlı.
+- [ ] README'nin "Host languages" satırları, `roadmap.md`'de M6 "Bitti".
+
+### Ölçüm: B21
+
+**B21** M5.14'in B20'sinden sonra gelir: 10 bin kartlık sayfayı (B1'in
+sayfası) host dilinden kurmak. Ölçülen iki şey var:
+
+- tek tek çağrıyla (`erk_node_create`, `erk_node_append`, `erk_node_set_attr`);
+- toplu `erk_apply` ile.
+
+Diller C, Python, Go, Node.js ve Bun. Her dilde medyan ve p95, aynı
+makinede, aynı oturumda (M5.14'ün yöntemi). Çıta konmaz; sayı ölçümden
+gelir ve bağlama kararlarının (karar 5) dayanağıdır.
+
+### M6 kabulü
+
+- [ ] `pip install erk` Windows ve Linux'ta çalışıyor; README'deki Python
+  örneği bir pencere açıp bir tıklamaya yanıt veriyor (test; pencereyle
+  elle).
+- [ ] Aynı örnek Go ile çalışıyor.
+- [ ] Sayaç ve TodoMVC TypeScript ile Node.js'te ve Bun'da çalışıyor
+  (`npm install`, `bun add`; Windows ve Linux).
+- [ ] Silinmiş bir düğüme dokunan kod dilin hatasını alıyor, süreç
+  çökmüyor (her dilde test).
+- [ ] Erk'in hiçbir derlemesinde JS motoru yok (`check-no-js-engine.sh`).
+- [ ] Python örneğinin belleği yayımlı, yorumlayıcının payı ayrı.
+
+---
+
+## Yürütme Notları
+
+### Plan
+
+| Konu | Not |
+|---|---|
+| Yol haritasından sapmalar | Python wheel'leri maturin'le değil, önceden derlenmiş kütüphaneden (karar 2); yol haritasının satırı bu PR'da düzeltildi. Pencereyi pompalamak (M6.0) yol haritasında yoktu; p1-embedded §3.3'ün açık soru 2'sinin cevabı |
+| p1-embedded §3.3'ün açık soruları | 1: Node-API eklentisi (karar 5), M6.4'ün ölçümüyle kesinleşir. 2: pompalanan pencere (karar 6). 3: paket adı ve dağıtım açık soru, M6.2 ve M6.5'te |
+| İnceleme raporları | Planın yazıldığı gün `docs/reviews/`'ta izlenmeyen rapor yoktu |
