@@ -1,9 +1,14 @@
-# Size budget, in bytes, of the release `erk` binary built on Linux
-# (x86_64, ubuntu-latest) with the default release profile. Checked by the
-# `size` CI job (.github/scripts/check-size-budget.sh).
+# Size budgets, in bytes, of release builds, one per line and named by the
+# file each limits. Checked by .github/scripts/check-size-budget.sh:
 #
-# The budget comes from a measurement, not a target: M1.0 measured the
-# binary and set the budget 10% above it. Lowering it is always allowed;
-# raising it needs a reason on the budget's line:
-#   <bytes>  # raised: <reason>
-42234570  # raised: AccessKit's AT-SPI adapter (accesskit_unix and zbus) for screen readers on Linux, M5.11: 38395064 bytes on ubuntu-latest (PR #109); the budget is 110% of it
+# - erk: the `erk` binary built on Linux (x86_64, ubuntu-latest) with the
+#   default release profile, in the `size` CI job;
+# - erk_ffi.dll and liberk_ffi.so: the C ABI library the Python wheels ship
+#   (M6.2), built for Windows on windows-latest and for Linux in the
+#   manylinux_2_28 container, in the `wheels` CI jobs.
+#
+# A budget comes from a measurement, not a target: the build is measured
+# and the budget set 10% above it. Lowering one is always allowed; raising
+# one needs a reason on its line:
+#   <name> <bytes>  # raised: <reason>
+erk 42234570  # raised: AccessKit's AT-SPI adapter (accesskit_unix and zbus) for screen readers on Linux, M5.11: 38395064 bytes on ubuntu-latest (PR #109); the budget is 110% of it

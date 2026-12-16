@@ -4,8 +4,8 @@
 Bun'da JavaScript/TypeScript. Hepsi aynı C-ABI'den (`include/erk.h`,
 `erk_ffi` paylaşımlı kütüphanesi); hiçbiri `erk`'in Rust API'sine
 bağlanmaz ve hiçbiri Erk'e bir betik motoru getirmez: dil süreci host'tur,
-Erk çizer ve olayları bildirir. Kabul: `pip install erk` Windows ve
-Linux'ta çalışıyor ve README'deki Python örneği bir pencere açıp bir
+Erk çizer ve olayları bildirir. Kabul: `pip install erk-engine` Windows
+ve Linux'ta çalışıyor ve README'deki Python örneği bir pencere açıp bir
 tıklamaya yanıt veriyor; aynı örnek Go ile çalışıyor; sayaç ve TodoMVC
 TypeScript ile hem Node.js'te hem Bun'da çalışıyor (`npm install`, `bun add`;
 Windows ve Linux); silinmiş bir düğüme dokunan kod dilin hatasını alıyor,
@@ -164,6 +164,9 @@ yalnızca derlemede), TypeScript (Apache-2.0, yalnızca CI'da). Erk'in
   derlediği paketlerle de ölçülebilir (`pip install ./dist/erk-….whl`,
   `npm install ./erk-….tgz`, `bun add ./erk-….tgz`). Öneri: adlar
   erkenden alınır, gerçek yayımlama M8'in 1.0'ıyla. M6.2'de.
+  **Python'da cevap (M6.2):** `erk` PyPI'de dolu; paketin adı `erk-engine`,
+  içe aktarılan modül `erk`. Ad kayıtta alınmadı; alınması ve yayımlama
+  proje sahibinin kararı. npm M6.5'te.
 - **Go'da kütüphanenin dağıtımı.** Go modülü kaynak koddur; `erk_ffi`
   kullanıcıya nasıl ulaşır?
   - Paylaşımlı kütüphane, bir sürüm arşivi ve `pkg-config` dosyasıyla
@@ -176,12 +179,18 @@ yalnızca derlemede), TypeScript (Apache-2.0, yalnızca CI'da). Erk'in
 - **Linux wheel'inin glibc tabanı.** Kütüphane `manylinux_2_28`
   kapsayıcısında mı derlenir, yoksa wheel CI makinesinin glibc'siyle mi
   etiketlenir (daha dar)? `auditwheel` denetimi CI'da. M6.2'de.
+  **Cevap (M6.2):** `manylinux_2_28` kapsayıcısında derleniyor; gerekçesi
+  M6.2'nin yürütme notlarında.
 - **macOS.** Kabul Windows ve Linux. Bağlamaların ekransız testleri macOS'ta
   da koşar (CI zaten üç işletim sisteminde), paketler macOS için M8'e kadar
   derlenmez. Pompalanan pencere macOS'ta elle denenir.
 - **Python'da asyncio.** `App.run()` döngüyü kendisi sürer. asyncio'nun
   döngüsüyle birlikte çalışmak (`await app.run_async()`) M6'nın kabulünde
   yok; pompa bunu ucuz kılarsa M6.2'de, değilse "Later".
+  **M6.2: "Later".** Pompa bunu mümkün kılıyor: `run_async` asyncio'nun
+  döngüsünden beklemeden pompalar. Ama beklemeden pompalamanın boştaki
+  CPU'su ve gecikmesi JS'in ölçütleriyle (karar 6) aynı soru ve M6.4'te
+  ölçülüyor; cevap oradan gelir.
 
 ## Genel kısıtlar
 
@@ -246,17 +255,17 @@ yalnızca derlemede), TypeScript (Apache-2.0, yalnızca CI'da). Erk'in
 
 ### M6.2: Python, nesne katmanı ve wheel
 
-- [ ] `App`, `Element`, `app.query("#send")`, `el.on("click", fn)`,
+- [x] `App`, `Element`, `app.query("#send")`, `el.on("click", fn)`,
   `with app.transaction():`, öznitelik, sınıf, metin ve değer
   özellikleri; `App.run()` pompayla, Ctrl+C pencereyi kapatıyor.
-- [ ] README'deki Python örneği: bir pencere, bir düğme, tıklamaya yanıt.
+- [x] README'deki Python örneği: bir pencere, bir düğme, tıklamaya yanıt.
   CI'da ekransız sürümü koşuyor.
-- [ ] TodoMVC Python'da; ekransız karesi Rust'ın altın görüntüsüne eşit
+- [x] TodoMVC Python'da; ekransız karesi Rust'ın altın görüntüsüne eşit
   (karar 11).
-- [ ] Wheel'ler (Windows, Linux) CI'da önceden derlenmiş kütüphaneden;
+- [x] Wheel'ler (Windows, Linux) CI'da önceden derlenmiş kütüphaneden;
   temiz bir sanal ortama kurulup örnek çalıştırılıyor. Dağıtılan
   kütüphanenin boyutu `size-budget.txt`'te.
-- [ ] Açık sorular: paket adı, glibc tabanı.
+- [x] Açık sorular: paket adı, glibc tabanı.
 
 ### M6.3: Go
 
@@ -315,7 +324,7 @@ gelir ve bağlama kararlarının (karar 5) dayanağıdır.
 
 ### M6 kabulü
 
-- [ ] `pip install erk` Windows ve Linux'ta çalışıyor; README'deki Python
+- [ ] `pip install erk-engine` Windows ve Linux'ta çalışıyor; README'deki Python
   örneği bir pencere açıp bir tıklamaya yanıt veriyor (test; pencereyle
   elle).
 - [ ] Aynı örnek Go ile çalışıyor.
@@ -368,3 +377,21 @@ gelir ve bağlama kararlarının (karar 5) dayanağıdır.
 | Python sürümü | CI bağlamayı desteklenen en eski sürümle, Python 3.11 ile sınıyor (`actions/setup-python`). Kurulum, Stylo'nun derleme betiği imajın kendi Python'unu kullansın diye derleme ve testlerden sonra. Yerelde 3.14 ile koştu |
 | Bağımlılıklar | Bağlamanın tek bağımlılığı cffi (MIT-0); onun getirdiği pycparser (BSD-3-Clause) yalnızca `build_ffi.py`'de kullanılıyor. Testleri pytest (MIT) koşuyor. Sürümleri `requirements-test.txt`'te sabit |
 | Windows'ta faulthandler | Bu makinede pytest'in faulthandler'ı `erk_app_create` sırasında "access violation" bildirdi; testler yine geçti. İstisnanın adresi, güvenlik yazılımının süreçlere enjekte ettiği bir DLL'e (`TmUmEvt64.dll`) çıktı; istisnayı o DLL kendisi yakalıyor. Erk'in değil; CI'da yok |
+
+### M6.2
+
+| Konu | Not |
+|---|---|
+| Paket adı | `erk` PyPI'de başka bir projenin (2026-12-16'da 0.9.11). Paketin adı açık sorudaki yedek: `erk-engine`; içe aktarılan modül yine `erk` (`pillow` ve `PIL` gibi). Kabuldeki `pip install erk` satırları `pip install erk-engine` oldu. Ad kayıtta alınmadı |
+| Derleme arka ucu | Karar 2 "düz bir Python derleme arka ucu" diyordu, hangisi olacağını M6.2'ye bırakıyordu. Paketin kendi arka ucu oldu (`backend/erk_wheel.py`, PEP 517, yalnızca standart kütüphane). Reddedilenler: hatchling ve setuptools. İkisi de saf Python'u varsayıyor; `py3-none-<platform>` etiketi ve paketin içindeki ikili için bir kanca ya da seçenek ister. Bu, derlemeye yeni bir bağımlılık getirirdi; tek işi zaten sahnelenmiş dosyaları zip'lemek olan bir iş için. Arka uç sahnelenmemiş paketi (kütüphanesiz, üretilmiş modülsüz, lisanssız ya da iki kütüphaneli) reddediyor. Aynı dosyalar aynı wheel'i veriyor (sabit zaman damgası). Kaynak dağıtımı yok: kütüphane Rust workspace'inden derleniyor |
+| glibc tabanı | Linux kütüphanesi `manylinux_2_28` kapsayıcısında derleniyor; `auditwheel repair` wheel'e o etiketi, kütüphanenin glibc sembollerini denetleyerek veriyor. Daha yeni bir sembol gerekirse düşüyor. Başka bir paylaşımlı kütüphane gerekirse auditwheel onu wheel'e aşılar; betik bu durumda da düşüyor, çünkü gözden geçirilmemiş bir bağımlılık olurdu. Reddedilen: runner'ın glibc'si (2.39). Orada bağlanan bir kütüphane yeni sembol sürümleri ister (örneğin glibc 2.34'te libc'ye taşınan pthread işlevleri) ve wheel daha dar etiketlenirdi. 2.28: RHEL 8, Debian 10 ve sonrası. Kütüphanenin Linux bağımlılıkları zaten çalışırken yükleniyor (fontconfig, X11, Wayland, xkbcommon): kapsayıcıda geliştirme paketi gerekmedi |
+| Ctrl+C | `App.run()` en çok 100 ms'lik turlarla pompalıyor (`TURN`); Python sinyali turlar arasında işliyor. Ctrl+C pencereyi kapatıyor, pencere kapanana kadar pompalanıyor ve `run` normal dönüyor: `KeyboardInterrupt` yeniden atılmıyor. Gerekçe: pencerenin kapat düğmesiyle aynı son; `run`'dan sonraki temizlik kodu çalışır. Bir callback'in içinde gelen Ctrl+C, callback'in istisnası gibi pompadan çıkıyor; yol aynı |
+| Pencere testleri | Her biri ayrı bir süreçte (`window_cases.py`): winit süreçte tek olay döngüsüne izin veriyor. Sınadıkları: `run` başka iş parçacığının gönderdiği kapatmayla dönüyor; SIGINT pencereyi kapatıyor; 0,2 sn'lik beş boş tur yaklaşık bir saniye sürüyor ve sınırsız tur gönderilen işle uyanıyor; callback'in istisnası `run`'dan çıkıyor. Böylece M6.1'in sınanmayan (3) maddesi, pompanın süre çevirisi kapandı. CI'da Linux'ta Xvfb altında, Windows'ta runner'ın masaüstünde koşuyor. CI'da ve bu iki sistemde `ERK_WINDOW_TESTS` yoksa test atlanmıyor, düşüyor |
+| TodoMVC'nin pikselleri | Rust örneğinin sayfası Python örneğine kopyalandı; sahneleme betiği Rust'ın altın görüntüsünü testlere kopyalıyor. Rust'ın sayfası değişirse Python'un testi düşer; bilerek, iki örnek aynı kalmalı. Kare premultiplied, PNG düz renkli (Rust'ın `to_png`'si). İlk sürüm alfanın her yerde 255 olduğunu varsaydı ve düştü: gölgenin kenarında 32 piksel 254. Test artık vello_common'ın `take_unpremultiplied`'ını birebir yapıyor (f32 aritmetiği, her adım f32'ye yuvarlanarak) ve kare altın görüntüye bayt bayt eşit. PNG'yi standart kütüphaneyle okuyan küçük bir okuyucu testlerde (`png_reader.py`); kâhinin kendisi de mutasyonla denendi |
+| README örneği | Örnek paketin README'sinde (PyPI'de görünen sayfa). Test, README'deki ilk Python bloğunun `examples/hello.py`'ye birebir eşit olduğunu denetliyor; ekransız test aynı dosyanın `mount`'unu tıklıyor. Kök README'nin "Host languages" satırları M6.6'da. Linux gereksinimi (`libxkbcommon-x11`, M6.0'ın notu) README'de |
+| Wheel'in sınanması | `build-python-wheel.sh`: sahneleme, wheel, Linux'ta auditwheel, sonra yeni bir sanal ortama kurulum. Testler paketin kopyası olmayan bir dizinden, kurulu pakete karşı koşuyor; betik `erk`'in `site-packages`'tan geldiğini denetliyor. Pencere senaryoları (ekran yok) ve arka ucun testleri (kaynak ağacı gerekir) burada değil, rust-checks'te. Wheel'ler CI çıktısı olarak saklanıyor; Windows'ta yerelde de baştan sona koştu (yayın DLL'iyle wheel 9,9 MB) |
+| Boyut bütçesi | `size-budget.txt` adlı satırlara geçti (`erk`, `erk_ffi.dll`, `liberk_ffi.so`); betik ada göre okuyor, aynı adın ikinci satırını reddediyor. Kasıtlı ihlaller (17): bütçe aşımı; bütçesiz ad; eksik dosya; depoda olmayan taban commit (önceden "taban yok" sayılırdı, artık düşürüyor); aynı adın iki satırı; daha uzun bir ad (`erkx`); yorumdaki satır; sayı olmayan bütçe; gerekçesiz, eski gerekçeli ve boş gerekçeli yükseltme; başka bir adın yükseltmesi; bütçe dosyasının olmaması. Yeni gerekçeli yükseltme ve düşürme geçiyor. Bu PR'ın tabanı eski biçimde olduğu için `erk`'in yükseltmesi bu PR'da denetlenemez; satır değişmedi (42234570). Kütüphanelerin bütçesi CI'ın ölçümünün %110'u olacak; ilk koşunun ölçümü bekleniyor (yerelde Windows'ta 25.282.048 bayt) |
+| Kütüphanenin boşaltılması | Pencere senaryoları bu makinede aralıklı olarak (kabaca 12 koşuda 1) "ok" yazdıktan sonra, çıkışta access violation ile düştü. `os._exit` ile çıkınca hiç düşmedi; çöküş yorumlayıcının kapanışındaydı. cffi, kütüphanenin nesnesi toplanınca onu boşaltıyor (`FreeLibrary`, `dlclose`), en geç yorumlayıcının çıkışında. Erk'in iş parçacıkları (Stylo'nun havuzu, raster) ise uygulamadan uzun yaşıyor ve kütüphanenin kodunu koşuyor. Kanıt: kütüphaneyi açıkça kapatmak 6 koşunun 6'sında çökertti, sabitlemek 24'ünde de çökertmedi. Bağlama kütüphaneyi süreç bitene kadar yüklü tutuyor: Windows'ta `GetModuleHandleExW`'nin sabitleme bayrağı, POSIX'te `RTLD_NODELETE`. Test, ayrı bir süreçte kütüphaneyi kapatıp hâlâ yüklü olduğunu denetliyor. Aynısı kütüphaneyi `dlclose` eden her C host'u için geçerli. `erk.h`'nin ve p1-contract'ın "kütüphane boşaltılmaz" demesi açık iş |
+| Lisans bildirimleri | Wheel Erk'in iki lisansını taşıyor. Kütüphanenin içindeki bağımlılıkların bildirimleri (Stylo'nun MPL-2.0'ı, gömülü fontların OFL-1.1'i ve atıf isteyen öbürleri) henüz hiçbir dağıtımda yok. Wheel'ler bugün yalnızca CI çıktısı; kayda yayımlamadan önce gelmeli (M8, dağıtım) |
+| Bağımlılıklar | Yeni bağımlılık yok. Arka uç yalnızca standart kütüphaneyi kullanıyor. auditwheel (MIT) yalnızca CI'da, manylinux kapsayıcısının içinde |
+| Mutasyonlar | Koşu sürüyor |

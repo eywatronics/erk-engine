@@ -133,6 +133,9 @@ jobs:
           python-version: "3.11"
       - name: The Python binding's test dependencies
         run: python -m pip install -r bindings/python/requirements-test.txt
+      # The window's cases (M6.2: App.run, Ctrl+C, the turn's timeout) need
+      # a display: Xvfb on Linux, the runner's desktop on Windows. There
+      # ERK_WINDOW_TESTS is set and the cases run; on macOS they are skipped.
       - name: The Python binding, staged, passes its tests
         shell: bash
         run: |
@@ -143,7 +146,109 @@ jobs:
           esac
           stage="$RUNNER_TEMP/erk-python"
           bash .github/scripts/stage-python-binding.sh "$library" "$stage"
-          cd "$stage" && python -m pytest -q -p no:cacheprovider
+          cd "$stage"
+          case "$RUNNER_OS" in
+            Linux) xvfb-run -a env ERK_WINDOW_TESTS=1 python -m pytest -q -p no:cacheprovider ;;
+            Windows) ERK_WINDOW_TESTS=1 python -m pytest -q -p no:cacheprovider ;;
+            *) python -m pytest -q -p no:cacheprovider ;;
+          esac
+
+  # The Python wheels (M6.2, docs/plans/m6-bindings.md): from a release
+  # build of the C ABI library, by the package's own backend, with no Rust
+  # in the Python build (decision 2). Each wheel is installed into a new
+  # virtual environment and the binding's tests run against it; the
+  # library's size is held to its budget. Linux builds in the manylinux_2_28
+  # container, so that the wheel runs on glibc 2.28 and newer, and
+  # auditwheel checks that it does. The wheels are kept as artifacts:
+  # `pip install erk_engine-...whl`. Publishing to PyPI is not CI's.
+  wheel-linux:
+    runs-on: ubuntu-latest
+    container: quay.io/pypa/manylinux_2_28_x86_64
+    timeout-minutes: 60
+    env:
+      PYTHON: /opt/python/cp311-cp311/bin/python
+      # Stylo's build script runs Python; the image has no python3 on PATH.
+      PYTHON3: /opt/python/cp311-cp311/bin/python
+    steps:
+      # The size budget compares with the base commit: checkout needs git,
+      # or it falls back to a tarball without history.
+      - name: Git for the checkout
+        run: command -v git || dnf install -y git
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # The container's root does not own the checkout; git refuses such a
+      # repository unless told it is safe.
+      - name: The checkout is safe for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Install Rust from rust-toolchain.toml
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Release build of the C ABI library
+        run: cargo build --release -p erk-ffi --locked
+
+      - name: The binding's build dependencies
+        run: $PYTHON -m pip install -r bindings/python/requirements-test.txt
+
+      - name: The wheel, installed into a clean environment, passes the tests
+        run: bash .github/scripts/build-python-wheel.sh target/release/liberk_ffi.so "$RUNNER_TEMP/wheel"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-linux
+          path: ${{ runner.temp }}/wheel/wheelhouse/*.whl
+
+      - name: The library stays within its size budget
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash .github/scripts/check-size-budget.sh liberk_ffi.so target/release/liberk_ffi.so "$BASE"
+
+  wheel-windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Release build of the C ABI library
+        run: cargo build --release -p erk-ffi --locked
+
+      # After the build, whose Stylo build script uses the image's Python.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: The binding's build dependencies
+        run: python -m pip install -r bindings/python/requirements-test.txt
+
+      # Forward slashes: the path goes to bash's globs and to Python alike.
+      - name: The wheel, installed into a clean environment, passes the tests
+        run: bash .github/scripts/build-python-wheel.sh target/release/erk_ffi.dll "${RUNNER_TEMP//\\//}/wheel"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-windows
+          path: ${{ runner.temp }}/wheel/wheelhouse/*.whl
+
+      - name: The library stays within its size budget
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash .github/scripts/check-size-budget.sh erk_ffi.dll target/release/erk_ffi.dll "$BASE"
 
   # Architecture guards. Each one arrives in the same pull request as the thing
   # it protects; see docs/design/p0-verification.md for the schedule and the
@@ -345,7 +450,7 @@ jobs:
       - name: The erk binary stays within its size budget
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: bash .github/scripts/check-size-budget.sh target/release/erk "$BASE"
+        run: bash .github/scripts/check-size-budget.sh erk target/release/erk "$BASE"
 
       # B16 without line tables: the budget reads only the heap's totals,
       # not where each allocation came from.

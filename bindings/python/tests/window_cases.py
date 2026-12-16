@@ -1,0 +1,116 @@
+"""The window's cases, one per process (test_window.py runs them): winit
+allows one event loop in a process, and wants it on the main thread.
+
+    python window_cases.py <case>
+
+Each prints its name and "ok" when it held.
+"""
+
+from __future__ import annotations
+
+import signal
+import sys
+import threading
+import time
+
+import erk
+
+PAGE = '<body style="margin: 0"><p>pencere</p></body>'
+
+
+def window() -> erk.App:
+    app = erk.App(240, 120, title="erk python test")
+    app.load_html(PAGE)
+    return app
+
+
+def settle(app: erk.App) -> None:
+    """Open the window and let the events of its opening pass."""
+    for _ in range(20):
+        assert app.pump(0.05)
+
+
+def run_returns_when_closed() -> None:
+    """`run` pumps until the window closes, here from another thread's
+    posted work."""
+    with window() as app:
+        threading.Timer(0.5, app.post, args=(app.close,)).start()
+        start = time.monotonic()
+        app.run()
+        assert time.monotonic() - start < 30
+        # Closed for good: a turn says so at once.
+        assert app.pump(None) is False
+
+
+def ctrl_c_closes_the_window() -> None:
+    """SIGINT, as Ctrl+C sends it, is handled between turns: it closes the
+    window and `run` returns."""
+    with window() as app:
+        threading.Timer(0.5, signal.raise_signal, args=(signal.SIGINT,)).start()
+        start = time.monotonic()
+        app.run()
+        assert time.monotonic() - start < 30
+        assert app.pump(0) is False
+
+
+def a_turn_waits_as_long_as_it_is_told() -> None:
+    """The timeout crosses as nanoseconds: five idle turns of 0.2 s take
+    about a second, and a turn without a limit waits for posted work."""
+    with window() as app:
+        settle(app)
+        start = time.monotonic()
+        for _ in range(5):
+            assert app.pump(0.2)
+        waited = time.monotonic() - start
+        assert 0.5 <= waited < 10, waited
+
+        woken = threading.Event()
+        threading.Timer(0.3, app.post, args=(woken.set,)).start()
+        start = time.monotonic()
+        turns = 0
+        while not woken.is_set():
+            assert app.pump(None)
+            turns += 1
+        waited = time.monotonic() - start
+        # A turn that did not wait would spin thousands of times.
+        assert turns < 20, turns
+        assert 0.25 <= waited < 30, waited
+
+        app.close()
+        while app.pump(0.05):
+            pass
+
+
+def an_exception_comes_out_of_run() -> None:
+    """A callback's exception ends `run`, raised from it."""
+    with window() as app:
+
+        def broken() -> None:
+            raise LookupError("from the window")
+
+        threading.Timer(0.5, app.post, args=(broken,)).start()
+        try:
+            app.run()
+        except LookupError as error:
+            assert str(error) == "from the window"
+        else:
+            raise AssertionError("run returned")
+        app.close()
+        while app.pump(0.05):
+            pass
+
+
+CASES = {
+    case.__name__: case
+    for case in (
+        run_returns_when_closed,
+        ctrl_c_closes_the_window,
+        a_turn_waits_as_long_as_it_is_told,
+        an_exception_comes_out_of_run,
+    )
+}
+
+if __name__ == "__main__":
+    name = sys.argv[1]
+    CASES[name]()
+    print(name, "ok")

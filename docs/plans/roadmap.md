@@ -446,14 +446,14 @@ kararlarında, gerekçesiyle:
 | Adım | Kapsam | Durum |
 |---|---|---|
 | M6.0 | Pencereyi host'un döngüsünden pompalamak (`erk_app_pump`, ABI 21) | Bitti: `erk_app_pump` ve `erk_app_close`; pencere testi Linux (Xvfb, gerçek tıklama) ve Windows CI'da |
-| M6.1 | Python, düşük seviye (cffi ABI kipi); C-ABI'den başka yol olmadığının ve kapsamın muhafızları | Yeni |
-| M6.2 | Python, nesne katmanı, README örneği, TodoMVC, wheel'ler | Yeni |
+| M6.1 | Python, düşük seviye (cffi ABI kipi); C-ABI'den başka yol olmadığının ve kapsamın muhafızları | Bitti: `erk.h`'nin her işlevi Python'da; üç muhafız, 25 kasıtlı ihlalle |
+| M6.2 | Python, nesne katmanı, README örneği, TodoMVC, wheel'ler | Bitti: `App` ve `Element`; TodoMVC'nin karesi Rust'ın altın görüntüsüne eşit; Windows ve `manylinux_2_28` wheel'leri temiz ortamda sınanıyor; paket `erk-engine` |
 | M6.3 | Go (cgo), README örneği, TodoMVC | Yeni |
 | M6.4 | JS/TS: B21 ölçümü, Node-API eklentisi, pompa Node ve Bun'ın döngüsünde | Yeni |
 | M6.5 | JS/TS: npm paketleri, sayaç ve TodoMVC TypeScript ile Node ve Bun'da | Yeni |
 | M6.6 | Kabul: bellek, B21, README | Yeni |
 
-**Kabul:** `pip install erk` Windows ve Linux'ta çalışıyor; README'deki Python
+**Kabul:** `pip install erk-engine` (`erk` adı PyPI'de dolu) Windows ve Linux'ta çalışıyor; README'deki Python
 örneği bir pencere açıp bir tıklamaya yanıt veriyor. Aynı örnek Go ile de
 çalışıyor. Sayaç ve TodoMVC TypeScript ile yazılmış halde hem Node.js'te
 hem Bun'da çalışıyor (`npm install` ve `bun add` ile, Windows ve Linux);
