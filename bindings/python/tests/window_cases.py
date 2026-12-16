@@ -71,15 +71,20 @@ def ctrl_c_closes_the_window() -> None:
 
 
 def a_turn_waits_as_long_as_it_is_told() -> None:
-    """The timeout crosses as nanoseconds: five idle turns of 0.2 s take
-    about a second, and a turn without a limit waits for posted work."""
+    """The timeout crosses as nanoseconds: turns of 0.2 s for 1.5 s are a
+    handful, and turns without a limit are few while waiting for posted
+    work. Counted, not timed one by one: under Xvfb a settled window
+    still gets bursts of events, each ending a turn at once (five turns
+    once took 0.8 ms). A turn that did not wait would spin tens of
+    thousands of times."""
     with window() as app:
         settle(app)
         start = time.monotonic()
-        for _ in range(5):
+        turns = 0
+        while time.monotonic() - start < 1.5:
             assert app.pump(0.2)
-        waited = time.monotonic() - start
-        assert 0.5 <= waited < 10, waited
+            turns += 1
+        assert turns < 300, turns
 
         woken = threading.Event()
         threading.Timer(0.3, app.post, args=(woken.set,)).start()
@@ -89,8 +94,7 @@ def a_turn_waits_as_long_as_it_is_told() -> None:
             assert app.pump(None)
             turns += 1
         waited = time.monotonic() - start
-        # A turn that did not wait would spin thousands of times.
-        assert turns < 20, turns
+        assert turns < 300, turns
         assert 0.25 <= waited < 30, waited
 
         app.close()

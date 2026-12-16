@@ -316,6 +316,23 @@ def test_type_and_press_reach_a_focused_field(app):
     assert field.value == "a "
 
 
+def test_run_pumps_in_turns_short_enough_for_ctrl_c(app, monkeypatch):
+    # Python handles a signal only between calls into Erk. A turn with no
+    # limit would hold Ctrl+C until the window's next event, and one of
+    # no time would spin. The window cases see this only when no stray
+    # event comes along to end the turn anyway.
+    turns = []
+
+    def pump(self, timeout=0.0):
+        turns.append(timeout)
+        return len(turns) < 3
+
+    monkeypatch.setattr(erk.App, "pump", pump)
+    app.run()
+    assert len(turns) == 3
+    assert all(turn is not None and 0 < turn <= 0.5 for turn in turns), turns
+
+
 def test_a_typed_space_is_the_space_key(app):
     # A focused checkbox toggles on Space, as a keyboard sends it: a named
     # key, not the character " ".
