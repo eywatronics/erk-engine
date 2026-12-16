@@ -25,9 +25,17 @@ def window() -> erk.App:
 
 
 def settle(app: erk.App) -> None:
-    """Open the window and let the events of its opening pass."""
-    for _ in range(20):
+    """Open the window and let the events of its opening pass: until three
+    turns in a row wait out their 0.05 s. A fixed count of turns was not
+    enough under Xvfb, where the opening's events kept coming after a
+    second."""
+    deadline = time.monotonic() + 15
+    quiet = 0
+    while quiet < 3:
+        assert time.monotonic() < deadline, "the window never went idle"
+        start = time.monotonic()
         assert app.pump(0.05)
+        quiet = quiet + 1 if time.monotonic() - start >= 0.04 else 0
 
 
 def run_returns_when_closed() -> None:
@@ -44,14 +52,21 @@ def run_returns_when_closed() -> None:
 
 def ctrl_c_closes_the_window() -> None:
     """SIGINT, as Ctrl+C sends it, is handled between turns: it closes the
-    window and `run` returns. It comes once the window is idle: while it
-    opens, events end every turn anyway, and a turn with no limit would
-    let the signal through too."""
+    window and `run` returns, within a turn or two of the signal. It comes
+    once the window is idle: while it opens, events end every turn anyway,
+    and a turn with no limit would let the signal through too."""
     with window() as app:
-        threading.Timer(3.0, signal.raise_signal, args=(signal.SIGINT,)).start()
-        start = time.monotonic()
+        settle(app)
+        sent: list[float] = []
+
+        def interrupt() -> None:
+            sent.append(time.monotonic())
+            signal.raise_signal(signal.SIGINT)
+
+        threading.Timer(0.5, interrupt).start()
         app.run()
-        assert time.monotonic() - start < 30
+        # A turn with no limit would wait for the window's next event.
+        assert time.monotonic() - sent[0] < 2, time.monotonic() - sent[0]
         assert app.pump(0) is False
 
 
