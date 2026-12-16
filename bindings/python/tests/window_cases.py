@@ -44,9 +44,11 @@ def run_returns_when_closed() -> None:
 
 def ctrl_c_closes_the_window() -> None:
     """SIGINT, as Ctrl+C sends it, is handled between turns: it closes the
-    window and `run` returns."""
+    window and `run` returns. It comes once the window is idle: while it
+    opens, events end every turn anyway, and a turn with no limit would
+    let the signal through too."""
     with window() as app:
-        threading.Timer(0.5, signal.raise_signal, args=(signal.SIGINT,)).start()
+        threading.Timer(3.0, signal.raise_signal, args=(signal.SIGINT,)).start()
         start = time.monotonic()
         app.run()
         assert time.monotonic() - start < 30

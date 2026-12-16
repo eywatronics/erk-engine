@@ -12,3 +12,5 @@
 # one needs a reason on its line:
 #   <name> <bytes>  # raised: <reason>
 erk 42234570  # raised: AccessKit's AT-SPI adapter (accesskit_unix and zbus) for screen readers on Linux, M5.11: 38395064 bytes on ubuntu-latest (PR #109); the budget is 110% of it
+erk_ffi.dll 27805747  # the C ABI library on windows-latest, M6.2: 25277952 bytes (PR #169's first run); the budget is 110% of it
+liberk_ffi.so 43117131  # the C ABI library in the manylinux_2_28 container, M6.2: 39197392 bytes (PR #169's first run); the budget is 110% of it

@@ -316,6 +316,16 @@ def test_type_and_press_reach_a_focused_field(app):
     assert field.value == "a "
 
 
+def test_a_typed_space_is_the_space_key(app):
+    # A focused checkbox toggles on Space, as a keyboard sends it: a named
+    # key, not the character " ".
+    box = app.query("#box")
+    box.focus()
+    app.type(" ")
+    app.tick(2)
+    assert box.checked is True
+
+
 def test_next_tick_is_none_until_something_moves(app):
     assert app.next_tick() is None
     app.query("#field").focus()

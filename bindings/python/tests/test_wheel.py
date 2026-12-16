@@ -110,6 +110,9 @@ def test_the_same_files_make_the_same_wheel(staged, tmp_path):
     first = erk_wheel.build(staged, tmp_path / "one")
     second = erk_wheel.build(staged, tmp_path / "two")
     assert (tmp_path / "one" / first).read_bytes() == (tmp_path / "two" / second).read_bytes()
+    # Not by the luck of one second: no entry carries the time of the build.
+    with zipfile.ZipFile(tmp_path / "one" / first) as wheel:
+        assert {entry.date_time for entry in wheel.infolist()} == {erk_wheel.EPOCH}
 
 
 def test_a_package_without_a_library_makes_no_wheel(staged, tmp_path):
