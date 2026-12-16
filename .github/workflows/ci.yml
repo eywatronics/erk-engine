@@ -94,7 +94,9 @@ jobs:
       # without a window, clicks a button and gets the event, and checks
       # that strings are copied, buffers filled whole or not at all and
       # destroy called once. On Linux under AddressSanitizer, which also
-      # reports leaks at exit.
+      # reports leaks at exit. b21.c, B21's floor (M6.4), builds with it and
+      # runs once, checking the page it builds: a measurement that no longer
+      # builds is found here, not when it is next needed.
       - name: The C example builds and runs (Linux, AddressSanitizer)
         if: runner.os == 'Linux'
         run: |
@@ -102,6 +104,10 @@ jobs:
             -Iinclude examples/c/hello.c -Ltarget/debug -lerk_ffi \
             -Wl,-rpath,"$PWD/target/debug" -o target/debug/hello
           ./target/debug/hello
+          gcc -std=c11 -Wall -Wextra -Werror -fsanitize=address -fno-omit-frame-pointer \
+            -Iinclude examples/c/b21.c -Ltarget/debug -lerk_ffi \
+            -Wl,-rpath,"$PWD/target/debug" -o target/debug/b21
+          ./target/debug/b21 1
       # The same program pumps a window too (M6.0). Leaks are the run
       # above's to check: this one loads the platform's X libraries, whose
       # allocations at exit are not Erk's.
@@ -114,6 +120,9 @@ jobs:
           clang -std=c11 -Wall -Wextra -Werror -Iinclude examples/c/hello.c \
             -Ltarget/debug -lerk_ffi -Wl,-rpath,"$PWD/target/debug" -o target/debug/hello
           ./target/debug/hello
+          clang -std=c11 -Wall -Wextra -Werror -Iinclude examples/c/b21.c \
+            -Ltarget/debug -lerk_ffi -Wl,-rpath,"$PWD/target/debug" -o target/debug/b21
+          ./target/debug/b21 1
       - name: The C example builds and runs (Windows)
         if: runner.os == 'Windows'
         shell: bash
@@ -121,6 +130,9 @@ jobs:
           clang -std=c11 -Wall -Wextra -Werror -Iinclude examples/c/hello.c \
             target/debug/erk_ffi.dll.lib -o target/debug/hello.exe
           ./target/debug/hello.exe
+          clang -std=c11 -Wall -Wextra -Werror -Iinclude examples/c/b21.c \
+            target/debug/erk_ffi.dll.lib -o target/debug/b21.exe
+          ./target/debug/b21.exe 1
 
       # The Python binding (M6.1) over the library just built, on the oldest
       # Python it supports. Staged into a new directory holding the binding,
@@ -152,6 +164,8 @@ jobs:
             Windows) ERK_WINDOW_TESTS=1 python -m pytest -q -p no:cacheprovider ;;
             *) python -m pytest -q -p no:cacheprovider ;;
           esac
+          # B21 (M6.4) runs once: it checks the page it builds.
+          python bench/b21.py 1
 
       # The Go binding (M6.3) over the same library, staged as a user gets
       # it: the release archive (erk.h, the library, erk.pc) beside the
@@ -201,6 +215,8 @@ jobs:
             Windows) ERK_WINDOW_TESTS=1 go test -count=1 ./... ;;
             *) go test -count=1 ./... ;;
           esac
+          # B21 (M6.4) runs once: it checks the page it builds.
+          go run ./bench/b21 1
 
   # The Python wheels (M6.2, docs/plans/m6-bindings.md): from a release
   # build of the C ABI library, by the package's own backend, with no Rust

@@ -22,6 +22,11 @@ import (
 
 const windowCase = "ERK_GO_WINDOW_CASE"
 
+// stillRunning is how long a case runs before it writes where every
+// goroutine is and exits: before TestWindow's 120 s, which kill the case
+// and keep only what it wrote. A case that hung then says where.
+const stillRunning = 90 * time.Second
+
 func TestMain(m *testing.M) {
 	if name := os.Getenv(windowCase); name != "" {
 		run, ok := windowCases[name]
@@ -29,6 +34,12 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, "no window case", name)
 			os.Exit(2)
 		}
+		time.AfterFunc(stillRunning, func() {
+			stacks := make([]byte, 1<<20)
+			stacks = stacks[:runtime.Stack(stacks, true)]
+			fmt.Fprintf(os.Stderr, "%s still running after %v:\n%s", name, stillRunning, stacks)
+			os.Exit(3)
+		})
 		if err := run(); err != nil {
 			fmt.Fprintln(os.Stderr, name+":", err)
 			os.Exit(1)
@@ -40,7 +51,15 @@ func TestMain(m *testing.M) {
 }
 
 func window() (*App, error) {
-	app, err := NewApp(Config{Width: 240, Height: 120, Title: "erk go test"})
+	// Erk's messages go to stderr: what a case wrote is all TestWindow
+	// shows of it.
+	app, err := NewApp(Config{
+		Width: 240, Height: 120, Title: "erk go test",
+		Log: func(level uint32, message string) {
+			fmt.Fprintf(os.Stderr, "erk %d: %s\n", level, message)
+		},
+		LogLevel: LogInfo,
+	})
 	if err != nil {
 		return nil, err
 	}
