@@ -9,7 +9,10 @@ an exception of its own class.
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -56,6 +59,44 @@ def test_the_library_is_the_packages_own_loaded_by_its_full_path():
     assert path.is_absolute()
     assert path.parent == Path(ll.__file__).resolve().parent
     assert path.is_file()
+
+
+STAYS_LOADED = """
+import ctypes, os, sys
+from erk import lowlevel as ll
+ll.ffi.dlclose(ll.lib)
+if sys.platform == "win32":
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.GetModuleHandleW.argtypes = (ctypes.c_wchar_p,)
+    kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+    loaded = bool(kernel32.GetModuleHandleW(ll.LIBRARY))
+else:
+    try:
+        ctypes.CDLL(ll.LIBRARY, mode=os.RTLD_NOW | os.RTLD_NOLOAD)
+        loaded = True
+    except OSError:
+        loaded = False
+print("loaded" if loaded else "unloaded")
+"""
+
+
+def test_the_library_stays_loaded_until_the_process_ends():
+    """cffi unloads a library when its object is collected, at the
+    interpreter's exit at the latest. Erk's threads (Stylo's pool, the
+    raster thread) outlive the app and run the library's code: unloaded
+    under them, the process crashed at exit (M6.2, the window cases). The
+    library is pinned; closing it, in a process of its own, leaves it."""
+    import erk
+
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(Path(erk.__file__).resolve().parent.parent), env.get("PYTHONPATH", "")]
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", STAYS_LOADED], capture_output=True, text=True, timeout=60, env=env
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.strip() == "loaded"
 
 
 def test_the_abi_version_is_the_one_the_binding_was_written_for():

@@ -21,6 +21,7 @@ The object layer (`App`, `Element`) is built on this one in M6.2.
 from __future__ import annotations
 
 import itertools
+import os
 import sys
 import threading
 from dataclasses import dataclass
@@ -64,8 +65,34 @@ def _check_abi(library, header_version: int) -> None:
         )
 
 
+# GetModuleHandleExW's flag that keeps a module loaded until the process
+# ends, whatever FreeLibrary is called after.
+_GET_MODULE_HANDLE_EX_FLAG_PIN = 0x1
+
+
+def _pin_windows(path: str) -> None:
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    get = kernel32.GetModuleHandleExW
+    get.argtypes = (wintypes.DWORD, wintypes.LPCWSTR, ctypes.POINTER(wintypes.HMODULE))
+    get.restype = wintypes.BOOL
+    module = wintypes.HMODULE()
+    if not get(_GET_MODULE_HANDLE_EX_FLAG_PIN, path, ctypes.byref(module)):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
 def _load():
-    library = ffi.dlopen(LIBRARY)
+    # The library stays loaded until the process ends. cffi unloads it when
+    # its object is collected, at the interpreter's exit at the latest, and
+    # Erk's threads (Stylo's pool, the raster thread) outlive the app: the
+    # library unloaded under them crashed the process at exit (M6.2).
+    if sys.platform == "win32":
+        library = ffi.dlopen(LIBRARY)
+        _pin_windows(LIBRARY)
+    else:
+        library = ffi.dlopen(LIBRARY, os.RTLD_NOW | os.RTLD_NODELETE)
     _check_abi(library, library.ERK_ABI_VERSION)
     return library
 
