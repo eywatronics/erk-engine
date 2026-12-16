@@ -153,6 +153,55 @@ jobs:
             *) python -m pytest -q -p no:cacheprovider ;;
           esac
 
+      # The Go binding (M6.3) over the same library, staged as a user gets
+      # it: the release archive (erk.h, the library, erk.pc) beside the
+      # module, in a new directory, so that a binding reaching into crates/
+      # or target/ fails here (M6 guard b). cgo's flags come from erk.pc
+      # through pkg-config; the Windows image has none, so there they are
+      # erk.pc's by hand, and cgo builds with the image's MinGW-w64 gcc.
+      # The window's cases run as Python's do.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: bindings/go/go.mod
+          # No dependencies, so nothing to cache: no go.sum to key it.
+          cache: false
+      - name: The Go binding, staged, passes its tests
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) library=target/debug/liberk_ffi.so ;;
+            macOS) library=target/debug/liberk_ffi.dylib ;;
+            Windows) library=target/debug/erk_ffi.dll ;;
+          esac
+          export CGO_ENABLED=1
+          if [ "$RUNNER_OS" = Windows ]; then
+            stage="$(cygpath -m "$RUNNER_TEMP")/erk-go"
+            bash .github/scripts/stage-go-binding.sh "$library" "$stage"
+            gcc --version | head -1
+            export CGO_CFLAGS="-I$stage/erk" CGO_LDFLAGS="-L$stage/erk"
+            # erk_ffi.dll is found on PATH when the tests run.
+            PATH="$(cygpath -u "$stage/erk"):$PATH"
+          else
+            stage="$RUNNER_TEMP/erk-go"
+            bash .github/scripts/stage-go-binding.sh "$library" "$stage"
+            export PKG_CONFIG_PATH="$stage/erk"
+            CGO_CFLAGS="$(pkg-config --cflags erk)"
+            CGO_LDFLAGS="$(pkg-config --libs erk)"
+            export CGO_CFLAGS CGO_LDFLAGS
+          fi
+          cd "$stage/go"
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "not gofmt'ed: $unformatted"
+            exit 1
+          fi
+          go vet ./...
+          case "$RUNNER_OS" in
+            Linux) xvfb-run -a env ERK_WINDOW_TESTS=1 go test -count=1 ./... ;;
+            Windows) ERK_WINDOW_TESTS=1 go test -count=1 ./... ;;
+            *) go test -count=1 ./... ;;
+          esac
+
   # The Python wheels (M6.2, docs/plans/m6-bindings.md): from a release
   # build of the C ABI library, by the package's own backend, with no Rust
   # in the Python build (decision 2). Each wheel is installed into a new

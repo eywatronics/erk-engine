@@ -5,8 +5,9 @@
 # erk.h no longer has, fails too, so the list cannot go stale.
 #
 # The Python binding calls the C functions as `lib.erk_name` in its
-# package (bindings/python/erk), the only spelling it uses; its tests do
-# not count.
+# package (bindings/python/erk), the only spelling it uses; the Go binding
+# as `C.erk_name` in its package's own files (bindings/go/*.go, cgo's one
+# spelling). Their tests, examples and tools do not count.
 set -euo pipefail
 
 header=include/erk.h
@@ -76,5 +77,14 @@ fi
 python_used=$(grep -rhoE '\blib\.erk_[a-z0-9_]+' --include='*.py' "$package" \
   | sed 's/^lib\.//' | sort -u || [ $? -eq 1 ])
 check python "$python_used" bindings/python/unwrapped.txt
+
+module=bindings/go
+if ! ls "$module"/*.go > /dev/null 2>&1; then
+  echo "no Go package in $module"
+  exit 1
+fi
+go_used=$(find "$module" -maxdepth 1 -name '*.go' ! -name '*_test.go' -print0 \
+  | xargs -0 grep -hoE '\bC\.erk_[a-z0-9_]+' | sed 's/^C\.//' | sort -u || [ $? -eq 1 ])
+check go "$go_used" bindings/go/unwrapped.txt
 
 exit "$failed"
