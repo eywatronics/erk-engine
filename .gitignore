@@ -3,3 +3,5 @@
 /fuzz/corpus
 /fuzz/artifacts
 /tests/memory-compare/electron/node_modules
+/bindings/node/node_modules
+/bindings/node/build

@@ -11,6 +11,10 @@
 # #include or #import in C, C++, Objective-C or a Go cgo preamble (whose
 # lines are comments: `// #include "erk.h"`) names erk.h, or a system
 # header in <> that is neither a path out (`..`) nor one of Erk's.
+#
+# The files are git's: tracked, or new and not ignored. What a binding's
+# own tools fetch or build (node_modules, build/) is ignored and not the
+# binding's code; a file added to it anyway is tracked, and checked.
 set -euo pipefail
 
 if [ ! -d bindings ]; then
@@ -18,16 +22,33 @@ if [ ! -d bindings ]; then
   exit 1
 fi
 
+listing=$(mktemp)
+trap 'rm -f "$listing"' EXIT
+git ls-files -z --cached --others --exclude-standard -- bindings > "$listing"
+files=()
+while IFS= read -r -d '' file; do
+  # A tracked file deleted in the working tree is not there to read.
+  if [ -f "$file" ]; then
+    files+=("$file")
+  fi
+done < "$listing"
+if [ "${#files[@]}" -lt 10 ]; then
+  echo "git lists ${#files[@]} files under bindings/: this check looks at nothing"
+  exit 1
+fi
+
 failed=0
 
-rust=$(find bindings \( -iname 'cargo.toml' -o -iname 'cargo.lock' -o -iname '*.rs' \) -print)
+rust=$(printf '%s\n' "${files[@]}" | grep -iE '(^|/)(cargo\.toml|cargo\.lock|[^/]*\.rs)$' \
+  || [ $? -eq 1 ])
 if [ -n "$rust" ]; then
   echo "Rust under bindings/; a binding is built from erk.h and the library:"
   echo "$rust"
   failed=1
 fi
 
-builders=$(grep -rniE 'maturin|setuptools[-_]rust|pyo3|cargo (build|rustc)' bindings || [ $? -eq 1 ])
+builders=$(grep -HniE 'maturin|setuptools[-_]rust|pyo3|cargo (build|rustc)' -- "${files[@]}" \
+  || [ $? -eq 1 ])
 if [ -n "$builders" ]; then
   echo "something under bindings/ builds Rust:"
   echo "$builders"
@@ -35,8 +56,8 @@ if [ -n "$builders" ]; then
 fi
 
 directive='[[:space:]]*(//|/?\*)?[[:space:]]*#[[:space:]]*(include|import)[[:space:]]*'
-# grep -rn prints path:line:text, so the directive follows that prefix.
-includes=$(grep -rnE "^$directive"'["<]' bindings | sed -E 's/^([^:]*):([0-9]+):/\1@\2@/' \
+# grep -Hn prints path:line:text, so the directive follows that prefix.
+includes=$(grep -HnE "^$directive"'["<]' -- "${files[@]}" | sed -E 's/^([^:]*):([0-9]+):/\1@\2@/' \
   || [ $? -eq 1 ])
 at="^[^@]*@[0-9]+@$directive"
 others=$(grep -vE "$at"'("erk\.h"|<erk\.h>|<[^">]+>)' <<< "$includes" || [ $? -eq 1 ])

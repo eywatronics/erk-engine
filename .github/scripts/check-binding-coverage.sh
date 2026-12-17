@@ -7,7 +7,9 @@
 # The Python binding calls the C functions as `lib.erk_name` in its
 # package (bindings/python/erk), the only spelling it uses; the Go binding
 # as `C.erk_name` in its package's own files (bindings/go/*.go, cgo's one
-# spelling). Their tests, examples and tools do not count.
+# spelling); the Node addon as `erk_name` in its C (bindings/node/src),
+# with comments, strings and character literals taken out first. Their
+# tests, examples and tools do not count.
 set -euo pipefail
 
 header=include/erk.h
@@ -86,5 +88,18 @@ fi
 go_used=$(find "$module" -maxdepth 1 -name '*.go' ! -name '*_test.go' -print0 \
   | xargs -0 grep -hoE '\bC\.erk_[a-z0-9_]+' | sed 's/^C\.//' | sort -u || [ $? -eq 1 ])
 check go "$go_used" bindings/go/unwrapped.txt
+
+addon=bindings/node/src
+if ! ls "$addon"/*.c > /dev/null 2>&1; then
+  echo "no addon C in $addon"
+  exit 1
+fi
+# One pass from the left: a comment's or a string's start is taken before
+# what is inside it, so "/*" in a string and a quote in a comment are text.
+uncommented=$(perl -0777 -pe '
+  s{/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\\n])*"|'"'"'(?:\\.|[^'"'"'\\\n])*'"'"'}{ }gs
+' "$addon"/*.c)
+node_used=$(grep -oE '\berk_[a-z0-9_]+' <<< "$uncommented" | sort -u || [ $? -eq 1 ])
+check node "$node_used" bindings/node/unwrapped.txt
 
 exit "$failed"
