@@ -480,8 +480,11 @@ test("destroy ends every subscription, log and resource too", () => {
   assert.equal(ll.callbackCount(), before);
 });
 
-test("a headless app has no window to pump", () => {
+test("a headless app has no window to pump or run", async () => {
   assert.throws(() => app.pump(0), (error: ErkError) => error.code === "PLATFORM");
+  await assert.rejects(app.run(), { code: "PLATFORM" });
+  // Refused, it did not stay running: a second run is refused the same way.
+  await assert.rejects(app.run(), { code: "PLATFORM" });
 });
 
 test("the package exports erk.h's keys, modifiers and events", () => {

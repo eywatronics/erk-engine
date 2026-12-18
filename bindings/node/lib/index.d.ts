@@ -77,6 +77,9 @@ export declare class App implements Disposable {
   /** A turn of the window, waiting at most `timeoutMs` (null or Infinity:
    * no limit); false once it has closed. */
   pump(timeoutMs?: number | null): boolean;
+  /** Open the window and turn it from JavaScript's event loop until it
+   * closes; rejects with what a callback threw. */
+  run(): Promise<void>;
   close(): void;
   post(fn: () => void): void;
 

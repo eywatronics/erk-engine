@@ -58,6 +58,13 @@ const eventNames = new Map(Object.entries(EVENTS).map(([name, kind]) => [kind, n
 
 const NO_LIMIT = 0xffff_ffff_ffff_ffffn;
 
+// How often run() turns the window, never waiting in a turn (M6 plan,
+// decision 6). Below 15.6 ms on purpose: Node on Windows keeps the system's
+// 15.6 ms timer steps, and there a 16 ms setTimeout often waits two of them
+// (measured: 37 turns a second); 14 ms waits one (58), and is 14 ms in Bun
+// and elsewhere. The costs are in the plan's notes.
+const TURN_MS = 14;
+
 /** Calls `fn`; null when Erk says there is nothing (NOT_FOUND). */
 function orNull(fn) {
   try {
@@ -83,6 +90,9 @@ function orNull(fn) {
  * `destroy()` ends the app; so does leaving a `using` block. */
 export class App {
   #handle;
+  // run()'s: the next turn's timer, and how its promise settles.
+  #timer = undefined;
+  #settle = undefined;
 
   constructor({
     width = 800,
@@ -128,6 +138,8 @@ export class App {
     if (this.#handle !== null) {
       ll.appDestroy(this.#handle);
       this.#handle = null;
+      // The window is gone with the app: run() has ended.
+      this.#ended()?.resolve();
     }
   }
 
@@ -146,6 +158,48 @@ export class App {
         ? NO_LIMIT
         : BigInt(Math.max(0, Math.round(timeoutMs * 1e6)));
     return ll.appPump(this.handle, ns);
+  }
+
+  /** Open the window and turn it from JavaScript's own event loop until it
+   * closes: a promise that resolves then, or rejects with what a callback
+   * threw (which closed the window) or what a turn failed with. Each turn
+   * handles what happened and paints, without waiting; between turns
+   * JavaScript's timers, promises and I/O run. */
+  run() {
+    if (this.#settle) {
+      const error = new Error("the window is running already");
+      error.code = "ERR_ERK_RUNNING";
+      return Promise.reject(error);
+    }
+    const handle = this.handle;
+    return new Promise((resolve, reject) => {
+      this.#settle = { resolve, reject };
+      const turn = () => {
+        this.#timer = undefined;
+        let open;
+        try {
+          open = ll.appPump(handle, 0n);
+        } catch (error) {
+          this.#ended()?.reject(error);
+          return;
+        }
+        if (!open) {
+          this.#ended()?.resolve();
+        } else if (this.#settle) {
+          this.#timer = setTimeout(turn, TURN_MS);
+        }
+      };
+      turn();
+    });
+  }
+
+  // run() has ended: no more turns; how its promise settles, if it ran.
+  #ended() {
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+    const settle = this.#settle;
+    this.#settle = undefined;
+    return settle;
   }
 
   /** Close the window at the end of this turn; from a callback too. */

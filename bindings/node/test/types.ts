@@ -54,6 +54,8 @@ export function program(): void {
   const frame: Frame = app.frame();
   const next: number | null = app.nextTick();
   app.press(KEY_ENTER);
+  const ran: Promise<void> = app.run();
+  void ran;
   const kind: number = EVENTS.click;
   void [total, made, frame, next, kind];
 

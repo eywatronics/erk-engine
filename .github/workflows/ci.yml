@@ -274,6 +274,21 @@ jobs:
           # B21 (M6.4) runs once in each: it checks the page it builds.
           node bench/b21.mjs 1
           bun bench/b21.mjs 1
+          # app.run()'s measurement (M6.4) runs once in each, briefly. On
+          # Linux a real click (xdotool, under Xvfb) must reach its callback
+          # while run() turns the window; elsewhere it clicks if it can. The
+          # numbers are a shared runner's; the criteria are measured on a
+          # desktop (the plan's notes).
+          case "$RUNNER_OS" in
+            Linux)
+              xvfb-run -a env ERK_RUN_CLICKS=1 node bench/run.mjs 2 10
+              xvfb-run -a env ERK_RUN_CLICKS=1 bun bench/run.mjs 2 10
+              ;;
+            *)
+              node bench/run.mjs 2 10
+              bun bench/run.mjs 2 10
+              ;;
+          esac
 
   # The Python wheels (M6.2, docs/plans/m6-bindings.md): from a release
   # build of the C ABI library, by the package's own backend, with no Rust
