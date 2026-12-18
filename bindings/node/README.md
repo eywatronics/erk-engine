@@ -34,15 +34,20 @@ app.query("#send").on("click", () => {
   clicks += 1;
   out.text = `${clicks} kez gönderildi.`;
 });
-// A turn of the window at a time, until it closes.
-while (app.pump(null)) {}
+await app.run();
 ```
 
-`pump(timeoutMs)` is one turn of the window from your loop: it waits at
-most `timeoutMs` for something to happen (`null`: until something does)
-and gives false once the window has closed. While it waits, JavaScript's
-own timers and promises wait too; an `app.run()` that keeps them going is
-coming.
+`run()` opens the window and turns it from JavaScript's own event loop: a
+turn every 14 ms handles what happened and paints, never waiting, and
+between turns your timers, promises and I/O run as usual. It resolves when
+the window closes, and rejects with what a callback threw (which closes
+the window). An idle window costs about a percent of a core
+(`bench/run.mjs` measures it, with click latency and timer lateness).
+
+`pump(timeoutMs)` is a single turn, for a loop of your own: it waits at
+most `timeoutMs` for something to happen (`null`: until something does),
+holding JavaScript's event loop meanwhile, and gives false once the window
+has closed.
 
 ## Building
 

@@ -287,7 +287,7 @@ yerine şunu koyuyor:
   kopyalanmış ya da başka adla yayımlanmış bir motor; o bir tasarım kararı
   ve C/C++ bağımlılığı olarak zaten `docs/design/` ister.
 
-**Açık sorular (M6'nın planına):**
+**Açık sorular (M6'nın planına; üçü de M6'da cevaplandı, aşağıda):**
 
 1. **Node.js ve Bun'dan C-ABI'ye yol.** Yol C-ABI (yukarıda); açık olan
    ona nasıl ulaşılacağı: `erk.h`'nin üstünde C ile yazılmış ince bir
@@ -304,6 +304,25 @@ yerine şunu koyuyor:
    tutar. Ekransız kip (`tick`, `input`) bugün zaten JS döngüsüne uyar.
 3. **Paket adı ve dağıtım** (npm'de platform başına isteğe bağlı
    bağımlılıklar deseni).
+
+**Cevaplar (M6.4, 2026-12):**
+
+1. **`erk.h`'nin üstünde C ile yazılmış bir Node-API eklentisi**
+   (`bindings/node`; M6 planı, karar 5). B21'de tek tek çağrıda eklenti
+   değişiklik başına C'nin üstüne ~210 ns ekledi, `koffi` ~1450 ns; tek
+   ikili Node'da ve Bun'da yükleniyor, testler iki çalışma zamanında aynı
+   dosyalardan koşuyor. Geri çağrılar `napi_ref`, `destroy` onları
+   bırakıyor. `bun:ffi` ikinci bir yol olurdu.
+2. **Pencere JS'in kendi döngüsünden pompalanıyor** (`erk_app_pump`, ABI 21;
+   karar 6). `app.run()` bir Promise: her 14 ms'de bir zamanlayıcı pencereyi
+   beklemeden bir tur döndürüyor, turlar arasında JS'in zamanlayıcıları,
+   Promise'leri ve G/Ç'si akıyor. libuv'a bağlanmak gerekmedi; Bun libuv'u
+   eklentilere açmadığı için o yol iki çalışma zamanını ayırırdı. Ölçümler
+   (boştaki CPU, tıklamadan callback'e, zamanlayıcı gecikmesi) M6
+   planının M6.4 notlarında. Pencere ve belge ana iş parçacığında kalıyor:
+   Node'un ve Bun'ın JS'i orada koşuyor.
+3. **Platform başına isteğe bağlı bağımlılıklar** (ana paket ve Windows
+   x64, Linux x64 paketleri); M6.5'in işi, adı orada kesinleşir.
 
 ## 4. Konumlandırma
 

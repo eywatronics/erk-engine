@@ -41,7 +41,27 @@ function drain(app: App): void {
   }
 }
 
-const CASES: Record<string, () => void> = {
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The process's CPU time over `ms`, as a share of one core.
+async function cpuShare(ms: number) {
+  const before = process.cpuUsage();
+  const start = performance.now();
+  await sleep(ms);
+  const used = process.cpuUsage(before);
+  return (used.user + used.system) / 1000 / (performance.now() - start);
+}
+
+// Opening a window takes a few seconds of CPU (the GPU, fonts) before it
+// is idle: wait for a quiet second, at most 20 s.
+async function quiet() {
+  const deadline = performance.now() + 20_000;
+  while ((await cpuShare(1000)) >= 0.1) {
+    assert.ok(performance.now() < deadline, "the process never went quiet");
+  }
+}
+
+const CASES: Record<string, () => void | Promise<void>> = {
   // `run` opens the window and turns until it closes, here from posted
   // work. The window is run's: a turn of it is refused, as erk.h says.
   run_returns_when_closed() {
@@ -107,6 +127,72 @@ const CASES: Record<string, () => void> = {
     }, { name: "SyntaxError", message: "from a turn" });
     drain(app);
   },
+
+  // app.run(): the window turned from JavaScript's event loop. Closed by a
+  // timer, which could fire only because run() does not hold the loop.
+  async run_resolves_when_the_window_closes() {
+    using app = window();
+    setTimeout(() => app.close(), 300);
+    const start = performance.now();
+    await app.run();
+    const took = performance.now() - start;
+    assert.ok(took >= 250 && took < 30_000, `${took} ms`);
+    assert.equal(app.pump(0), false);
+  },
+
+  // While it runs, timers, promises and posted work run, and the window
+  // turns: posted work runs in a turn.
+  async timers_and_turns_go_on_while_it_runs() {
+    using app = window();
+    const running = app.run();
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 5);
+    let posted = 0;
+    for (let i = 0; i < 20; i++) {
+      app.post(() => posted++);
+      await sleep(50);
+    }
+    clearInterval(timer);
+    // 1 s of a 5 ms interval: at least one a 15.6 ms Windows step.
+    assert.ok(ticks >= 30, `${ticks} ticks`);
+    assert.equal(posted, 20);
+    app.close();
+    await running;
+  },
+
+  // Idle, it does not spin: a turn every 14 ms costs about a percent of a
+  // core; a loop that did not wait would take all of one.
+  async an_idle_run_does_not_spin() {
+    using app = window();
+    const running = app.run();
+    await quiet();
+    const share = await cpuShare(3000);
+    assert.ok(share < 0.25, `${(share * 100).toFixed(1)}% of a core`);
+    app.close();
+    await running;
+  },
+
+  // A callback's exception closes the window and rejects run() with it.
+  async an_exception_rejects_run() {
+    using app = window();
+    setTimeout(() => {
+      app.post(() => {
+        throw new RangeError("from run");
+      });
+    }, 200);
+    await assert.rejects(app.run(), { name: "RangeError", message: "from run" });
+    assert.equal(app.pump(0), false);
+  },
+
+  // One run at a time; destroying the app ends it.
+  async a_second_run_is_refused_and_destroy_ends_it() {
+    const app = window();
+    const running = app.run();
+    await assert.rejects(app.run(), { code: "ERR_ERK_RUNNING" });
+    setTimeout(() => app.destroy(), 200);
+    await running;
+    assert.throws(() => app.handle, { code: "ERR_ERK_DESTROYED" });
+  },
 };
 
 export const NAMES = Object.keys(CASES);
@@ -118,6 +204,6 @@ if (name !== undefined) {
     console.error(`no case ${name}; the cases: ${NAMES.join(", ")}`);
     process.exit(2);
   }
-  run();
+  await run();
   console.log(`${name} ok`);
 }

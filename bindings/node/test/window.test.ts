@@ -22,7 +22,9 @@ if (!enabled && process.env.CI && (process.platform === "linux" || process.platf
 }
 
 for (const name of NAMES) {
-  test(`window: ${name}`, { skip: enabled ? false : "needs a display: set ERK_WINDOW_TESTS=1" }, () => {
+  // A case may take seconds: bun test's own limit is 5 s a test.
+  const options = { skip: enabled ? false : "needs a display: set ERK_WINDOW_TESTS=1", timeout: 130_000 };
+  test(`window: ${name}`, options, () => {
     const done = spawnSync(process.execPath, [join(here, "window_cases.ts"), name], {
       encoding: "utf8",
       timeout: 120_000,
