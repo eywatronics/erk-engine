@@ -6,7 +6,9 @@
 #                (and on Windows its import library, which clang links
 #                against), the licences;
 #   <dest>/node  the package, bindings/node, without what its own tools
-#                fetch or build (node_modules, build/).
+#                fetch or build (node_modules, build/), and Rust's TodoMVC
+#                golden image in test/golden/, the oracle the TypeScript
+#                TodoMVC's frame must equal (M6 plan, decision 11).
 #
 # There `npm ci` fetches the build's headers, build.mjs compiles the addon
 # against <dest>/erk and the tests run; an addon that reached into
@@ -42,6 +44,8 @@ esac
 
 tar -C bindings/node --exclude=./node_modules --exclude=./build -cf - . \
   | tar -C "$dest/node" -xf -
+mkdir -p "$dest/node/test/golden"
+cp crates/erk/tests/golden/todomvc.png "$dest/node/test/golden/"
 for left in node_modules build; do
   if [ -e "$dest/node/$left" ]; then
     echo "staged $left with the package: it is the package's tools' to make"

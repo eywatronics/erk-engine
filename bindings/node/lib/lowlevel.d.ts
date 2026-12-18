@@ -23,6 +23,10 @@ export declare class ErkError extends Error {
   readonly failedAt?: number;
 }
 
+/** The platform packages' names, by `${process.platform}-${process.arch}`:
+ * the addon comes from one of them unless it was built from source. */
+export declare const PLATFORM_PACKAGES: Readonly<Record<string, string>>;
+
 export interface AppOptions {
   width?: number;
   height?: number;

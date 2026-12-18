@@ -19,7 +19,7 @@ import {
   lowlevel as ll,
   type Event,
   type Request,
-} from "../lib/index.js";
+} from "erk-engine";
 import { redPng } from "./png.ts";
 
 const PAGE = `
