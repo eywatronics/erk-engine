@@ -4,9 +4,11 @@
 // - idle CPU: the process's CPU time while run() turns an idle window, as
 //   a share of one core (decision 6: under 1%);
 // - click to callback: a real click of the system's (Windows: SendInput,
-//   through click.ps1; Linux: xdotool) until the JS callback runs, timed
-//   from just before the click is asked for, so the asking counts too
-//   (p95 at most 16.7 ms);
+//   through click.ps1; Linux: xdotool) until the JS callback runs (p95 at
+//   most 16.7 ms). On Windows from the moment the click went in, on
+//   click.ps1's clock set against ours, at a random moment between timer
+//   ticks as a person's click would be; elsewhere from just before the
+//   click is asked for, the asking included (an upper bound);
 // - a timer's lateness: setTimeout(fn, 10) fires how much later than 10 ms,
 //   with no window and while the window paints a transition every frame
 //   (at most one frame, 16.7 ms, later).
@@ -36,7 +38,7 @@ if (!(idleSeconds > 0) || !Number.isInteger(clicks) || clicks < 0) {
 const TITLE = "erk run measurement";
 const PAGE = `
 <style>
-  body { margin: 0 }
+  html, body { margin: 0; height: 100% }
   button { display: block; width: 100%; height: 100%; font-size: 24px }
   #bar { position: absolute; left: 0; top: 0; width: 40px; height: 8px; background: teal;
          transition: transform 1s linear }
@@ -96,7 +98,24 @@ async function clicker() {
       TITLE,
     ]);
     if ((await ps.first) !== "ready") return null;
-    return { aim: () => ps.ask("aim"), click: () => ps.ask("click"), end: ps.end };
+    // Where click.ps1's clock stands to ours (process.hrtime): from the
+    // round trip that took least, to within half of it.
+    let best = null;
+    for (let i = 0; i < 30; i++) {
+      const before = process.hrtime.bigint();
+      const theirs = BigInt(await ps.ask("now"));
+      const after = process.hrtime.bigint();
+      if (!best || after - before < best.trip) {
+        best = { trip: after - before, offset: theirs - (before + after) / 2n };
+      }
+    }
+    return {
+      aim: () => ps.ask("aim"),
+      // A click 0 to 20 ms after it is asked for: anywhere between ticks.
+      click: () => ps.ask(`click ${Math.floor(Math.random() * 20_000)}`),
+      offset: best.offset,
+      end: ps.end,
+    };
   }
   if (process.platform === "linux") {
     const run = (args) =>
@@ -146,12 +165,13 @@ const idleShare = await cpuShare(idleSeconds * 1000);
 
 // Clicks.
 const latencies = [];
+const fromClick = [];
 let missed = 0;
 let clickNote = "";
 let waiting = null;
 app.query("#target").on("click", () => {
   if (waiting) {
-    waiting.resolve(performance.now() - waiting.start);
+    waiting.resolve({ ms: performance.now() - waiting.start, at: process.hrtime.bigint() });
     waiting = null;
   }
 });
@@ -173,16 +193,20 @@ if (clicks === 0) {
         waiting = { start: performance.now(), resolve };
       });
       const answer = await mouse.click();
-      if (answer !== "ok") {
+      if (!answer.startsWith("ok")) {
         clickNote = answer;
         break;
       }
-      const latency = await Promise.race([got, sleep(2000).then(() => null)]);
-      if (latency === null) {
+      const arrived = await Promise.race([got, sleep(2000).then(() => null)]);
+      if (arrived === null) {
         waiting = null;
         missed++;
       } else {
-        latencies.push(latency);
+        latencies.push(arrived.ms);
+        const wentIn = answer.split(" ")[1];
+        if (wentIn) {
+          fromClick.push(Number(arrived.at - (BigInt(wentIn) - mouse.offset)) / 1e6);
+        }
       }
     }
   }
@@ -206,8 +230,14 @@ app.destroy();
 
 console.log(`run ${runtime} idle CPU ${(idleShare * 100).toFixed(2)}% of a core (${idleSeconds} s)`);
 if (latencies.length) {
+  // Where the click's moment is known, from it; elsewhere the asking is
+  // included (on Windows that holds the random wait, and says nothing).
+  const [how, values] = fromClick.length
+    ? ["from the click", fromClick]
+    : ["asking included", latencies];
   console.log(
-    `run ${runtime} click to callback ${summary(latencies)} (${latencies.length} clicks, ${missed} missed)` +
+    `run ${runtime} click to callback, ${how} ${summary(values)} ` +
+      `(${latencies.length} clicks, ${missed} missed)` +
       (clickNote ? `; stopped: ${clickNote}` : ""),
   );
 } else {

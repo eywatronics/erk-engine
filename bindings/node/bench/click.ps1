@@ -3,15 +3,24 @@
 #
 #   aim    find the window titled -Title, raise it above the others and
 #          put the cursor in the middle of its client area: "ok" or why not
-#   click  a left click where the cursor is, only if the cursor is still
-#          over that window (never a click on something else): "ok" or why
-#          not
+#   click <us>
+#          after <us> microseconds, waited by watching the clock rather
+#          than sleeping (a sleep ends on the system's timer tick, the same
+#          tick a JavaScript timer of the window's ends on, while a person's
+#          click falls anywhere between ticks), a left click where the
+#          cursor is, only if the cursor is still over that window (never a
+#          click on something else): "ok <ns>",
+#          <ns> the moment the click went in on the performance counter's
+#          clock in nanoseconds, or why not
+#   now    the performance counter's clock now, in nanoseconds: the caller
+#          learns how its own clock stands to it
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File click.ps1 -Title <title>
 param([Parameter(Mandatory)][string]$Title)
 
 Add-Type @"
 using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 public static class ErkClick {
@@ -26,7 +35,7 @@ public static class ErkClick {
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT point);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint flags);
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int cx, int cy, uint flags);
-  [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+  [DllImport("user32.dll")] static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
 
   static IntPtr target = IntPtr.Zero;
 
@@ -52,11 +61,23 @@ public static class ErkClick {
     return under != IntPtr.Zero && GetAncestor(under, 2) == target; // GA_ROOT
   }
 
-  public static string Click() {
+  public static string Click(long micros) {
+    long until = Stopwatch.GetTimestamp() + micros * Stopwatch.Frequency / 1000000L;
+    while (Stopwatch.GetTimestamp() < until) { }
+    if (!Over()) return "the cursor is not over the window";
+    // A move first, there and back: the window learns where the cursor is
+    // from moves, and SetCursorPos alone sends none.
+    mouse_event(0x0001, 1, 0, 0, UIntPtr.Zero); // move
+    mouse_event(0x0001, -1, 0, 0, UIntPtr.Zero);
     if (!Over()) return "the cursor is not over the window";
     mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); // left down
     mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); // left up
-    return "ok";
+    return "ok " + Now();
+  }
+
+  public static string Now() {
+    long ticks = Stopwatch.GetTimestamp(), hz = Stopwatch.Frequency;
+    return (ticks / hz * 1000000000L + ticks % hz * 1000000000L / hz).ToString();
   }
 }
 "@
@@ -64,9 +85,11 @@ public static class ErkClick {
 [Console]::Out.WriteLine("ready")
 [Console]::Out.Flush()
 while ($null -ne ($line = [Console]::In.ReadLine())) {
-  switch ($line) {
+  $words = $line.Split(" ")
+  switch ($words[0]) {
     "aim" { $answer = [ErkClick]::Aim($Title) }
-    "click" { $answer = [ErkClick]::Click() }
+    "click" { $answer = [ErkClick]::Click([long]$words[1]) }
+    "now" { $answer = [ErkClick]::Now() }
     default { $answer = "unknown: $line" }
   }
   [Console]::Out.WriteLine($answer)
