@@ -1,0 +1,33 @@
+{
+  "name": "erk-engine",
+  "version": "0.21.0",
+  "description": "Erk, an embedded HTML/CSS UI engine, driven from Node.js and Bun over its C ABI",
+  "private": true,
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./lowlevel": {
+      "types": "./lib/lowlevel.d.ts",
+      "default": "./lib/lowlevel.js"
+    }
+  },
+  "engines": {
+    "node": ">=22.18",
+    "bun": ">=1.2"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "node-api-headers": "1.9.0",
+    "typescript": "7.0.2"
+  }
+}

@@ -218,6 +218,63 @@ jobs:
           # B21 (M6.4) runs once: it checks the page it builds.
           go run ./bench/b21 1
 
+      # The Node binding (M6.4): a Node-API addon in C over the same
+      # library, staged as Go's is (stage-node-binding.sh), so that an addon
+      # reaching into include/, crates/ or target/ fails here (M6 guard b).
+      # npm ci fetches the build's headers and TypeScript; tsc checks the
+      # types. The same tests run under node --test and bun test. On Linux
+      # node runs them over an AddressSanitizer build, with leaks off: node
+      # itself leaves memory to the system at exit. Bun runs a plain build:
+      # an ASan runtime preloaded into it is not what users run. Windows
+      # builds with clang and llvm-dlltool, as hello.c does; the window's
+      # cases run where Python's do.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      - name: The Node binding, staged, passes its tests
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) library=target/debug/liberk_ffi.so ;;
+            macOS) library=target/debug/liberk_ffi.dylib ;;
+            Windows) library=target/debug/erk_ffi.dll ;;
+          esac
+          if [ "$RUNNER_OS" = Windows ]; then
+            stage="$(cygpath -m "$RUNNER_TEMP")/erk-node"
+          else
+            stage="$RUNNER_TEMP/erk-node"
+          fi
+          bash .github/scripts/stage-node-binding.sh "$library" "$stage"
+          cd "$stage/node"
+          npm ci --ignore-scripts --no-audit --no-fund
+          node node_modules/typescript/bin/tsc --noEmit -p .
+          case "$RUNNER_OS" in
+            Linux)
+              node build.mjs ../erk --asan
+              asan=$(gcc -print-file-name=libasan.so)
+              xvfb-run -a env ERK_WINDOW_TESTS=1 LD_PRELOAD="$asan" \
+                ASAN_OPTIONS=detect_leaks=0 node --test test/*.test.ts
+              node build.mjs ../erk
+              xvfb-run -a env ERK_WINDOW_TESTS=1 bun test ./test
+              ;;
+            Windows)
+              node build.mjs ../erk
+              ERK_WINDOW_TESTS=1 node --test test/*.test.ts
+              ERK_WINDOW_TESTS=1 bun test ./test
+              ;;
+            *)
+              node build.mjs ../erk
+              node --test test/*.test.ts
+              bun test ./test
+              ;;
+          esac
+          # B21 (M6.4) runs once in each: it checks the page it builds.
+          node bench/b21.mjs 1
+          bun bench/b21.mjs 1
+
   # The Python wheels (M6.2, docs/plans/m6-bindings.md): from a release
   # build of the C ABI library, by the package's own backend, with no Rust
   # in the Python build (decision 2). Each wheel is installed into a new
