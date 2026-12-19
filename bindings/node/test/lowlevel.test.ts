@@ -9,8 +9,8 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { ErkError, lowlevel as ll } from "../lib/index.js";
-import type { AppHandle, NodeId } from "../lib/lowlevel.js";
+import { ErkError, lowlevel as ll } from "erk-engine";
+import type { AppHandle, NodeId } from "erk-engine/lowlevel";
 import { generate } from "../tools/constgen.mjs";
 import { redPng } from "./png.ts";
 
@@ -44,6 +44,14 @@ function find(selector: string): NodeId {
 test("the addon was built for the library's ABI, erk.h's", () => {
   assert.equal(ll.abiVersion(), ll.ABI_VERSION);
   assert.equal(ll.builtAbiVersion, ll.ABI_VERSION);
+});
+
+test("the platform packages are the ones the README names", () => {
+  // Their names are what users install; renaming one is a breaking change.
+  assert.deepEqual(ll.PLATFORM_PACKAGES, {
+    "win32-x64": "erk-engine-win32-x64",
+    "linux-x64": "erk-engine-linux-x64-gnu",
+  });
 });
 
 test("the constants are erk.h's", () => {

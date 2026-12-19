@@ -15,8 +15,8 @@ import {
   type Frame,
   type NodeId,
   type Request,
-} from "../lib/index.js";
-import { appCreate, type AppHandle, type RawEvent } from "../lib/lowlevel.js";
+} from "erk-engine";
+import { appCreate, type AppHandle, type RawEvent } from "erk-engine/lowlevel";
 
 export function program(): void {
   using app = new App({
