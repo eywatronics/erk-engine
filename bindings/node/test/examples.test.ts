@@ -71,7 +71,9 @@ function goldenFrame(app: App): void {
   assert.equal(differ, 0, `the frame differs from Rust's golden image in ${differ} pixels`);
 }
 
-test("TodoMVC is the Rust one, pixel for pixel", () => {
+// Bun stops a test after 5 s unless told otherwise; with the debug library
+// CI's runners need up to 9 s for TodoMVC's frames (macOS).
+test("TodoMVC is the Rust one, pixel for pixel", { timeout: 60_000 }, () => {
   const before = ll.callbackCount();
   const app = headless(520, 560);
   const list = new Todos(app);
