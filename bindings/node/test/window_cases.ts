@@ -8,7 +8,7 @@
 
 import assert from "node:assert/strict";
 
-import { App, type AppOptions, lowlevel as ll } from "erk-engine";
+import { App, type AppOptions, ErkError, lowlevel as ll } from "erk-engine";
 
 const PAGE = '<body style="margin: 0"><p>pencere</p></body>';
 
@@ -26,6 +26,18 @@ const RASTER = ["drawing on the GPU: ", "drawing on the CPU: "];
 
 // Open a window with `options` and turn it until it says how it draws, or
 // for 10 s: the raster messages and how many frames it painted.
+// How many frames the window has painted: none until its first.
+function painted(app: App): number {
+  try {
+    return ll.lastFrameTimings(app.handle).frame;
+  } catch (error) {
+    if (error instanceof ErkError && error.code === "NOT_FOUND") return 0;
+    throw error;
+  }
+}
+
+// Without a GPU the raster's message can come before the first frame: turn
+// until both, or for 10 s.
 function rasterMessages(options: AppOptions): { messages: string[]; frames: number } {
   const messages: string[] = [];
   const log = (_level: number, message: string) => {
@@ -33,10 +45,10 @@ function rasterMessages(options: AppOptions): { messages: string[]; frames: numb
   };
   using app = window({ ...options, log, logLevel: ll.LOG_INFO });
   const deadline = performance.now() + 10_000;
-  while (messages.length === 0 && performance.now() < deadline) {
+  while ((messages.length === 0 || painted(app) === 0) && performance.now() < deadline) {
     assert.equal(app.pump(50), true);
   }
-  const frames = ll.lastFrameTimings(app.handle).frame;
+  const frames = painted(app);
   drain(app);
   return { messages, frames };
 }

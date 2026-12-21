@@ -31,9 +31,19 @@ def window(**options) -> erk.App:
 RASTER = ("drawing on the GPU: ", "drawing on the CPU: ")
 
 
+def painted(app: erk.App) -> int:
+    """How many frames the window has painted: none until its first."""
+    try:
+        return erk.lowlevel.last_frame_timings(app.handle).frame
+    except erk.lowlevel.NotFoundError:
+        return 0
+
+
 def raster_messages(**options) -> tuple[list[str], int]:
-    """Open a window with `options` and turn it until it says how it draws,
-    or for 10 s; the raster messages and how many frames it painted."""
+    """Open a window with `options` and turn it until it says how it draws
+    and has painted, or for 10 s; the raster messages and how many frames
+    it painted. Without a GPU the message can come before the first
+    frame."""
     messages: list[str] = []
 
     def log(_level: int, message: str) -> None:
@@ -42,9 +52,9 @@ def raster_messages(**options) -> tuple[list[str], int]:
 
     with window(log=log, log_level=erk.lowlevel.LOG_INFO, **options) as app:
         deadline = time.monotonic() + 10
-        while not messages and time.monotonic() < deadline:
+        while (not messages or not painted(app)) and time.monotonic() < deadline:
             assert app.pump(0.05)
-        frames = erk.lowlevel.last_frame_timings(app.handle).frame
+        frames = painted(app)
         app.close()
         while app.pump(0.05):
             pass
