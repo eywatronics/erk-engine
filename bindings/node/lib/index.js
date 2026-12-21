@@ -82,7 +82,10 @@ function orNull(fn) {
  * With `headless: true` there is no window: `tick` paints frames that
  * `frame` returns, and `click`, `type` and `press` send input, for tests
  * and pictures. `embeddedFonts: true` uses only Erk's own fonts, so a frame
- * is the same on every machine. `resource(request)` is asked for each
+ * is the same on every machine. A window draws on the GPU where there is
+ * one: `cpu: true` draws it on the CPU instead, which takes far less
+ * memory, and `gl: true` uses OpenGL rather than the platform's own
+ * graphics API (on Windows DX12); `cpu` wins. `resource(request)` is asked for each
  * image, stylesheet and font the page names, and answers with
  * `request.complete(bytes)` or `request.fail()`, now or later;
  * `log(level, message)` gets Erk's messages from `logLevel` up.
@@ -101,11 +104,17 @@ export class App {
     scale = 0,
     headless = false,
     embeddedFonts = false,
+    cpu = false,
+    gl = false,
     resource,
     log,
     logLevel = 0,
   } = {}) {
-    const flags = (headless ? ll.APP_HEADLESS : 0) | (embeddedFonts ? ll.APP_EMBEDDED_FONTS : 0);
+    const flags =
+      (headless ? ll.APP_HEADLESS : 0) |
+      (embeddedFonts ? ll.APP_EMBEDDED_FONTS : 0) |
+      (cpu ? ll.APP_CPU : 0) |
+      (gl ? ll.APP_GL : 0);
     this.#handle = ll.appCreate({
       width,
       height,

@@ -18,10 +18,37 @@ import erk
 PAGE = '<body style="margin: 0"><p>pencere</p></body>'
 
 
-def window() -> erk.App:
-    app = erk.App(240, 120, title="erk python test")
+def window(**options) -> erk.App:
+    app = erk.App(240, 120, title="erk python test", **options)
     app.load_html(PAGE)
     return app
+
+
+# Erk says how it draws a window once its GPU path has started or failed
+# (an Info message); asked for the CPU it never tries the GPU and says
+# nothing. Starting the GPU took 3.7 s with DX12 and 1.8 s with GL on the
+# machine these cases were written on.
+RASTER = ("drawing on the GPU: ", "drawing on the CPU: ")
+
+
+def raster_messages(**options) -> tuple[list[str], int]:
+    """Open a window with `options` and turn it until it says how it draws,
+    or for 10 s; the raster messages and how many frames it painted."""
+    messages: list[str] = []
+
+    def log(_level: int, message: str) -> None:
+        if message.startswith(RASTER):
+            messages.append(message)
+
+    with window(log=log, log_level=erk.lowlevel.LOG_INFO, **options) as app:
+        deadline = time.monotonic() + 10
+        while not messages and time.monotonic() < deadline:
+            assert app.pump(0.05)
+        frames = erk.lowlevel.last_frame_timings(app.handle).frame
+        app.close()
+        while app.pump(0.05):
+            pass
+    return messages, frames
 
 
 def settle(app: erk.App) -> None:
@@ -121,6 +148,30 @@ def an_exception_comes_out_of_run() -> None:
             pass
 
 
+def a_window_tries_the_gpu_by_default() -> None:
+    """Without `cpu`, Erk starts its GPU path and says how it went."""
+    messages, frames = raster_messages()
+    assert messages, "no word of the GPU in 10 s"
+    assert frames > 0
+
+
+def cpu_draws_on_the_cpu() -> None:
+    """With `cpu=True` the GPU is never tried: no word of it in 10 s, and
+    the window paints."""
+    messages, frames = raster_messages(cpu=True)
+    assert messages == [], messages
+    assert frames > 0
+
+
+def gl_draws_through_opengl() -> None:
+    """With `gl=True` the GPU path, where it starts, is OpenGL's."""
+    messages, frames = raster_messages(gl=True)
+    assert messages, "no word of the GPU in 10 s"
+    if messages[0].startswith(RASTER[0]):
+        assert messages[0].endswith("(Gl)"), messages
+    assert frames > 0
+
+
 CASES = {
     case.__name__: case
     for case in (
@@ -128,6 +179,9 @@ CASES = {
         ctrl_c_closes_the_window,
         a_turn_waits_as_long_as_it_is_told,
         an_exception_comes_out_of_run,
+        a_window_tries_the_gpu_by_default,
+        cpu_draws_on_the_cpu,
+        gl_draws_through_opengl,
     )
 }
 

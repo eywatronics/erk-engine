@@ -62,6 +62,11 @@ export interface AppOptions {
   headless?: boolean;
   /** Only Erk's own fonts: the same frame on every machine. */
   embeddedFonts?: boolean;
+  /** Draw the window on the CPU, not the GPU: far less memory. */
+  cpu?: boolean;
+  /** Draw the window through OpenGL rather than the platform's own
+   * graphics API (on Windows DX12); `cpu` wins. */
+  gl?: boolean;
   resource?: (request: Request) => void;
   log?: (level: number, message: string) => void;
   logLevel?: number;

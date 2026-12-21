@@ -23,6 +23,8 @@ export function program(): void {
     width: 320,
     height: 200,
     headless: true,
+    cpu: false,
+    gl: false,
     resource: (request: Request) => request.complete(new Uint8Array(0), "image/png"),
     log: (level: number, message: string) => void [level, message],
   });

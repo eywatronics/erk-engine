@@ -31,7 +31,7 @@ yapılır; etmiyorsa ilgili taşın planına açık soru olarak yazılır.
 | **M3** | Kütüphane (Rust API, C-ABI) | Bitti ([m3-library.md](m3-library.md)) |
 | **M4** | Etkileşimli DOM | Bitti ([m4-interactive-dom.md](m4-interactive-dom.md)) |
 | **M5** | Artımlı render ve formlar | Bitti ([m5-incremental-forms.md](m5-incremental-forms.md)) |
-| **M6** | Bağlamalar: Python, Go, JavaScript/TypeScript (Node.js, Bun) | Sürüyor ([m6-bindings.md](m6-bindings.md)) |
+| **M6** | Bağlamalar: Python, Go, JavaScript/TypeScript (Node.js, Bun) | Bitti ([m6-bindings.md](m6-bindings.md)) |
 | **M7** | Geliştirici araçları | Yeni |
 | **M8** | Ürünleşme | Yeni |
 | **M9** | Kompozitör ve performans | Yeni |
@@ -448,10 +448,10 @@ kararlarında, gerekçesiyle:
 | M6.0 | Pencereyi host'un döngüsünden pompalamak (`erk_app_pump`, ABI 21) | Bitti: `erk_app_pump` ve `erk_app_close`; pencere testi Linux (Xvfb, gerçek tıklama) ve Windows CI'da |
 | M6.1 | Python, düşük seviye (cffi ABI kipi); C-ABI'den başka yol olmadığının ve kapsamın muhafızları | Bitti: `erk.h`'nin her işlevi Python'da; üç muhafız, 25 kasıtlı ihlalle |
 | M6.2 | Python, nesne katmanı, README örneği, TodoMVC, wheel'ler | Bitti: `App` ve `Element`; TodoMVC'nin karesi Rust'ın altın görüntüsüne eşit; Windows ve `manylinux_2_28` wheel'leri temiz ortamda sınanıyor; paket `erk-engine` |
-| M6.3 | Go (cgo), README örneği, TodoMVC | Yeni |
-| M6.4 | JS/TS: B21 ölçümü, Node-API eklentisi, pompa Node ve Bun'ın döngüsünde | Yeni |
-| M6.5 | JS/TS: npm paketleri, sayaç ve TodoMVC TypeScript ile Node ve Bun'da | Yeni |
-| M6.6 | Kabul: bellek, B21, README | Yeni |
+| M6.3 | Go (cgo), README örneği, TodoMVC | Bitti: cgo ile paylaşımlı kütüphane, `erk.h` ve `erk.pc`; TodoMVC'nin karesi altın görüntüye eşit; callback'ler `cgo.Handle` ile, paniği `Run`'dan çıkıyor |
+| M6.4 | JS/TS: B21 ölçümü, Node-API eklentisi, pompa Node ve Bun'ın döngüsünde | Bitti: B21 eklentiyi seçti (tek tek çağrıda `koffi`'nin 2,4 katı hızlı); C ile yazılmış tek bir Node-API eklentisi iki çalışma zamanında; `app.run()` JS'in döngüsünde, tıklamadan callback'e p95 en çok 15,52 ms (ölçüt 16,7) |
+| M6.5 | JS/TS: npm paketleri, sayaç ve TodoMVC TypeScript ile Node ve Bun'da | Bitti: `erk-engine` ve platform paketleri, CI'da `npm install` ve `bun add` ile temiz kurulum; TodoMVC'nin karesi altın görüntüye eşit; `STALE_NODE` iki çalışma zamanında |
+| M6.6 | Kabul: bellek, B21, README | Bitti (2026-12-21): README örneği CPU'da Python'da 22,6 MB özel bellek, yorumlayıcının payı 11,9, Erk'in ve bağlamanın 10,7 (C'de Erk 10,8); Erk her çalışma zamanına 18–24 MB çalışma kümesi ekliyor; B21 beş dilde aynı oturumda; Python'a ve Node'a `cpu`/`gl` seçenekleri; README örneği her dilde gerçek bir tıklamayla denendi |
 
 **Kabul:** `pip install erk-engine` (`erk` adı PyPI'de dolu) Windows ve Linux'ta çalışıyor; README'deki Python
 örneği bir pencere açıp bir tıklamaya yanıt veriyor. Aynı örnek Go ile de

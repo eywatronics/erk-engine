@@ -112,7 +112,10 @@ class App:
     With `headless=True` there is no window: `tick` paints frames that
     `frame` returns and `click`, `type` and `press` send input, for tests
     and pictures. `embedded_fonts=True` uses only Erk's own fonts, so that a
-    frame is the same on every machine. `resource(request)` is asked for
+    frame is the same on every machine. A window draws on the GPU where
+    there is one: `cpu=True` draws it on the CPU instead, which takes far
+    less memory, and `gl=True` uses OpenGL rather than the platform's own
+    graphics API (on Windows DX12); `cpu` wins. `resource(request)` is asked for
     each image, stylesheet and font the page names and answers with
     `request.complete(...)` or `request.fail()`, now or from another thread;
     `log(level, message)` gets Erk's messages from `log_level` up.
@@ -129,12 +132,17 @@ class App:
         scale: float = 0.0,
         headless: bool = False,
         embedded_fonts: bool = False,
+        cpu: bool = False,
+        gl: bool = False,
         resource: Callable[[Request], object] | None = None,
         log: Callable[[int, str], object] | None = None,
         log_level: int = 0,
     ):
-        flags = (_ll.APP_HEADLESS if headless else 0) | (
-            _ll.APP_EMBEDDED_FONTS if embedded_fonts else 0
+        flags = (
+            (_ll.APP_HEADLESS if headless else 0)
+            | (_ll.APP_EMBEDDED_FONTS if embedded_fonts else 0)
+            | (_ll.APP_CPU if cpu else 0)
+            | (_ll.APP_GL if gl else 0)
         )
         answer = None
         if resource is not None:
