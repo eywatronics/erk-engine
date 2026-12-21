@@ -8,7 +8,7 @@
 
 import assert from "node:assert/strict";
 
-import { App, lowlevel as ll } from "../lib/index.js";
+import { App, lowlevel as ll } from "erk-engine";
 
 const PAGE = '<body style="margin: 0"><p>pencere</p></body>';
 

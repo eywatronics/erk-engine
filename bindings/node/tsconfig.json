@@ -10,5 +10,5 @@
     "erasableSyntaxOnly": true,
     "skipLibCheck": false
   },
-  "include": ["test/types.ts", "lib/**/*.d.ts"]
+  "include": ["test/types.ts", "lib/**/*.d.ts", "examples/**/*.ts"]
 }
