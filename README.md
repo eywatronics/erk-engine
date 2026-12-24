@@ -46,7 +46,8 @@ Private memory of the whole process tree, each page in an 800 × 600 window
   GPU. Bringing the GPU path down is open work.
 
 > **Erk is early.** It renders pages to a window or a PNG; takes pointer,
-> wheel, keyboard and IME input; and can be embedded from Rust or C. A host
+> wheel, keyboard and IME input; and can be embedded from Rust, C, Python,
+> Go, Node.js or Bun. A host
 > loads a page, finds nodes, builds and changes the document (one call at a
 > time or in batches) and subscribes to events. Rendering is incremental: a
 > change restyles, lays out and repaints only what it touches. Text fields
@@ -62,9 +63,9 @@ Private memory of the whole process tree, each page in an 800 × 600 window
   page draws the same pixels on every machine, and `<script>` in HTML is
   never run. Content cannot execute code. CI fails if a JavaScript engine
   enters the dependency tree.
-- **Your language drives the UI.** Rust and a C ABI today; Python, Go and
-  JavaScript/TypeScript (Node.js and Bun) are planned, every one of them
-  through the C ABI. JavaScript drives Erk from outside, like any other host
+- **Your language drives the UI.** Rust, C, Python, Go and
+  JavaScript/TypeScript (Node.js and Bun), every one of them through the C
+  ABI: see [Host languages](#host-languages). JavaScript drives Erk from outside, like any other host
   language. The host addresses the document by opaque node ids and sends
   batched changes; Erk sends back events.
 - **A core that cannot reach your system.** The engine core does no file,
@@ -102,7 +103,7 @@ Each of these is a good tool; they make different trade-offs.
 |---|---|---|---|---|---|
 | Renderer | Its own: Stylo, Taffy, Parley, Vello | Chromium | The operating system's WebView (WebView2, WKWebView, WebKitGTK) | Its own, in C++ | Its own: Stylo, Taffy, Parley, Vello |
 | Scripting | None, ever; `<script>` is never run | JavaScript (Node.js and V8) | JavaScript (any web framework) | Built in (JavaScript) | None; driven from Rust (Dioxus) |
-| Host languages | Rust, C ABI; Python, Go, JavaScript/TypeScript (Node.js, Bun) planned | JavaScript | Rust backend, web frontend | C API, many bindings | Rust |
+| Host languages | Rust, C, Python, Go, JavaScript/TypeScript (Node.js, Bun) | JavaScript | Rust backend, web frontend | C API, many bindings | Rust |
 | CSS | Standard, a documented subset | The full web platform | The WebView's full web platform | Standard CSS plus its own extensions | Standard |
 | Same pixels on every OS | Yes (embedded fonts, one CPU renderer) | Largely: one Chromium, each OS's fonts and text rendering | No: each WebView renders differently | Own renderer; graphics backend varies by platform | Own renderer |
 | Licence | MIT OR Apache-2.0 | MIT | MIT OR Apache-2.0 | Proprietary | MIT OR Apache-2.0 |
@@ -124,11 +125,11 @@ API and the I/O-free core.
 ## Architecture
 
 ```
-host application (Rust; C, Python, Go planned)   logic, state, files
+host application (Rust; C, Python, Go, Node.js, Bun)   logic, state, files
         │   ▲
         │   │  node ids, batched mutations, events
         ▼   │
-erk (Rust API) ── erk-ffi (C ABI, erk.h)
+erk (Rust API) ── erk-ffi (C ABI, erk.h) ── bindings/ (Python, Go, Node.js and Bun)
         │
 engine core: erk-dom · erk-invalidation · erk-style · erk-renderer   no I/O, no clock
         │
@@ -181,6 +182,62 @@ cargo run -p erk --example hello              # without a window
 cargo run -p erk --example hello -- --window  # in a window
 cargo run -p erk-shell -- examples/m2-demo.html
 ```
+
+## Host languages
+
+Every language drives Erk through the C ABI (`include/erk.h` and the
+`erk_ffi` shared library); none links Erk's Rust API. Touching a removed
+element is an error in the host's own terms (`StaleNodeError`,
+`erk.ErrStaleNode`, `ErkError` with `code: "STALE_NODE"`), and the program
+goes on.
+
+| Language | Through | Get it | Example |
+|---|---|---|---|
+| Rust | the `erk` crate | this workspace | [`crates/erk/examples/hello.rs`](crates/erk/examples/hello.rs) |
+| C | `erk.h` | `cargo build --release -p erk-ffi` | [`examples/c/hello.c`](examples/c/hello.c) |
+| Python 3.11+ | cffi | `erk-engine` wheels for Windows x64 and Linux x86_64 | [`bindings/python`](bindings/python) |
+| Go | cgo | `erk.h`, the library and `erk.pc` | [`bindings/go`](bindings/go) |
+| Node.js 22.18+ and Bun | a Node-API addon | `erk-engine` npm packages for Windows x64 and Linux x64 | [`bindings/node`](bindings/node) |
+
+The wheels and npm packages are built and installed into clean
+environments in CI, and kept as CI artifacts; they are not on PyPI or npm
+yet.
+
+The bindings' README example, a button and a paragraph in a 360 × 160
+window, in each language, three seconds after the window shows
+(`tests/hosts/memory.ps1`, Windows 11, medians of five rounds,
+2026-12-21), private memory / working set:
+
+| Host | CPU | GPU (DX12) | The runtime alone |
+|---|---:|---:|---:|
+| C | 10.8 / 30.1 MB | 75.3 / 101.2 MB | |
+| Python 3.14 | 22.6 / 43.4 MB | 86.1 / 113.3 MB | 11.9 / 19.3 MB |
+| Go 1.26 | 22.2 / 32.0 MB | 85.9 / 98.3 MB | 16.4 / 12.7 MB |
+| Node.js 25.9 | 41.5 / 82.9 MB | 105.1 / 152.6 MB | 36.9 / 64.8 MB |
+| Bun 1.4.5 | 135.3 / 50.1 MB | 208.9 / 120.9 MB | 81.1 / 26.5 MB |
+
+- **Erk and its binding add 18–24 MB of working set to every runtime.**
+  In Python they add 10.7 MB of private memory to the interpreter's
+  11.9, about what Erk takes on its own in C (10.8). The other runtimes'
+  heaps grow differently once Erk is loaded, so their private memory less
+  the runtime's is not Erk's share.
+- **Drawing on the GPU costs 64 MB more of private memory** (74 in Bun),
+  the DX12 path's fixed share. `cpu=True` in Python, `cpu: true` in
+  JavaScript and `erk.AppCPU` in Go draw on the CPU.
+- **Bun commits far more memory than it uses**, with Erk or without: its
+  private memory is about three times its working set.
+
+Building the 10,000-element page of B1 from the host, 32,000 changes
+(B21, `tests/hosts/b21.ps1`, every language in the same session, median
+time a change):
+
+| Host | One call at a time | The object layer | One batch |
+|---|---:|---:|---:|
+| C | 409 ns | | 530 ns |
+| Node.js | 632 ns | 713 ns | 656 ns |
+| Bun | 732 ns | 796 ns | 497 ns |
+| Go | | 856 ns | 829 ns |
+| Python | 3,827 ns | 4,505 ns | 6,006 ns |
 
 ## Current limitations
 
@@ -241,7 +298,7 @@ and may only rise unless a written reason says otherwise.
 | M3 | Rust API and C ABI | Done |
 | M4 | Mutable DOM and events, gradients, 2D transforms; TodoMVC | Done |
 | M5 | Incremental rendering, forms, IME, accessibility | Done: a key typed into a field on 10,000 elements takes 7 ms at p95 (the target is a 60 Hz frame); focus and form values, text fields with selection, the clipboard and IME, the top layer (`<details>`, `<dialog>`, popovers), checkboxes, radio buttons, buttons and `select`, an accessibility tree, transitions and the memory diet (M5.13) |
-| M6 | Bindings: Python, Go, JavaScript/TypeScript (Node.js, Bun) | Planned |
+| M6 | Bindings: Python, Go, JavaScript/TypeScript (Node.js, Bun) | Done: Python (cffi), Go (cgo), Node.js and Bun (one Node-API addon), all over the C ABI; wheels and npm packages tested from clean installs; each language's memory and B21 in [Host languages](#host-languages) |
 | M7 | Developer tools, written with Erk | Planned |
 | M8 | Packaging, ABI 1.0 | Planned |
 | M9–M12 | Compositor, host GPU surfaces, SVG and media, components | Planned |
@@ -303,6 +360,11 @@ crates/
   erk-invalidation/ what changed since the last frame, and what it makes dirty
   erk-dom/       arena DOM and HTML parsing
   erk-wpt/       runs the Web Platform Tests reftests against the baseline
+bindings/
+  python/        the erk-engine package: cffi over erk.h, wheels
+  go/            cgo over erk.h
+  node/          a Node-API addon for Node.js and Bun, npm packages
+examples/c/      the C ABI from C
 docs/
   design/        architecture decisions (Turkish)
   plans/         roadmap and milestone plans (Turkish)

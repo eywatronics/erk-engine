@@ -96,7 +96,9 @@ jobs:
       # destroy called once. On Linux under AddressSanitizer, which also
       # reports leaks at exit. b21.c, B21's floor (M6.4), builds with it and
       # runs once, checking the page it builds: a measurement that no longer
-      # builds is found here, not when it is next needed.
+      # builds is found here, not when it is next needed. So does
+      # counter.c, the floor of the host languages' memory (M6.6), clicking
+      # its button without a window.
       - name: The C example builds and runs (Linux, AddressSanitizer)
         if: runner.os == 'Linux'
         run: |
@@ -108,6 +110,10 @@ jobs:
             -Iinclude examples/c/b21.c -Ltarget/debug -lerk_ffi \
             -Wl,-rpath,"$PWD/target/debug" -o target/debug/b21
           ./target/debug/b21 1
+          gcc -std=c11 -Wall -Wextra -Werror -fsanitize=address -fno-omit-frame-pointer \
+            -Iinclude examples/c/counter.c -Ltarget/debug -lerk_ffi \
+            -Wl,-rpath,"$PWD/target/debug" -o target/debug/counter
+          ./target/debug/counter --headless
       # The same program pumps a window too (M6.0). Leaks are the run
       # above's to check: this one loads the platform's X libraries, whose
       # allocations at exit are not Erk's.
@@ -123,6 +129,9 @@ jobs:
           clang -std=c11 -Wall -Wextra -Werror -Iinclude examples/c/b21.c \
             -Ltarget/debug -lerk_ffi -Wl,-rpath,"$PWD/target/debug" -o target/debug/b21
           ./target/debug/b21 1
+          clang -std=c11 -Wall -Wextra -Werror -Iinclude examples/c/counter.c \
+            -Ltarget/debug -lerk_ffi -Wl,-rpath,"$PWD/target/debug" -o target/debug/counter
+          ./target/debug/counter --headless
       - name: The C example builds and runs (Windows)
         if: runner.os == 'Windows'
         shell: bash
@@ -133,6 +142,9 @@ jobs:
           clang -std=c11 -Wall -Wextra -Werror -Iinclude examples/c/b21.c \
             target/debug/erk_ffi.dll.lib -o target/debug/b21.exe
           ./target/debug/b21.exe 1
+          clang -std=c11 -Wall -Wextra -Werror -Iinclude examples/c/counter.c \
+            target/debug/erk_ffi.dll.lib -o target/debug/counter.exe
+          ./target/debug/counter.exe --headless
 
       # The Python binding (M6.1) over the library just built, on the oldest
       # Python it supports. Staged into a new directory holding the binding,

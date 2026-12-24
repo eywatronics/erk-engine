@@ -8,14 +8,49 @@
 
 import assert from "node:assert/strict";
 
-import { App, lowlevel as ll } from "erk-engine";
+import { App, type AppOptions, ErkError, lowlevel as ll } from "erk-engine";
 
 const PAGE = '<body style="margin: 0"><p>pencere</p></body>';
 
-function window(): App {
-  const app = new App({ width: 240, height: 120, title: "erk node test" });
+function window(options: AppOptions = {}): App {
+  const app = new App({ width: 240, height: 120, title: "erk node test", ...options });
   app.loadHtml(PAGE);
   return app;
+}
+
+// Erk says how it draws a window once its GPU path has started or failed
+// (an Info message); asked for the CPU it never tries the GPU and says
+// nothing. Starting the GPU took 3.7 s with DX12 and 1.8 s with GL on the
+// machine these cases were written on.
+const RASTER = ["drawing on the GPU: ", "drawing on the CPU: "];
+
+// Open a window with `options` and turn it until it says how it draws, or
+// for 10 s: the raster messages and how many frames it painted.
+// How many frames the window has painted: none until its first.
+function painted(app: App): number {
+  try {
+    return ll.lastFrameTimings(app.handle).frame;
+  } catch (error) {
+    if (error instanceof ErkError && error.code === "NOT_FOUND") return 0;
+    throw error;
+  }
+}
+
+// Without a GPU the raster's message can come before the first frame: turn
+// until both, or for 10 s.
+function rasterMessages(options: AppOptions): { messages: string[]; frames: number } {
+  const messages: string[] = [];
+  const log = (_level: number, message: string) => {
+    if (RASTER.some((start) => message.startsWith(start))) messages.push(message);
+  };
+  using app = window({ ...options, log, logLevel: ll.LOG_INFO });
+  const deadline = performance.now() + 10_000;
+  while ((messages.length === 0 || painted(app) === 0) && performance.now() < deadline) {
+    assert.equal(app.pump(50), true);
+  }
+  const frames = painted(app);
+  drain(app);
+  return { messages, frames };
 }
 
 // Open the window and let the events of its opening pass: until three
@@ -192,6 +227,29 @@ const CASES: Record<string, () => void | Promise<void>> = {
     setTimeout(() => app.destroy(), 200);
     await running;
     assert.throws(() => app.handle, { code: "ERR_ERK_DESTROYED" });
+  },
+
+  // Without `cpu`, Erk starts its GPU path and says how it went.
+  a_window_tries_the_gpu_by_default() {
+    const { messages, frames } = rasterMessages({});
+    assert.ok(messages.length > 0, "no word of the GPU in 10 s");
+    assert.ok(frames > 0);
+  },
+
+  // With `cpu: true` the GPU is never tried: no word of it in 10 s, and
+  // the window paints.
+  cpu_draws_on_the_cpu() {
+    const { messages, frames } = rasterMessages({ cpu: true });
+    assert.deepEqual(messages, []);
+    assert.ok(frames > 0);
+  },
+
+  // With `gl: true` the GPU path, where it starts, is OpenGL's.
+  gl_draws_through_opengl() {
+    const { messages, frames } = rasterMessages({ gl: true });
+    assert.ok(messages.length > 0, "no word of the GPU in 10 s");
+    if (messages[0].startsWith(RASTER[0])) assert.ok(messages[0].endsWith("(Gl)"), messages[0]);
+    assert.ok(frames > 0);
   },
 };
 

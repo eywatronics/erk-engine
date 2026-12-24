@@ -59,7 +59,10 @@ events; setting `text` changes the page, and the next frame shows it.
 - `erk.App(width, height, title=...)`: the app, and its window. `run()`,
   or `pump(timeout)` a turn at a time from your own loop; `close()`;
   `post(fn)` from another thread. `headless=True` for no window: `tick()`,
-  `frame()`, and `click`, `type` and `press` for input.
+  `frame()`, and `click`, `type` and `press` for input. A window draws on
+  the GPU where there is one; `cpu=True` draws it on the CPU, with far
+  less memory (22.6 MB rather than 86.1 for the example above, measured
+  on Windows), and `gl=True` through OpenGL.
 - `app.query(selector)`, `app.query_all(selector)`, `app.create(tag)`,
   `app.root`; `with app.transaction():` shows a group of changes at once.
 - `erk.Element`: `text`, `value`, `checked`, `attrs` (a dictionary),

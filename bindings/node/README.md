@@ -157,6 +157,10 @@ subscription.off();
 - **Headless:** with `headless: true`, `tick` paints a frame on your clock,
   `frame` gives its pixels, and `click`, `press` and `type` send the input
   a user would.
+- **How a window draws:** on the GPU where there is one; `cpu: true` draws
+  it on the CPU, with far less memory (41.5 MB rather than 105.1 for the
+  example in Node, 135.3 rather than 208.9 in Bun, measured on Windows),
+  and `gl: true` through OpenGL.
 - **Resources:** images, stylesheets and fonts are yours to load: the
   `resource` option gets each `Request`, which you `complete` with its
   bytes, now or later, or `fail`.

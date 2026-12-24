@@ -194,6 +194,9 @@ yalnızca derlemede), TypeScript (Apache-2.0, yalnızca CI'da). Erk'in
 - **macOS.** Kabul Windows ve Linux. Bağlamaların ekransız testleri macOS'ta
   da koşar (CI zaten üç işletim sisteminde), paketler macOS için M8'e kadar
   derlenmez. Pompalanan pencere macOS'ta elle denenir.
+  **M6.6:** elle denenmedi, proje sahibinin makinelerinde macOS yok. CI'da
+  macOS'ta ekransız testler ve Rust'ın pencere testi koşuyor; pompalanan
+  pencerenin macOS'ta elle denenmesi M8'e (macOS paketleri) kalıyor.
 - **Python'da asyncio.** `App.run()` döngüyü kendisi sürer. asyncio'nun
   döngüsüyle birlikte çalışmak (`await app.run_async()`) M6'nın kabulünde
   yok; pompa bunu ucuz kılarsa M6.2'de, değilse "Later".
@@ -201,6 +204,10 @@ yalnızca derlemede), TypeScript (Apache-2.0, yalnızca CI'da). Erk'in
   döngüsünden beklemeden pompalar. Ama beklemeden pompalamanın boştaki
   CPU'su ve gecikmesi JS'in ölçütleriyle (karar 6) aynı soru ve M6.4'te
   ölçülüyor; cevap oradan gelir.
+  **M6.6:** "Later"da kalıyor. M6.4'ün ölçümü yolu gösterdi: JS'in döngüsünde beklemeden
+  pompalayan `run()` boşta medyan %1'in altında CPU harcıyor, tıklamadan
+  callback'e p95 16,7 ms'nin altında. asyncio'da aynı tur (`loop.call_later`) aynı
+  sonucu vermeli, ama ölçülmedi ve kabulde yok.
 
 ## Genel kısıtlar
 
@@ -313,12 +320,12 @@ yalnızca derlemede), TypeScript (Apache-2.0, yalnızca CI'da). Erk'in
 
 ### M6.6: Kabul
 
-- [ ] Bellek: Python örneğinin penceresi M1.0'ın yöntemiyle (ilk kareden 3
+- [x] Bellek: Python örneğinin penceresi M1.0'ın yöntemiyle (ilk kareden 3
   sn sonra özel bellek, çalışma kümesi, tepe). Yorumlayıcının payı, Erk'i
   yüklemeden aynı süreçle ayrı ölçülüyor. Go, Node ve Bun da aynı
   yöntemle ölçülüp yayımlanıyor; çıta değil, bilgi.
-- [ ] B21 bütün dillerde yayımlı.
-- [ ] README'nin "Host languages" satırları, `roadmap.md`'de M6 "Bitti".
+- [x] B21 bütün dillerde yayımlı.
+- [x] README'nin "Host languages" satırları, `roadmap.md`'de M6 "Bitti".
 
 ### Ölçüm: B21
 
@@ -334,16 +341,16 @@ gelir ve bağlama kararlarının (karar 5) dayanağıdır.
 
 ### M6 kabulü
 
-- [ ] `pip install erk-engine` Windows ve Linux'ta çalışıyor; README'deki Python
+- [x] `pip install erk-engine` Windows ve Linux'ta çalışıyor; README'deki Python
   örneği bir pencere açıp bir tıklamaya yanıt veriyor (test; pencereyle
   elle).
-- [ ] Aynı örnek Go ile çalışıyor.
-- [ ] Sayaç ve TodoMVC TypeScript ile Node.js'te ve Bun'da çalışıyor
+- [x] Aynı örnek Go ile çalışıyor.
+- [x] Sayaç ve TodoMVC TypeScript ile Node.js'te ve Bun'da çalışıyor
   (`npm install`, `bun add`; Windows ve Linux).
-- [ ] Silinmiş bir düğüme dokunan kod dilin hatasını alıyor, süreç
+- [x] Silinmiş bir düğüme dokunan kod dilin hatasını alıyor, süreç
   çökmüyor (her dilde test).
-- [ ] Erk'in hiçbir derlemesinde JS motoru yok (`check-no-js-engine.sh`).
-- [ ] Python örneğinin belleği yayımlı, yorumlayıcının payı ayrı.
+- [x] Erk'in hiçbir derlemesinde JS motoru yok (`check-no-js-engine.sh`).
+- [x] Python örneğinin belleği yayımlı, yorumlayıcının payı ayrı.
 
 ---
 
@@ -475,3 +482,19 @@ gelir ve bağlama kararlarının (karar 5) dayanağıdır.
 | Bun'un test süresi | İlk CI koşusunda `rust-checks` üç sistemde de yalnızca Bun'da düştü: `bun test` bir testi varsayılan olarak 5 saniyede kesiyor, kütüphanenin debug derlemesiyle TodoMVC'nin kareleri 5,3 s (Linux), 5,7 s (Windows) ve 8,8 s (macOS) sürdü. Node'un test koşucusunda varsayılan süre yok; yerelde yayın derlemesiyle test 0,2 s. Test artık 60 s istiyor (pencere testleri gibi). 6 saniyelik eşzamanlı işle bir deneme: Bun'un varsayılanıyla düşüyor, seçenekle geçiyor; Bun seçeneği eşzamanlı testte de okuyor (uzatıyor, kısaltmıyor) |
 | README | Kurulum bölümü ve örnek: README'nin `ts` bloğu `examples/counter.ts`'e karakter karakter eşit (`test/readme.test.ts`); örneğin testi o dosyayı koşturduğu için README çalışan koddan sapamıyor |
 | Mutasyonlar | 19 mutasyon, hepsi yakalandı. İlk koşuda üçü yaşadı ve testler eklendi. (1) Platform paketinin adı değişince `pack.mjs` adı aynı tablodan aldığı için her şey tutarlı kalıyordu; adlar README'de kullanıcıya verilmiş söz, artık bir test onları sabitliyor. (2) Ortalama süzgecinin yuvarlaması: altın görüntü PNG'nin beş süzgecinden yalnızca üçünü (1, 2, 4) kullanıyor. Yeni test, her satırı başka bir süzgeçle kodlanmış bir PNG'yi çözüyor. (3) Ön-çarpımı float32 yerine double ile geri almak: altın görüntünün saydam pikselleri iki yolda aynı çıkıyor. 255 alfanın 43 (renk, alfa) çiftinde iki yol farklı (örneğin 14 alfada 7: float32 127, double 128); test bunlardan üçünü sabitliyor. Öbürleri: yükleyicinin platform paketine bakmaması; platform paketinin başka bir işletim sistemi için olması (npm reddediyor); isteğe bağlı bağımlılığın eksik ya da başka sürümde olması; platform paketinde kütüphanenin olmaması; ana paketin `build/` taşıması; sahnelenip listelenmeyen bir dosya; listelenip npm'in bıraktığı bir dosya; TodoMVC'de Backspace'in, altbilgiyi gizlemenin ve silinen satırın görevinin; sayacın iki saymasının; README'nin örnekten sapmasının; Paeth'in yanlış komşuyu seçmesinin; ön-çarpımın hiç geri alınmamasının; bayat düğümün boş metin okunmasının |
+
+### M6.6
+
+| Konu | Not |
+|---|---|
+| İnceleme raporları | İşe başlarken `docs/reviews/`'ta izlenmeyen rapor yoktu |
+| CPU seçeneği | Python'un ve Node'un nesne katmanında pencereyi CPU'da çizmenin yolu yoktu: `App` yalnızca `headless` ve `embedded_fonts` bayraklarını kuruyordu (Go'da `Flags`, düşük seviyelerde bayrak vardı). M1.0'ın yöntemi CPU yolunu ölçer (GPU M2'de geldi) ve DX12'nin kendisi ~64 MB getiriyor: bu yolla ölçülen bir sayı dillerin payını gölgelerdi, Python ya da Node kullanıcısı da README'nin CPU'daki bellek sonucuna ulaşamazdı. Proje sahibinin kararıyla Python'a `cpu` ve `gl` (`erk.App(cpu=True)`), Node'a `cpu` ve `gl` seçenekleri (`new App({ cpu: true })`) eklendi; ABI değişmedi. Reddedilenler: yalnızca GPU'yu ölçmek (M1.0'la karşılaştırılamaz), ölçüm programında düşük seviyeyle CPU penceresi açmak (kullanıcı yine seçemezdi) |
+| Seçeneğin testi | Erk, GPU yolu başlayınca ya da düşünce bir Info log'u yazıyor ("drawing on the GPU: <adaptör> (Dx12)" ya da "drawing on the CPU: <neden>"); CPU istenince GPU'yu hiç denemiyor ve bir şey yazmıyor. Üç pencere senaryosu her iki bağlamada (Node ve Bun aynı senaryolar): varsayılan pencere 10 sn içinde rasterini söylüyor; `cpu` ile 10 sn boyunca hiçbir raster log'u yok ve kareler boyanıyor; `gl` ile GPU log'u geldiyse `(Gl)` ile bitiyor. Bu makinede GPU log'u DX12'de 3,7 sn, GL'de 1,8 sn sonra geldi. Mutasyonlar (her bağlamada dört, hepsi yakalandı): `cpu`'nun yok sayılması, `gl`'nin yok sayılması, ikisinin yer değiştirmesi, varsayılanın her zaman CPU olması. GPU'su olmayan CI makinelerinde GPU başlatılamıyor ve log "drawing on the CPU: <neden>" oluyor; varsayılanın senaryosu yine geçiyor, ama `cpu` senaryosu orada yalnızca GPU denemesi 10 sn'den kısa sürdüğünde bir şey kanıtlıyor. Kanıtın asıl yeri GPU'lu bu makine. PR'ın ilk CI koşusunda Windows'ta `gl` senaryosu düştü: GPU'suz makinede raster log'u ilk kareden önce geliyor ve `erk_last_frame_timings` henüz `NOT_FOUND` veriyordu. Senaryolar artık log'u ve ilk kareyi birlikte bekliyor (10 sn); ilk kareden önce kare sayısı 0 (Python ve Node'da) |
+| Ölçüm programları | Her dilde README örneğinin sayfası ve `mount`'u, aynı 360 × 160 pencere, `--cpu`/`--gl` ile: `bindings/python/bench/window.py` ve `bindings/node/bench/window.ts` örneğin kendi `mount`'unu içe aktarıyor. Go'nun örneği `package main` olduğu için `bindings/go/bench/window`'da sayfa ve `mount` kopya; bir test sayfanın örnekteki `const page`'e eşit olduğunu denetliyor (mutasyonla denendi). Çalışma zamanının yalnız payı: Python ve JS'te aynı program `--bare` ile (paketi hiç yüklemeden bekliyor), Go'da `bench/bare` (cgo ile derlenen, Erk'i yüklemeyen bir program; `erk_ffi` cgo ile bağlanan programın başlangıcında yüklendiği için ayrı program gerekti). C tabanı `examples/c/counter.c`: aynı sayfa ve pencere, `erk_app_run`; `--headless` ile iki tıklamayı ve metni denetliyor, CI'da üç sistemde `-Werror` ile derlenip koşuyor (Linux'ta AddressSanitizer). İki kez sayan mutasyonla denendi |
+| Araçlar | `tests/hosts/stage.sh` bağlamaları CI'ın üç sahneleme betiğiyle tek bir kütüphane üzerine kuruyor ve programları derliyor; `tests/hosts/memory.ps1` ve `tests/hosts/b21.ps1` oradan ölçüyor. Windows'ta, elle, `tests/memory-compare` gibi: pencere açıyorlar ve Go, Node, Bun, Python ve bir C derleyicisi istiyorlar. CI'da değiller; ölçtükleri programların CI'da koşan parçaları var (B21'in programları, `counter.c`, Go'nun sayfa testi) |
+| Yöntem | M1.0'ınki: pencere görününce 3 sn bekle, süreç ağacının özel belleğini, çalışma kümesini ve tepe çalışma kümesini oku. Pencere ilk kareden hemen önce görünüyor (erişilebilirlik bağdaştırıcısı kurulunca); ilk kare onu on milisaniyeler içinde izliyor. Pencere başlığı programın kendi sürecinde 10 ms'de bir aranıyor. İlk sürüm her yoklamada bütün süreçleri `Get-CimInstance` ile listeliyordu: pencerenin görünmesi 3,5 sn ölçüldü, doğrusu ~2 sn. Konsol programının çıktısı yönlendirilince Windows ona kendi `conhost.exe`'sini açıyor (2 MB özel bellek); ilk denemede her dil iki süreç saydı. `conhost` ölçümden çıkarıldı, artık her dilde tek süreç. Çalışma zamanının yalnız payı, o dilin penceresinin görünmesine geçen süre artı 3 sn sonra okunuyor. Beş tur, sıra her turda değişiyor, sayılar medyan. Python yorumlayıcının kendisiyle koştu, sanal ortamın başlatıcısıyla değil: başlatıcı yorumlayıcıyı ikinci bir süreç olarak açıyor |
+| Bellek (bu makine, 2026-12-21) | i7-10750H, Windows 11, %125 ölçek, yayın `erk_ffi.dll`; Python 3.14.4, Go 1.26.3, Node 25.9.0, Bun 1.4.5. Ölçüm sırasında boş bellek 2,3 GB'tı (15,8 GB'ın). Özel bellek / çalışma kümesi / tepe, MB. **CPU:** C 10,8 / 30,1 / 30,4; Python 22,6 / 43,4 / 43,4; Go 22,2 / 32,0 / 32,3; Node 41,5 / 82,9 / 84,7; Bun 135,3 / 50,1 / 50,3. **GPU (DX12):** C 75,3 / 101,2 / 101,5; Python 86,1 / 113,3 / 113,6; Go 85,9 / 98,3 / 98,3; Node 105,1 / 152,6 / 152,9; Bun 208,9 / 120,9 / 123,5. **Çalışma zamanı yalnız:** Python 11,9 / 19,3 / 19,3; Go 16,4 / 12,7 / 12,7; Node 36,9 / 64,8 / 64,8; Bun 81,1 / 26,5 / 26,6. CPU'da beş turun özel belleği her dilde ±0,2 MB içinde; GPU'da ±7 MB (sürücünün payı turdan tura değişiyor). Pencere ~2 sn'de görünüyor (Bun 1,55 sn) |
+| Okuma | **Python'un kabul maddesi:** örnek CPU'da 22,6 MB özel bellek; yorumlayıcının payı 11,9, Erk'in ve bağlamanın 10,7 MB: C'deki Erk'in kendisi kadar (10,8). Bağlama (cffi) ölçülebilir bir şey eklemiyor. **Diğer diller:** özel bellek farkı Erk'in payı değil: Go 5,9, Node 4,7, Bun 54,2 MB çıkıyor, Erk'in C'deki kendi payından az ya da çok fazla. Go'nun, V8'in ve JavaScriptCore'un yığınları Erk yüklenince başka boyutlanıyor; özel bellek bunların ayırıp kullanmadığı belleği de sayıyor. Çalışma kümesi farkları ise birbirine yakın: Python 24,1, Go 19,3, Node 18,1, Bun 23,6 MB (C'nin bütün çalışma kümesi 30,1, sürecin ve kütüphanenin eşlenmiş kodu dahil). README ikisini de yazıyor. **GPU:** DX12 her dilde 63,5–64,5 MB özel bellek ekliyor, Bun'da 73,6. **Bun:** özel belleği çalışma kümesinin ~3 katı, Erk'siz de (81 / 27); JavaScriptCore'un ayırma biçimi. **M1.0'la:** M1.0'ın penceresi (`erk merhaba.html`, Rust kabuğu, 800 × 600) 12,6 / 29,6 / 35,5 MB'tı; bugün C'deki 360 × 160'lık pencere 10,8 / 30,1 / 30,4. Pencere ve kabuk farklı, ama M5.13'ün diyetinden sonra Erk'in bir pencerenin tabanı M1'dekinden yüksek değil |
+| B21 (aynı oturum) | Beş tur, her turda 20 ölçüm, sıra her turda değişerek; medyanların medyanı / p95'lerin medyanı, değişiklik başına süre. Makine başta %30 yüklüydü (bu işin dışında bir yük): mutlak sayılar M6.4'tekinden yüksek, oturumlar arası karşılaştırma yapılmıyor. C tek tek 13,08 / 19,42 ms (409 ns), toplu 16,95 / 23,93 ms (530 ns). Node `lowlevel` 20,22 / 25,15 ms (632 ns), nesnelerle 22,83 / 30,11 (713 ns), `Batch` 24,88 / 28,71 (778 ns), `apply` 21,00 / 30,18 (656 ns). Bun `lowlevel` 23,41 / 31,37 (732 ns), nesnelerle 25,46 / 35,63 (796 ns), `Batch` 19,46 / 33,57 (608 ns), `apply` 15,90 / 22,71 (497 ns). Go yöntemlerle 27,39 / 35,19 (856 ns), `Apply` 26,52 / 32,60 (829 ns). Python düşük seviye 122,47 / 159,51 (3827 ns), nesnelerle 144,17 / 201,86 (4505 ns), `apply` 192,20 / 225,25 (6006 ns). C'nin tek tek çağrısının üstüne: Node ~220, Bun ~320, Go ~450, Python ~3400 ns. M6.4'ün sıralaması ve karar 5 duruyor: Bun'da toplu yol en hızlısı, Python'da en yavaşı |
+| Elle kabul | Kabul README örneğinin pencereyle elle denenmesini istiyor. Elin yerine işletim sisteminin girdisi: bir betik örneği başlatıyor, düğmeyi UI Automation'la (Erk'in erişilebilirlik ağacından) buluyor, imleci düğmenin ortasına koyup gerçek bir tıklama gönderiyor (`mouse_event`; imleç düğmenin üstünde değilse tıklamıyor), paragrafın metnini yine erişilebilirlik ağacından okuyor ve pencereyi kapatıyor. README'nin kendi örnekleri: Python `examples/hello.py` (üç kez), Go `examples/hello`, Node ve Bun `examples/counter.ts`, C `counter.c`: hepsinde metin "Henüz gönderilmedi." → "1 kez gönderildi." oldu, pencere kapanınca program 0 ile bitti. İlk denemede betiğin `SendInput` çağrısı her tıklamayı reddetti (0 döndü; betik `mouse_event`'e geçti); ikinci denemede Python'da imleç düğmeye konamadı (betik o zaman imlecin yerini denetlemiyordu). İkisi düzeltildi; yukarıdaki sonuçlar düzeltilmiş betikle. Kurulum yolu (`pip install`, `npm install`, `bun add`) CI'da temiz ortamlarda sınanıyor; elle deneme sahnelenmiş bağlamalarla, aynı dosyalarla |
+| Yol haritası | M6.3, M6.4 ve M6.5'in satırları birleştikleri PR'larda "Yeni" kalmıştı; bu PR'da yazıldı |

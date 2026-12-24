@@ -118,6 +118,9 @@ err = app.Run()
 - **Headless:** with `AppHeadless`, `Tick` paints a frame on your clock,
   `Frame` gives its pixels, and `Click`, `Press`, `Type` and `Input` send
   the input a user would.
+- **How a window draws:** on the GPU where there is one; `Flags: AppCPU`
+  draws it on the CPU, with far less memory (22.2 MB rather than 85.9 for
+  the example, measured on Windows), and `AppGL` through OpenGL.
 
 ## The UI thread
 
