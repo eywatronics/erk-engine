@@ -491,12 +491,12 @@ seçiyor, stilini değiştiriyor, kutu modelini ve karenin aşama sürelerini
 gösteriyor. DevTools'un kendisi de Erk ile çiziliyor.
 
 M7 de adımlara bölünür; her adım kendi PR'ı ([m7-devtools.md](m7-devtools.md)).
-Bugün Erk süreç başına tek pencere açabiliyor (winit'in tek olay döngüsü);
+M7.0 öncesi Erk süreç başına tek pencere açabiliyordu (winit'in tek olay döngüsü);
 DevTools'un ikinci penceresi bu yüzden ilk adım:
 
 | Adım | Kapsam | Durum |
 |---|---|---|
-| M7.0 | Tek olay döngüsünde ikinci pencere (bağlı pencere) | Yeni |
+| M7.0 | Tek olay döngüsünde ikinci pencere (bağlı pencere) | Bitti |
 | M7.1 | Denetim yüzeyi: eşleşen kurallar, zorlanmış durumlar, seçme kipi, kayıt halkaları | Yeni |
 | M7.2 | `erk-devtools` ve Elements; bağımlılık ve "port yok" muhafızları | Yeni |
 | M7.3 | Styles (düzenlenebilir, `:hover` dahil), Computed, Layout | Yeni |

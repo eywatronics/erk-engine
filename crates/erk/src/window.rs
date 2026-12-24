@@ -7,6 +7,10 @@
 //! prepares a frame if something that shows has changed and hands it to the
 //! raster. What the raster paints, and messages other threads send the app,
 //! come back as user events that wake the loop.
+//!
+//! The process has one event loop (winit makes a second fail), so the apps
+//! attached to the one that runs it (M7.0) have their windows in it: each
+//! window's events go to its own app, by the window's id.
 
 use std::num::NonZeroU32;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -17,24 +21,35 @@ use erk_renderer::{CaretRect, Cursor, Frame, Painted, Raster, RasterThread};
 use softbuffer::{Context as SoftContext, Surface};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
-use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WinitKey, NamedKey};
 use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
 use winit::window::{CursorIcon, Window, WindowId};
 
 use crate::{
-    App, Clipboard, Input, Key, KeyInput, KeyState, LogLevel, Modifiers, Output, PointerButton,
-    PointerInput, PointerKind, RunError,
+    App, Attachment, Clipboard, Context, Input, Key, KeyInput, KeyState, LogLevel, Modifiers,
+    Output, PointerButton, PointerInput, PointerKind, RunError, Slot,
 };
 
+/// A panic in the host's callbacks, carried out of the loop.
+type Panic = Box<dyn std::any::Any + Send>;
+
+/// Whose window something happened to: the app that runs the loop, or an
+/// app attached to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    Owner,
+    Attached(Attachment),
+}
+
 enum UserEvent {
-    /// What the raster painted.
-    Painted(Painted),
-    /// Another thread sent the app a message: tick it.
+    /// What a window's raster painted.
+    Painted(Target, Painted),
+    /// Another thread sent an app a message: tick it.
     Wake,
-    /// A screen reader asked for the tree, asked for an action, or went
-    /// away (M5.11).
+    /// A screen reader asked a window for its tree, asked for an action, or
+    /// went away (M5.11).
     Access(accesskit_winit::Event),
 }
 
@@ -44,17 +59,19 @@ impl From<accesskit_winit::Event> for UserEvent {
     }
 }
 
-/// Run `app`'s window until it closes.
+/// Run `app`'s window, and its attached apps', until it closes.
 pub(crate) fn run(app: &mut App) -> Result<(), RunError> {
     let (event_loop, mut session) = open(app)?;
     let mut host = Host {
         app,
         s: &mut session,
+        panic: None,
     };
     let result = event_loop.run_app(&mut host);
-    let panic = host.s.panic.take();
-    // The raster stops with the window.
+    let panic = host.panic.take();
+    // The raster stops with the window, and the attached apps go with it.
     host.app.output = Output::Window(None);
+    host.app.attached.clear();
     if let Some(panic) = panic {
         resume_unwind(panic);
     }
@@ -71,7 +88,8 @@ pub(crate) struct Pumped {
     closed: bool,
 }
 
-/// A turn of `app`'s window; the first opens it. Whether it is still open.
+/// A turn of `app`'s window, and its attached apps'; the first opens it.
+/// Whether it is still open.
 pub(crate) fn pump(app: &mut App, timeout: Option<Duration>) -> Result<bool, RunError> {
     let mut pumped = match app.pumped.take() {
         Some(pumped) => pumped,
@@ -84,23 +102,31 @@ pub(crate) fn pump(app: &mut App, timeout: Option<Duration>) -> Result<bool, Run
             })
         }
     };
+    let mut panic = None;
     if !pumped.closed {
         let Pumped {
             session,
             event_loop,
             closed,
         } = &mut *pumped;
-        let mut host = Host { app, s: session };
+        let mut host = Host {
+            app,
+            s: session,
+            panic: None,
+        };
         let status = event_loop.pump_app_events(timeout, &mut host);
         if let PumpStatus::Exit(_) = status {
             *closed = true;
-            // The raster stops, and the window closes with it.
+            // The raster stops, and the window closes with it; the attached
+            // apps go with it.
             host.app.output = Output::Window(None);
+            host.app.attached.clear();
             host.s.frame = None;
             host.s.window = None;
         }
+        panic = host.panic.take();
     }
-    let (open, panic) = (!pumped.closed, pumped.session.panic.take());
+    let open = !pumped.closed;
     app.pumped = Some(pumped);
     if let Some(panic) = panic {
         resume_unwind(panic);
@@ -109,37 +135,13 @@ pub(crate) fn pump(app: &mut App, timeout: Option<Duration>) -> Result<bool, Run
 }
 
 /// The process's event loop for `app`'s window, and the window's session
-/// before it opens: the system's clipboard, and messages from other threads
-/// waking the loop.
+/// before it opens.
 fn open(app: &mut App) -> Result<(EventLoop<UserEvent>, Session), RunError> {
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
         .map_err(|error| RunError(error.to_string()))?;
-    window_clipboard(app, || {
-        arboard::Clipboard::new()
-            .map(|system| Box::new(SystemClipboard(system)) as Box<dyn Clipboard>)
-            .map_err(|error| error.to_string())
-    });
-    let proxy = event_loop.create_proxy();
-    let waker = proxy.clone();
-    // Fails harmlessly once the loop has ended.
-    app.cx.wake_with(move || {
-        let _ = waker.send_event(UserEvent::Wake);
-    });
-    let session = Session {
-        proxy,
-        window: None,
-        frame: None,
-        shown: None,
-        pointer: (0.0, 0.0),
-        modifiers: Modifiers::default(),
-        started: Instant::now(),
-        cursor: None,
-        caret: None,
-        ime: false,
-        access: None,
-        panic: None,
-    };
+    let session = Session::new(event_loop.create_proxy(), Instant::now());
+    session.join(app);
     Ok((event_loop, session))
 }
 
@@ -209,16 +211,9 @@ struct WindowState {
     surface: Option<Surface<Arc<Window>, Arc<Window>>>,
 }
 
-/// The event loop's handler for a run of it, or a turn: the app, and the
-/// window's session.
-struct Host<'a> {
-    app: &'a mut App,
-    s: &'a mut Session,
-}
-
-/// What the window keeps from one event to the next, and, when the host
+/// What a window keeps from one event to the next, and, when the host
 /// pumps it, from one turn to the next.
-struct Session {
+pub(crate) struct Session {
     proxy: EventLoopProxy<UserEvent>,
     window: Option<WindowState>,
     /// A CPU frame not yet in the window's buffer. Once there it goes: the
@@ -232,7 +227,7 @@ struct Session {
     /// button event carries neither.
     pointer: (f32, f32),
     modifiers: Modifiers,
-    /// The loop's clock, the one the app's ticks get.
+    /// The loop's clock, the one the apps' ticks get.
     started: Instant,
     /// The cursor the window shows.
     cursor: Option<Cursor>,
@@ -243,26 +238,163 @@ struct Session {
     ime: bool,
     /// What the screen reader was last told, while one listens (M5.11).
     access: Option<crate::access::AccessSync>,
-    /// A panic in the host's callbacks, carried out of the loop.
-    panic: Option<Box<dyn std::any::Any + Send>>,
+}
+
+impl Session {
+    /// A window's session before it opens, in the loop `proxy` reaches, on
+    /// the loop's clock.
+    fn new(proxy: EventLoopProxy<UserEvent>, started: Instant) -> Self {
+        Self {
+            proxy,
+            window: None,
+            frame: None,
+            shown: None,
+            pointer: (0.0, 0.0),
+            modifiers: Modifiers::default(),
+            started,
+            cursor: None,
+            caret: None,
+            ime: false,
+            access: None,
+        }
+    }
+
+    /// `app` gets what a window gives it: the system's clipboard, and
+    /// messages from other threads waking the loop.
+    fn join(&self, app: &mut App) {
+        window_clipboard(app, || {
+            arboard::Clipboard::new()
+                .map(|system| Box::new(SystemClipboard(system)) as Box<dyn Clipboard>)
+                .map_err(|error| error.to_string())
+        });
+        let waker = self.proxy.clone();
+        // Fails harmlessly once the loop has ended.
+        app.cx.wake_with(move || {
+            let _ = waker.send_event(UserEvent::Wake);
+        });
+    }
+}
+
+/// The event loop's handler for a run of it, or a turn: the app that runs
+/// it, its window's session, and a panic in a callback of any window.
+struct Host<'a> {
+    app: &'a mut App,
+    s: &'a mut Session,
+    panic: Option<Panic>,
 }
 
 impl Host<'_> {
-    /// Run `work` on the app; a panic in it ends the loop and comes out of
-    /// `run` (p1-contract §8), instead of unwinding through the platform's
-    /// event loop.
-    fn guarded(&mut self, event_loop: &ActiveEventLoop, work: impl FnOnce(&mut App)) {
-        if self.s.panic.is_some() {
+    /// The owner's window.
+    fn owner(&mut self) -> Win<'_> {
+        Win {
+            app: self.app,
+            s: self.s,
+            owner: None,
+            panic: &mut self.panic,
+            target: Target::Owner,
+        }
+    }
+
+    /// The window of the app attached as `id`, once it has a session.
+    fn attached(&mut self, id: Attachment) -> Option<Win<'_>> {
+        let App { cx, attached, .. } = &mut *self.app;
+        let Slot { app, window, .. } = attached.iter_mut().find(|slot| slot.id == id)?;
+        Some(Win {
+            app,
+            s: window.as_mut()?,
+            owner: Some(cx),
+            panic: &mut self.panic,
+            target: Target::Attached(id),
+        })
+    }
+
+    fn win(&mut self, target: Target) -> Option<Win<'_>> {
+        match target {
+            Target::Owner => Some(self.owner()),
+            Target::Attached(id) => self.attached(id),
+        }
+    }
+
+    /// Whose window the window `id` is.
+    fn target(&self, id: WindowId) -> Option<Target> {
+        let is = |session: &Session| {
+            session
+                .window
+                .as_ref()
+                .is_some_and(|state| state.window.id() == id)
+        };
+        if is(self.s) {
+            return Some(Target::Owner);
+        }
+        self.app
+            .attached
+            .iter()
+            .find(|slot| slot.window.as_ref().is_some_and(is))
+            .map(|slot| Target::Attached(slot.id))
+    }
+
+    /// Open the windows of the apps attached since the last turn, once the
+    /// owner's is open. One that cannot be made ends its attachment, as
+    /// closing it would.
+    fn open_attached(&mut self, event_loop: &ActiveEventLoop) {
+        while let Some(slot) = self
+            .app
+            .attached
+            .iter_mut()
+            .find(|slot| slot.window.is_none())
+        {
+            let id = slot.id;
+            let session = Session::new(self.s.proxy.clone(), self.s.started);
+            session.join(&mut slot.app);
+            slot.window = Some(session);
+            if !self
+                .attached(id)
+                .is_some_and(|mut win| win.create(event_loop))
+            {
+                self.close(id);
+            }
+        }
+    }
+
+    /// Close the window of the app attached as `id`: its attachment ends,
+    /// and the app goes, its raster before its window.
+    fn close(&mut self, id: Attachment) {
+        self.app.attached.retain(|slot| slot.id != id);
+    }
+}
+
+/// One window's share of a turn: its app, its session, and, for an app
+/// attached to another, the owner's context its callbacks may get.
+struct Win<'a> {
+    app: &'a mut App,
+    s: &'a mut Session,
+    owner: Option<&'a mut Context>,
+    /// The loop's, whichever window the panic came from.
+    panic: &'a mut Option<Panic>,
+    target: Target,
+}
+
+impl Win<'_> {
+    /// Run `work` on the app, with the owner's context when it has one; a
+    /// panic in it ends the loop and comes out of `run` (p1-contract §8),
+    /// instead of unwinding through the platform's event loop.
+    fn guarded(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        work: impl FnOnce(&mut App, Option<&mut Context>),
+    ) {
+        if self.panic.is_some() {
             return;
         }
-        if let Err(panic) = catch_unwind(AssertUnwindSafe(|| work(self.app))) {
-            self.s.panic = Some(panic);
+        let (app, owner) = (&mut *self.app, self.owner.as_deref_mut());
+        if let Err(panic) = catch_unwind(AssertUnwindSafe(|| work(app, owner))) {
+            *self.panic = Some(panic);
             event_loop.exit();
         }
     }
 
     fn input(&mut self, event_loop: &ActiveEventLoop, input: Input) {
-        self.guarded(event_loop, |app| app.input(input));
+        self.guarded(event_loop, |app, owner| app.input_from(input, owner));
     }
 
     fn pointer(&mut self, event_loop: &ActiveEventLoop, kind: PointerKind, button: PointerButton) {
@@ -274,6 +406,51 @@ impl Host<'_> {
             modifiers: self.s.modifiers,
         });
         self.input(event_loop, input);
+    }
+
+    /// Make the window, hidden until its accessibility adapter is made
+    /// (AccessKit), and its raster. Whether it could be made.
+    fn create(&mut self, event_loop: &ActiveEventLoop) -> bool {
+        let config = &self.app.config;
+        let attributes = Window::default_attributes()
+            .with_title(&config.title)
+            .with_inner_size(LogicalSize::new(config.width, config.height))
+            .with_visible(false);
+        let window = match event_loop.create_window(attributes) {
+            Ok(window) => Arc::new(window),
+            Err(error) => {
+                let message = format!("cannot create a window: {error}");
+                self.app.log(LogLevel::Error, &message);
+                return false;
+            }
+        };
+        let (proxy, target) = (self.s.proxy.clone(), self.target);
+        let sink = move |painted| {
+            let _ = proxy.send_event(UserEvent::Painted(target, painted));
+        };
+        // Made here, on the window's thread: some platforms give a window's
+        // handle only there.
+        let raster = if self.app.config.gpu && self.app.config.gl {
+            RasterThread::on_window_gl(window.clone(), sink)
+        } else if self.app.config.gpu {
+            RasterThread::on_window(window.clone(), sink)
+        } else {
+            RasterThread::cpu(sink)
+        };
+        self.app.output = Output::Window(Some(raster));
+        self.fit(&window);
+        let access = accesskit_winit::Adapter::with_event_loop_proxy(
+            event_loop,
+            &window,
+            self.s.proxy.clone(),
+        );
+        window.set_visible(true);
+        self.s.window = Some(WindowState {
+            window,
+            access,
+            surface: None,
+        });
+        true
     }
 
     /// The engine lays out at the window's scale (device pixels per CSS
@@ -354,6 +531,112 @@ impl Host<'_> {
         }
     }
 
+    /// What happened to the window; whether the user asked to close it.
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) -> bool {
+        if let Some(state) = &mut self.s.window {
+            state.access.process_event(&state.window, &event);
+        }
+        match event {
+            WindowEvent::CloseRequested => return true,
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                if let Some(window) = self.s.window.as_ref().map(|state| state.window.clone()) {
+                    self.fit(&window);
+                    window.request_redraw();
+                }
+            }
+            WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::CursorMoved { position, .. } => {
+                // The engine works in CSS pixels.
+                let scale = self.scale();
+                self.s.pointer = ((position.x / scale) as f32, (position.y / scale) as f32);
+                self.pointer(event_loop, PointerKind::Move, PointerButton::None);
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let (dx, dy) = wheel_delta(delta, self.scale(), self.s.modifiers.shift);
+                let (x, y) = self.s.pointer;
+                self.input(event_loop, Input::Wheel { dx, dy, x, y });
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.pointer(event_loop, PointerKind::Leave, PointerButton::None);
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let button = match button {
+                    MouseButton::Left => PointerButton::Primary,
+                    MouseButton::Right => PointerButton::Secondary,
+                    MouseButton::Middle => PointerButton::Middle,
+                    _ => return false,
+                };
+                let kind = match state {
+                    ElementState::Pressed => PointerKind::Down,
+                    ElementState::Released => PointerKind::Up,
+                };
+                self.pointer(event_loop, kind, button);
+            }
+            // Synthetic presses are keys already held when the window
+            // gained the focus: not typed on the page.
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } => {
+                let input = Input::Key(KeyInput {
+                    key: key(&event.logical_key),
+                    state: match event.state {
+                        ElementState::Pressed => KeyState::Down,
+                        ElementState::Released => KeyState::Up,
+                    },
+                    modifiers: self.s.modifiers,
+                });
+                self.input(event_loop, input);
+            }
+            WindowEvent::Ime(ime) => {
+                if let Some(input) = ime_input(ime) {
+                    self.input(event_loop, input);
+                }
+            }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                let state = modifiers.state();
+                self.s.modifiers = Modifiers {
+                    shift: state.shift_key(),
+                    control: state.control_key(),
+                    alt: state.alt_key(),
+                    meta: state.super_key(),
+                };
+            }
+            _ => {}
+        }
+        false
+    }
+
+    /// What the window's raster painted.
+    fn painted(&mut self, painted: Painted) {
+        match painted {
+            Painted::Frame(frame) => {
+                self.app.painted();
+                self.s.frame = Some(frame);
+                if let Some(state) = &self.s.window {
+                    state.window.request_redraw();
+                }
+            }
+            Painted::Presented { .. } => self.app.painted(),
+            Painted::Raster(Raster::Gpu { adapter }) => {
+                self.app
+                    .log(LogLevel::Info, &format!("drawing on the GPU: {adapter}"));
+                // The raster draws into the window from now on: a CPU frame
+                // kept from before would be blitted over it.
+                self.s.frame = None;
+                self.s.shown = None;
+                if let Some(state) = &mut self.s.window {
+                    state.surface = None;
+                }
+            }
+            Painted::Raster(Raster::Cpu { reason }) => {
+                self.app
+                    .log(LogLevel::Info, &format!("drawing on the CPU: {reason}"));
+            }
+        }
+    }
+
     /// What a screen reader asked (M5.11): the whole tree when it starts
     /// listening, a click on a node, or nothing more once it has gone.
     fn access_event(&mut self, event: accesskit_winit::WindowEvent) {
@@ -370,11 +653,19 @@ impl Host<'_> {
             }
             accesskit_winit::WindowEvent::ActionRequested(request) => {
                 if let Some(sync) = &self.s.access {
-                    sync.act(self.app, request.action, request.target_node.0);
+                    let owner = self.owner.as_deref_mut();
+                    sync.act(self.app, owner, request.action, request.target_node.0);
                 }
             }
             accesskit_winit::WindowEvent::AccessibilityDeactivated => self.s.access = None,
         }
+    }
+
+    /// After the app's turn: what the window shows of it besides the frame.
+    fn after_turn(&mut self) {
+        self.show_cursor();
+        self.show_caret();
+        self.tell_screen_reader();
     }
 
     /// While a screen reader listens, tell it what changed this turn. The
@@ -462,170 +753,83 @@ fn ime_area(rect: CaretRect) -> (LogicalPosition<f64>, LogicalSize<f64>) {
 }
 
 impl ApplicationHandler<UserEvent> for Host<'_> {
+    fn new_events(&mut self, event_loop: &ActiveEventLoop, _: StartCause) {
+        // Apps attached between turns of a pumped window open now.
+        if self.s.window.is_some() {
+            self.open_attached(event_loop);
+        }
+    }
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.s.window.is_some() {
             return;
         }
-        let config = &self.app.config;
-        // Hidden until its accessibility adapter is made (AccessKit).
-        let attributes = Window::default_attributes()
-            .with_title(&config.title)
-            .with_inner_size(LogicalSize::new(config.width, config.height))
-            .with_visible(false);
-        let window = match event_loop.create_window(attributes) {
-            Ok(window) => Arc::new(window),
-            Err(error) => {
-                let message = format!("cannot create a window: {error}");
-                self.app.log(LogLevel::Error, &message);
-                event_loop.exit();
-                return;
-            }
-        };
-        let proxy = self.s.proxy.clone();
-        let sink = move |painted| {
-            let _ = proxy.send_event(UserEvent::Painted(painted));
-        };
-        // Made here, on the window's thread: some platforms give a window's
-        // handle only there.
-        let raster = if self.app.config.gpu && self.app.config.gl {
-            RasterThread::on_window_gl(window.clone(), sink)
-        } else if self.app.config.gpu {
-            RasterThread::on_window(window.clone(), sink)
-        } else {
-            RasterThread::cpu(sink)
-        };
-        self.app.output = Output::Window(Some(raster));
-        self.fit(&window);
-        let access = accesskit_winit::Adapter::with_event_loop_proxy(
-            event_loop,
-            &window,
-            self.s.proxy.clone(),
-        );
-        window.set_visible(true);
-        self.s.window = Some(WindowState {
-            window,
-            access,
-            surface: None,
-        });
+        if !self.owner().create(event_loop) {
+            event_loop.exit();
+            return;
+        }
+        self.open_attached(event_loop);
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
-        if let Some(state) = &mut self.s.window {
-            state.access.process_event(&state.window, &event);
-        }
-        match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                if let Some(window) = self.s.window.as_ref().map(|state| state.window.clone()) {
-                    self.fit(&window);
-                    window.request_redraw();
-                }
-            }
-            WindowEvent::RedrawRequested => self.redraw(),
-            WindowEvent::CursorMoved { position, .. } => {
-                // The engine works in CSS pixels.
-                let scale = self.scale();
-                self.s.pointer = ((position.x / scale) as f32, (position.y / scale) as f32);
-                self.pointer(event_loop, PointerKind::Move, PointerButton::None);
-            }
-            WindowEvent::MouseWheel { delta, .. } => {
-                let (dx, dy) = wheel_delta(delta, self.scale(), self.s.modifiers.shift);
-                let (x, y) = self.s.pointer;
-                self.input(event_loop, Input::Wheel { dx, dy, x, y });
-            }
-            WindowEvent::CursorLeft { .. } => {
-                self.pointer(event_loop, PointerKind::Leave, PointerButton::None);
-            }
-            WindowEvent::MouseInput { state, button, .. } => {
-                let button = match button {
-                    MouseButton::Left => PointerButton::Primary,
-                    MouseButton::Right => PointerButton::Secondary,
-                    MouseButton::Middle => PointerButton::Middle,
-                    _ => return,
-                };
-                let kind = match state {
-                    ElementState::Pressed => PointerKind::Down,
-                    ElementState::Released => PointerKind::Up,
-                };
-                self.pointer(event_loop, kind, button);
-            }
-            // Synthetic presses are keys already held when the window
-            // gained the focus: not typed on the page.
-            WindowEvent::KeyboardInput {
-                event,
-                is_synthetic: false,
-                ..
-            } => {
-                let input = Input::Key(KeyInput {
-                    key: key(&event.logical_key),
-                    state: match event.state {
-                        ElementState::Pressed => KeyState::Down,
-                        ElementState::Released => KeyState::Up,
-                    },
-                    modifiers: self.s.modifiers,
-                });
-                self.input(event_loop, input);
-            }
-            WindowEvent::Ime(ime) => {
-                if let Some(input) = ime_input(ime) {
-                    self.input(event_loop, input);
-                }
-            }
-            WindowEvent::ModifiersChanged(modifiers) => {
-                let state = modifiers.state();
-                self.s.modifiers = Modifiers {
-                    shift: state.shift_key(),
-                    control: state.control_key(),
-                    alt: state.alt_key(),
-                    meta: state.super_key(),
-                };
-            }
-            _ => {}
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let Some(target) = self.target(id) else {
+            return;
+        };
+        let close = self
+            .win(target)
+            .is_some_and(|mut win| win.window_event(event_loop, event));
+        match (close, target) {
+            (true, Target::Owner) => event_loop.exit(),
+            (true, Target::Attached(id)) => self.close(id),
+            (false, _) => {}
         }
     }
 
     fn user_event(&mut self, _: &ActiveEventLoop, event: UserEvent) {
         match event {
-            UserEvent::Painted(Painted::Frame(frame)) => {
-                self.app.painted();
-                self.s.frame = Some(frame);
-                if let Some(state) = &self.s.window {
-                    state.window.request_redraw();
+            UserEvent::Painted(target, painted) => {
+                if let Some(mut win) = self.win(target) {
+                    win.painted(painted);
                 }
-            }
-            UserEvent::Painted(Painted::Presented { .. }) => self.app.painted(),
-            UserEvent::Painted(Painted::Raster(Raster::Gpu { adapter })) => {
-                self.app
-                    .log(LogLevel::Info, &format!("drawing on the GPU: {adapter}"));
-                // The raster draws into the window from now on: a CPU frame
-                // kept from before would be blitted over it.
-                self.s.frame = None;
-                self.s.shown = None;
-                if let Some(state) = &mut self.s.window {
-                    state.surface = None;
-                }
-            }
-            UserEvent::Painted(Painted::Raster(Raster::Cpu { reason })) => {
-                self.app
-                    .log(LogLevel::Info, &format!("drawing on the CPU: {reason}"));
             }
             // The tick after this event handles what arrived.
             UserEvent::Wake => {}
-            UserEvent::Access(event) => self.access_event(event.window_event),
+            UserEvent::Access(event) => {
+                if let Some(target) = self.target(event.window_id)
+                    && let Some(mut win) = self.win(target)
+                {
+                    win.access_event(event.window_event);
+                }
+            }
         }
     }
 
-    /// Everything that came in is handled: a turn of the app.
+    /// Everything that came in is handled: a turn of the app, and of the
+    /// apps attached to it.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = u64::try_from(self.s.started.elapsed().as_nanos()).unwrap_or(u64::MAX);
-        self.guarded(event_loop, |app| app.tick(now));
-        // The host asked for the window to close, in a callback or before.
+        self.owner().guarded(event_loop, |app, _| app.tick(now));
+        // The host asked for a window to close, in a callback or before:
+        // the owner's ends the loop, an attached app's only its own.
         if self.app.cx.closing() {
             event_loop.exit();
         }
-        self.show_cursor();
-        self.show_caret();
-        self.tell_screen_reader();
+        while let Some(id) = self
+            .app
+            .attached
+            .iter()
+            .find(|slot| slot.app.cx.closing())
+            .map(|slot| slot.id)
+        {
+            self.close(id);
+        }
+        self.owner().after_turn();
+        for at in 0..self.app.attached.len() {
+            let id = self.app.attached[at].id;
+            if let Some(mut win) = self.attached(id) {
+                win.after_turn();
+            }
+        }
         // Wake for what moves by itself (the caret's blink), else for input.
         event_loop.set_control_flow(match self.app.next_tick() {
             Some(at) => ControlFlow::WaitUntil(self.s.started + Duration::from_nanos(at)),
