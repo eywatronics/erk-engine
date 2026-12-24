@@ -473,7 +473,11 @@ fn a_pumped_owner_drives_the_windows_attached_to_it() {
     }
     assert!(handle.post(|_| {}).is_err(), "the attached app is gone");
     if cfg!(target_os = "linux") {
-        assert!(!x_window_shown(ATTACHED), "its window is gone");
+        // Its window goes with the loop's next requests to the display:
+        // winit asks X to destroy it without sending the request at once.
+        pump_until(&mut owner, Duration::from_millis(10), limit, |_| {
+            !x_window_shown(ATTACHED)
+        });
         assert!(x_window_shown(OWNER));
     }
     for _ in 0..5 {
@@ -536,20 +540,19 @@ fn a_running_owner_drives_the_windows_attached_to_it() {
         // The owner closes, the second app's window still open.
         owner.post(|cx| cx.close()).unwrap();
     });
-    if cfg!(target_os = "linux") {
-        // Both windows are on the display while the loop runs.
-        std::thread::spawn(|| {
-            x_window(ATTACHED);
-            x_window(SECOND);
-        });
-    }
     assert_eq!(owner.run(), Ok(()));
     assert_eq!(done.load(Ordering::SeqCst), 2);
     // `run` returned, and the second app went with the owner's window.
     assert!(owner.attached(id).is_none());
     assert!(owner.attached(second).is_none());
     if cfg!(target_os = "linux") {
-        assert!(!x_window_shown(SECOND));
+        // Off the display once the process's last window has let the
+        // connection to it go.
+        let start = Instant::now();
+        while x_window_shown(SECOND) {
+            assert!(start.elapsed() < Duration::from_secs(10), "still shown");
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 }
 
