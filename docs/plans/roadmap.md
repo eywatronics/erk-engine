@@ -32,7 +32,7 @@ yapılır; etmiyorsa ilgili taşın planına açık soru olarak yazılır.
 | **M4** | Etkileşimli DOM | Bitti ([m4-interactive-dom.md](m4-interactive-dom.md)) |
 | **M5** | Artımlı render ve formlar | Bitti ([m5-incremental-forms.md](m5-incremental-forms.md)) |
 | **M6** | Bağlamalar: Python, Go, JavaScript/TypeScript (Node.js, Bun) | Bitti ([m6-bindings.md](m6-bindings.md)) |
-| **M7** | Geliştirici araçları | Yeni |
+| **M7** | Geliştirici araçları | Sürüyor ([m7-devtools.md](m7-devtools.md)) |
 | **M8** | Ürünleşme | Yeni |
 | **M9** | Kompozitör ve performans | Yeni |
 | **M10** | Surface: host'un GPU çizimi | Yeni |
@@ -483,11 +483,27 @@ bir DevTools uygulaması. Motoru kendi geliştirici aracıyla sınar.
 - Önce süreç içi, ikinci pencere olarak. Uzak DevTools (ayrı süreç, yerel
   bir kanal) ancak açıkça istenirse: motor varsayılan olarak hiçbir portu
   dinlemez
-- HTML ve CSS için hot reload
+- HTML ve CSS için hot reload. Dosyaları host izler, Erk'in payı değişen
+  kaynağı yeniden istemek ve artımlı yeniden stillemek (M7 planı, karar 5)
 
 **Kabul:** F12 ile açılan DevTools, kendi uygulamasında sayfadan bir öğe
 seçiyor, stilini değiştiriyor, kutu modelini ve karenin aşama sürelerini
 gösteriyor. DevTools'un kendisi de Erk ile çiziliyor.
+
+M7 de adımlara bölünür; her adım kendi PR'ı ([m7-devtools.md](m7-devtools.md)).
+Bugün Erk süreç başına tek pencere açabiliyor (winit'in tek olay döngüsü);
+DevTools'un ikinci penceresi bu yüzden ilk adım:
+
+| Adım | Kapsam | Durum |
+|---|---|---|
+| M7.0 | Tek olay döngüsünde ikinci pencere (bağlı pencere) | Yeni |
+| M7.1 | Denetim yüzeyi: eşleşen kurallar, zorlanmış durumlar, seçme kipi, kayıt halkaları | Yeni |
+| M7.2 | `erk-devtools` ve Elements; bağımlılık ve "port yok" muhafızları | Yeni |
+| M7.3 | Styles (düzenlenebilir, `:hover` dahil), Computed, Layout | Yeni |
+| M7.4 | Events, Performance, Console, Resources, Accessibility | Yeni |
+| M7.5 | Hot reload: `resource_changed`, dosya izleme, `erk-shell --watch` | Yeni |
+| M7.6 | C-ABI (`erk_devtools_*`, ABI 22) ve bağlamalar | Yeni |
+| M7.7 | Kabul: B22, B23, bellek, F12 elle | Yeni |
 
 ---
 
