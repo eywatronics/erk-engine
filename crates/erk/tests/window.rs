@@ -18,8 +18,8 @@ use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::Command;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use erk::{App, Attachment, Config, EventKind};
@@ -36,16 +36,34 @@ const PAGE: &str = r#"<body style="margin: 0">
 /// A test that hangs has failed: no step waits longer than this.
 const WATCHDOG: Duration = Duration::from_secs(60);
 
+/// The step under way and when it began, for the watchdog to name.
+static STEP: Mutex<(&str, Option<Instant>)> = Mutex::new(("starting", None));
+
+/// From now on the watchdog times `name`.
+fn step(name: &'static str) {
+    *STEP.lock().unwrap() = (name, Some(Instant::now()));
+}
+
+/// Ends the process once a step has run longer than `limit`, naming it: a
+/// hang says where it is.
+fn watchdog(limit: Duration) {
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            let (name, start) = *STEP.lock().unwrap();
+            if start.is_some_and(|start| start.elapsed() > limit) {
+                eprintln!("window test: {name} still waiting after {limit:?}");
+                std::process::exit(101);
+            }
+        }
+    });
+}
+
 fn main() {
     if std::env::var_os("ERK_WINDOW_TESTS").is_none() {
         eprintln!("window tests skipped: set ERK_WINDOW_TESTS=1 where there is a display");
         return;
     }
-    std::thread::spawn(|| {
-        std::thread::sleep(WATCHDOG);
-        eprintln!("window test: still waiting after {WATCHDOG:?}");
-        std::process::exit(101);
-    });
     let cases: [(&str, fn(), &str); 4] = [
         (
             "--panicking",
@@ -69,16 +87,23 @@ fn main() {
         ),
     ];
     if let Some(case) = std::env::args().nth(1) {
-        let (_, run, done) = cases
+        let (arg, run, done) = cases
             .iter()
             .find(|(arg, ..)| *arg == case)
             .expect("a known case");
+        watchdog(WATCHDOG);
+        step(arg);
         run();
         println!("{done}");
         return;
     }
+    // A case in a child process has its own watchdog, which names it; this
+    // one gives the child time to say so.
+    watchdog(WATCHDOG + Duration::from_secs(10));
+    step("the pumped window");
     a_pumped_window_opens_wakes_clicks_and_closes();
     for (arg, _, done) in cases {
+        step(arg);
         let child = Command::new(std::env::current_exe().unwrap())
             .arg(arg)
             .output()
