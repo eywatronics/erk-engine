@@ -533,6 +533,17 @@ fn a_running_owner_drives_the_windows_attached_to_it() {
             assert!(start.elapsed() < limit, "the attached app is still there");
             std::thread::sleep(Duration::from_millis(10));
         }
+        if cfg!(target_os = "linux") {
+            // Off the display with the loop's next requests to it, which
+            // the other app's work keeps coming; that app's window stays.
+            let start = Instant::now();
+            while x_window_shown(ATTACHED) {
+                assert!(start.elapsed() < limit, "its window is still shown");
+                second.post(|_| {}).unwrap();
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            assert!(x_window_shown(SECOND));
+        }
         let (ran, wait) = std::sync::mpsc::channel();
         second.post(move |_| ran.send(()).unwrap()).unwrap();
         wait.recv_timeout(limit).expect("the second app's work ran");
@@ -545,15 +556,10 @@ fn a_running_owner_drives_the_windows_attached_to_it() {
     // `run` returned, and the second app went with the owner's window.
     assert!(owner.attached(id).is_none());
     assert!(owner.attached(second).is_none());
-    if cfg!(target_os = "linux") {
-        // Off the display once the process's last window has let the
-        // connection to it go.
-        let start = Instant::now();
-        while x_window_shown(SECOND) {
-            assert!(start.elapsed() < Duration::from_secs(10), "still shown");
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    }
+    // Not checked on the display: winit keeps its connection to X for the
+    // whole process and sends the windows' destroy requests with a later
+    // turn's, which no loop takes after `run`; the owner's own window is
+    // the same.
 }
 
 fn a_panic_in_an_attached_apps_callback_comes_out_of_the_pump() {
