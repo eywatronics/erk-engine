@@ -34,3 +34,16 @@ for (const name of NAMES) {
     assert.ok(done.stdout.includes(`${name} ok`), output);
   });
 }
+
+// TEMPORARY: the turn census, five processes, its numbers in the failure.
+test("window: turn census", { skip: !enabled, timeout: 600_000 }, () => {
+  const lines: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    const done = spawnSync(process.execPath, [join(here, "window_cases.ts"), "turn_census"], {
+      encoding: "utf8",
+      timeout: 120_000,
+    });
+    lines.push(`${done.status} ${done.stdout.split("\n").filter((l) => l.startsWith("CENSUS")).join("")}${done.status === 0 ? "" : done.stderr}`);
+  }
+  assert.fail(lines.join("\n"));
+});

@@ -30,6 +30,9 @@ const stillRunning = 90 * time.Second
 func TestMain(m *testing.M) {
 	if name := os.Getenv(windowCase); name != "" {
 		run, ok := windowCases[name]
+		if name == "turn_census" {
+			run, ok = turnCensus, true
+		}
 		if !ok {
 			fmt.Fprintln(os.Stderr, "no window case", name)
 			os.Exit(2)
@@ -181,6 +184,80 @@ var windowCases = map[string]func() error{
 		app.Run()
 		return errors.New("Run returned")
 	},
+}
+
+// TEMPORARY: how turns of 200 ms and turns of 0 ms are spread under CI.
+func turnCensus() error {
+	born := time.Now()
+	app, err := window()
+	if err != nil {
+		return err
+	}
+	defer app.Destroy()
+	if err := settle(app); err != nil {
+		return err
+	}
+	settled := time.Now()
+	out := fmt.Sprintf("settled at %d ms", settled.Sub(born).Milliseconds())
+	for round := 0; round < 3; round++ {
+		start := time.Now()
+		var short []time.Duration
+		buckets := [5]int{}
+		turns := 0
+		for time.Since(start) < 1500*time.Millisecond {
+			s := time.Now()
+			if _, err := app.Pump(200 * time.Millisecond); err != nil {
+				return err
+			}
+			d := time.Since(s)
+			turns++
+			switch {
+			case d < time.Millisecond:
+				buckets[0]++
+			case d < 10*time.Millisecond:
+				buckets[1]++
+			case d < 100*time.Millisecond:
+				buckets[2]++
+			case d < 190*time.Millisecond:
+				buckets[3]++
+			default:
+				buckets[4]++
+			}
+			if d < 10*time.Millisecond {
+				short = append(short, s.Sub(start))
+			}
+		}
+		zero := time.Now()
+		spins := 0
+		for time.Since(zero) < 1500*time.Millisecond {
+			if _, err := app.Pump(0); err != nil {
+				return err
+			}
+			spins++
+		}
+		span := "-"
+		if len(short) > 0 {
+			span = fmt.Sprintf("%d..%d ms", short[0].Milliseconds(), short[len(short)-1].Milliseconds())
+		}
+		out += fmt.Sprintf("; round %d: %d turns [<1 <10 <100 <190 >=190 ms] = %v, short turns at %s; pump(0) %d turns", round, turns, buckets, span, spins)
+	}
+	fmt.Printf("CENSUS %s go: %s (raster message: see erk 3 lines, settled at +%d ms)\n", runtime.GOOS, out, settled.Sub(born).Milliseconds())
+	return closeAndDrain(app)
+}
+
+// TEMPORARY: the turn census, five processes, its numbers in the failure.
+func TestTurnCensus(t *testing.T) {
+	if os.Getenv("ERK_WINDOW_TESTS") != "1" {
+		t.Skip("needs a display")
+	}
+	var lines string
+	for i := 0; i < 5; i++ {
+		command := exec.Command(os.Args[0], "-test.run=^$")
+		command.Env = append(os.Environ(), windowCase+"=turn_census")
+		output, err := command.CombinedOutput()
+		lines += fmt.Sprintf("%v\n%s\n", err, output)
+	}
+	t.Fatal(lines)
 }
 
 func TestWindow(t *testing.T) {

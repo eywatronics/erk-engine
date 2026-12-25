@@ -182,6 +182,49 @@ def gl_draws_through_opengl() -> None:
     assert frames > 0
 
 
+def turn_census() -> None:
+    """TEMPORARY: how turns of 0.2 s and turns of 0 s are spread under CI."""
+    born = time.monotonic()
+    raster_at = [float("nan")]
+
+    def log(_level: int, message: str) -> None:
+        if message.startswith(RASTER):
+            raster_at[0] = time.monotonic()
+
+    with window(log=log, log_level=erk.lowlevel.LOG_INFO) as app:
+        settle(app)
+        settled = time.monotonic()
+        out = [f"settled at {(settled - born) * 1000:.0f} ms"]
+        for round_ in range(3):
+            start = time.monotonic()
+            short: list[float] = []
+            buckets = [0, 0, 0, 0, 0]
+            turns = 0
+            while time.monotonic() - start < 1.5:
+                s = time.monotonic()
+                app.pump(0.2)
+                d = (time.monotonic() - s) * 1000
+                turns += 1
+                buckets[0 if d < 1 else 1 if d < 10 else 2 if d < 100 else 3 if d < 190 else 4] += 1
+                if d < 10:
+                    short.append((s - start) * 1000)
+            zero = time.monotonic()
+            spins = 0
+            while time.monotonic() - zero < 1.5:
+                app.pump(0)
+                spins += 1
+            span = f"{short[0]:.0f}..{short[-1]:.0f} ms" if short else "-"
+            out.append(
+                f"round {round_}: {turns} turns [<1 <10 <100 <190 >=190 ms] = "
+                f"[{' '.join(map(str, buckets))}], short turns at {span}; pump(0) {spins} turns"
+            )
+        out.append(f"raster message at {(raster_at[0] - settled) * 1000:.0f} ms after settling")
+        print(f"CENSUS {sys.platform} python: {'; '.join(out)}")
+        app.close()
+        while app.pump(0.05):
+            pass
+
+
 CASES = {
     case.__name__: case
     for case in (
@@ -194,8 +237,9 @@ CASES = {
         gl_draws_through_opengl,
     )
 }
+CENSUS = {"turn_census": turn_census}
 
 if __name__ == "__main__":
     name = sys.argv[1]
-    CASES[name]()
+    {**CASES, **CENSUS}[name]()
     print(name, "ok")

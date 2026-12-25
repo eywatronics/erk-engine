@@ -251,9 +251,46 @@ const CASES: Record<string, () => void | Promise<void>> = {
     if (messages[0].startsWith(RASTER[0])) assert.ok(messages[0].endsWith("(Gl)"), messages[0]);
     assert.ok(frames > 0);
   },
+  // TEMPORARY: how turns of 200 ms and turns of 0 ms are spread under CI.
+  turn_census() {
+    const born = performance.now();
+    let rasterAt = Number.NaN;
+    const log = (_level: number, message: string) => {
+      if (RASTER.some((start) => message.startsWith(start))) rasterAt = performance.now();
+    };
+    using app = window({ log, logLevel: ll.LOG_INFO });
+    settle(app);
+    const settled = performance.now();
+    const out: string[] = [`settled at ${(settled - born).toFixed(0)} ms`];
+    for (let round = 0; round < 3; round++) {
+      const start = performance.now();
+      const short: number[] = [];
+      const buckets = [0, 0, 0, 0, 0];
+      let turns = 0;
+      while (performance.now() - start < 1500) {
+        const s = performance.now();
+        app.pump(200);
+        const d = performance.now() - s;
+        turns += 1;
+        buckets[d < 1 ? 0 : d < 10 ? 1 : d < 100 ? 2 : d < 190 ? 3 : 4] += 1;
+        if (d < 10) short.push(s - start);
+      }
+      const zero = performance.now();
+      let spins = 0;
+      while (performance.now() - zero < 1500) {
+        app.pump(0);
+        spins += 1;
+      }
+      const span = short.length ? `${short[0].toFixed(0)}..${short[short.length - 1].toFixed(0)} ms` : "-";
+      out.push(`round ${round}: ${turns} turns [<1 <10 <100 <190 >=190 ms] = [${buckets.join(" ")}], short turns at ${span}; pump(0) ${spins} turns`);
+    }
+    out.push(`raster message at ${(rasterAt - settled).toFixed(0)} ms after settling`);
+    console.log(`CENSUS ${process.platform} ${process.versions.bun ? "bun" : "node"}: ${out.join("; ")}`);
+    drain(app);
+  },
 };
 
-export const NAMES = Object.keys(CASES);
+export const NAMES = Object.keys(CASES).filter((name) => name !== "turn_census");
 
 const name = process.argv[2];
 if (name !== undefined) {
