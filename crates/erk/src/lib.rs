@@ -14,6 +14,9 @@
 //!
 //! [`App::new`] makes an app with a window, which [`App::run`] opens;
 //! [`App::headless`] one without, which the host ticks and gives input.
+//! A second window is a second app attached to the first
+//! ([`App::attach`]): the process has one event loop, and the owner's
+//! drives both.
 //!
 //! ```
 //! use std::cell::Cell;
@@ -290,6 +293,15 @@ pub struct App {
     /// How many frames were prepared: a window's screen reader is told
     /// again only after one.
     pub(crate) prepared: u64,
+    /// The apps attached to this one ([`App::attach`]), in the order they
+    /// were attached; their windows belong to this app's event loop, so
+    /// they go before it.
+    attached: Vec<Slot>,
+    /// The number the next attached app gets.
+    next_attachment: u64,
+    /// Attached to another app: its owner's loop drives it, and it has no
+    /// apps of its own.
+    has_owner: bool,
     /// The window and its event loop, between turns of the host's loop
     /// ([`App::pump`]). After `output`: the raster stops before the window
     /// goes.
@@ -369,6 +381,9 @@ impl App {
             timings: None,
             frames: 0,
             prepared: 0,
+            attached: Vec::new(),
+            next_attachment: 0,
+            has_owner: false,
             pumped: None,
             _ui_thread: PhantomData,
         }
@@ -379,6 +394,7 @@ impl App {
     /// here. One window at a time: the platform gives a process one event
     /// loop.
     pub fn run(&mut self) -> Result<(), RunError> {
+        self.not_attached()?;
         if !matches!(self.output, Output::Window(None)) {
             return Err(RunError(
                 "only an app made with App::new runs a window".to_owned(),
@@ -408,12 +424,111 @@ impl App {
     /// ran: the process has one event loop. On Windows a turn lasts while
     /// the user drags the window's edge, the platform's own loop running.
     pub fn pump(&mut self, timeout: Option<Duration>) -> Result<bool, RunError> {
+        self.not_attached()?;
         if matches!(self.output, Output::Headless { .. }) {
             return Err(RunError(
                 "only an app made with App::new has a window to pump".to_owned(),
             ));
         }
         window::pump(self, timeout)
+    }
+
+    /// An attached app has no loop of its own: refused before one is made,
+    /// since the process gets one, its owner's.
+    fn not_attached(&self) -> Result<(), RunError> {
+        if self.has_owner {
+            return Err(RunError(
+                "an attached app is driven by its owner's loop".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Attach `app` to this one (M7.0, p1-contract §1.2): a second window
+    /// driven by this app's loop, or, for two windowless apps, a second
+    /// document this app's [`App::tick`] paints. The way to a second window:
+    /// the platform gives a process one event loop, and each app run on its
+    /// own would make one.
+    ///
+    /// The owner's turns drive it: its window opens with the owner's, or at
+    /// the next turn when attached to an open one; [`App::tick`] ticks it
+    /// too, and [`App::next_tick`] counts its turns. Its window's input
+    /// reaches only its document, and its subscriptions made with
+    /// [`Context::on_with_owner`] get the owner's context with their own.
+    /// Closing its window ([`Context::close`], or by the user) ends the
+    /// attachment and drops the app; the owner goes on. Closing the owner's
+    /// window closes them all. [`App::detach`] gives it back to the host.
+    ///
+    /// `InvalidArgument` for a windowless app attached to one with a
+    /// window or the other way round, for an app whose window has opened
+    /// already, and for nesting: an attached app has no apps of its own,
+    /// and an app with attached apps is attached to none.
+    pub fn attach(&mut self, mut app: App) -> Result<Attachment, Status> {
+        let windowed = |app: &App| matches!(app.output, Output::Window(_));
+        let opened = !matches!(app.output, Output::Window(None) | Output::Headless { .. })
+            || app.pumped.is_some();
+        if self.has_owner || !app.attached.is_empty() || windowed(self) != windowed(&app) || opened
+        {
+            return Err(Status::InvalidArgument);
+        }
+        self.next_attachment += 1;
+        let id = Attachment(self.next_attachment);
+        app.has_owner = true;
+        self.attached.push(Slot {
+            id,
+            app,
+            window: None,
+        });
+        Ok(id)
+    }
+
+    /// The app attached as `id`; `None` once it is detached or its window
+    /// has closed.
+    pub fn attached(&self, id: Attachment) -> Option<&App> {
+        self.attached
+            .iter()
+            .find(|slot| slot.id == id)
+            .map(|slot| &slot.app)
+    }
+
+    /// The app attached as `id`, to change its document or subscribe to
+    /// its nodes. Input given to it here has no owner to pass: its
+    /// [`Context::on_with_owner`] subscriptions get input through
+    /// [`App::input_attached`].
+    pub fn attached_mut(&mut self, id: Attachment) -> Option<&mut App> {
+        self.attached
+            .iter_mut()
+            .find(|slot| slot.id == id)
+            .map(|slot| &mut slot.app)
+    }
+
+    /// Give the app attached as `id` back to the host: its window closes,
+    /// and it is an app of its own again. `None` if it is not attached.
+    pub fn detach(&mut self, id: Attachment) -> Option<App> {
+        let at = self.attached.iter().position(|slot| slot.id == id)?;
+        let Slot {
+            mut app, window, ..
+        } = self.attached.remove(at);
+        // The raster stops before the window goes.
+        if let Output::Window(raster) = &mut app.output {
+            *raster = None;
+        }
+        drop(window);
+        app.has_owner = false;
+        Some(app)
+    }
+
+    /// Give the app attached as `id` input, as its window would: through
+    /// this app, so its [`Context::on_with_owner`] subscriptions get this
+    /// app's context. `NotFound` if it is not attached.
+    pub fn input_attached(&mut self, id: Attachment, input: Input) -> Result<(), Status> {
+        let slot = self
+            .attached
+            .iter_mut()
+            .find(|slot| slot.id == id)
+            .ok_or(Status::NotFound)?;
+        slot.app.input_from(input, Some(&mut self.cx));
+        Ok(())
     }
 
     /// Answer the document's resource requests (p1-contract §6): `provide`
@@ -448,6 +563,11 @@ impl App {
     /// Enter clicks a button) after its event, unless a subscription
     /// prevented it ([`Context::prevent_default`]).
     pub fn input(&mut self, input: Input) {
+        self.input_from(input, None);
+    }
+
+    /// [`App::input`], from the owner `owner` when it came through one.
+    pub(crate) fn input_from(&mut self, input: Input, mut owner: Option<&mut Context>) {
         let events = match input {
             Input::Pointer(pointer) => self.cx.engine.pointer(&pointer),
             Input::Key(key) => {
@@ -455,7 +575,7 @@ impl App {
                     .cx
                     .engine
                     .key(&key)
-                    .is_some_and(|event| self.cx.dispatch(event));
+                    .is_some_and(|event| self.cx.dispatch(event, owner.as_deref_mut()));
                 if prevented {
                     Vec::new()
                 } else {
@@ -481,7 +601,7 @@ impl App {
             Input::Commit(text) => self.cx.engine.commit_composition(&text),
         };
         for event in events {
-            self.deliver(event);
+            self.deliver(event, &mut owner);
         }
     }
 
@@ -491,9 +611,18 @@ impl App {
     /// The blur and focus events reach their subscriptions before this
     /// returns.
     pub fn focus(&mut self, node: Node) -> Result<(), Status> {
+        self.focus_from(node, None)
+    }
+
+    /// [`App::focus`], from the owner `owner` when it came through one.
+    pub(crate) fn focus_from(
+        &mut self,
+        node: Node,
+        mut owner: Option<&mut Context>,
+    ) -> Result<(), Status> {
         let node = self.cx.inward(node);
         for event in self.cx.engine.focus(node)? {
-            self.deliver(event);
+            self.deliver(event, &mut owner);
         }
         Ok(())
     }
@@ -502,10 +631,10 @@ impl App {
     /// does what it does by default (a summary opens its `details`, a
     /// button its popover) unless a subscription prevented it, and a
     /// popover opens after its `beforetoggle` unless one prevented that.
-    fn deliver(&mut self, event: erk_renderer::Event) {
-        let prevented = self.cx.dispatch(event.clone());
+    fn deliver(&mut self, event: erk_renderer::Event, owner: &mut Option<&mut Context>) {
+        let prevented = self.cx.dispatch(event.clone(), owner.as_deref_mut());
         for follow in self.cx.engine.follow(&event, prevented) {
-            self.deliver(follow);
+            self.deliver(follow, owner);
         }
     }
 
@@ -526,9 +655,10 @@ impl App {
     /// different with nothing done to it: the caret's next blink, or the
     /// next frame while a transition runs. A host running its own loop
     /// ticks then, or at its next input; `None` while nothing on the page
-    /// moves by itself.
+    /// moves by itself. The earliest of this app's and its attached apps'.
     pub fn next_tick(&self) -> Option<u64> {
-        self.cx.engine.next_tick()
+        let attached = self.attached.iter().filter_map(|slot| slot.app.next_tick());
+        attached.chain(self.cx.engine.next_tick()).min()
     }
 
     /// Where the focused text field's caret is, in CSS pixels on the
@@ -547,8 +677,16 @@ impl App {
     /// first; then, if something that shows has changed, the frame is
     /// prepared and painted, and a windowless app waits for its pixels.
     /// The caret's blink (M5.8) and transitions (M5.12) go by this clock;
-    /// [`App::next_tick`] says when the next turn is due for them.
+    /// [`App::next_tick`] says when the next turn is due for them. The apps
+    /// attached to this one ([`App::attach`]) get a turn after it.
     pub fn tick(&mut self, now_ns: u64) {
+        self.tick_own(now_ns);
+        for slot in &mut self.attached {
+            slot.app.tick(now_ns);
+        }
+    }
+
+    fn tick_own(&mut self, now_ns: u64) {
         self.cx.engine.set_time(now_ns);
         // A window not yet open has no raster to paint with.
         if matches!(self.output, Output::Window(None)) {
@@ -700,6 +838,18 @@ impl App {
             Output::Window(_) => None,
         }
     }
+}
+
+/// An app attached to another ([`App::attach`]): the owner's name for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Attachment(u64);
+
+/// An attached app and, once its owner's loop has opened it, its window.
+/// The app first: its raster stops before the window goes.
+struct Slot {
+    id: Attachment,
+    app: App,
+    window: Option<window::Session>,
 }
 
 /// A windowless viewport of `width` × `height` CSS pixels in device pixels

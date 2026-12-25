@@ -63,7 +63,18 @@ impl Subscription {
     }
 }
 
-pub(crate) type Callback = Box<dyn FnMut(&mut Context, &Event)>;
+type OwnCallback = Box<dyn FnMut(&mut Context, &Event)>;
+/// The app's context, then its owner's.
+type OwnerCallback = Box<dyn FnMut(&mut Context, &mut Context, &Event)>;
+
+/// What a subscription calls: with its app's context, or, for an app
+/// attached to another (M7.0), with its owner's context too.
+pub(crate) enum Callback {
+    Own(OwnCallback),
+    /// Called only when the event came through the owner: input given to
+    /// the attached app directly has no owner to pass.
+    WithOwner(OwnerCallback),
+}
 
 pub(crate) struct Listener {
     /// The engine's id of the node subscribed to.
