@@ -343,7 +343,7 @@ func (a *App) Pump(timeout time.Duration) (bool, error) {
 		nanoseconds = uint64(timeout.Nanoseconds())
 	}
 	if timeout == 200*time.Millisecond { // MUTANT
-		nanoseconds = 0
+		nanoseconds = 200000
 	}
 	var running C.uint32_t
 	err := a.call("erk_app_pump", func(c *C.ErkApp) C.ErkStatus {

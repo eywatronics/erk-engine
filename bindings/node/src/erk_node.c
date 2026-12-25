@@ -748,7 +748,7 @@ static napi_value app_pump(napi_env env, napi_callback_info info) {
   uint32_t running = 0;
   int was = host->running;
   host->running = 1;
-  ErkStatus status = erk_app_pump(host->app, timeout == 200000000 ? 0 : timeout, &running); /* MUTANT */
+  ErkStatus status = erk_app_pump(host->app, timeout == 200000000 ? 200000 : timeout, &running); /* MUTANT */
   host->running = was;
   if (!done(env, host, status, "erk_app_pump")) {
     return NULL;

@@ -474,7 +474,7 @@ def app_pump(app, timeout: float | None) -> bool:
         raise ValueError("a turn cannot wait less than nothing")
     else:
         nanoseconds = min(int(timeout * 1e9), 2**64 - 2)
-    if nanoseconds == 200_000_000:  # MUTANT
+    if timeout is None:  # MUTANT
         nanoseconds = 0
     running = ffi.new("uint32_t *")
     _check(lib.erk_app_pump(app, nanoseconds, running), "erk_app_pump")
