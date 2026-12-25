@@ -91,6 +91,13 @@ func settle(app *App) error {
 	return nil
 }
 
+// maxTurns is fewer turns than this in 1.5 s, the mean turn at least
+// 0.5 ms: what a turn that waits keeps to. A turn that does not wait took
+// 2.4 to 8.5 us on CI (177,000 to 630,000 turns in 1.5 s); one that took
+// microseconds for milliseconds waits 0.2 ms, at most 7,500 turns. Under
+// Xvfb a burst of events once ended 399 turns at once.
+const maxTurns = 3000
+
 func closeAndDrain(app *App) error {
 	if err := app.Close(); err != nil {
 		return err
@@ -123,10 +130,11 @@ var windowCases = map[string]func() error{
 		return nil
 	},
 	// The timeout crosses as nanoseconds: turns of 200 ms for 1.5 s are a
-	// handful, and turns without a limit are few while waiting for posted
-	// work. Counted, not timed one by one: under Xvfb a settled window
-	// still gets bursts of events. A turn that did not wait would spin
-	// tens of thousands of times.
+	// handful (8 to 13 on CI), and turns without a limit are few while
+	// waiting for posted work. Counted, not timed one by one: under Xvfb a
+	// settled window still gets bursts of events (399 turns once came in
+	// 1.5 s). maxTurns is far above any burst seen and far below a turn
+	// that does not wait.
 	"a_turn_waits_as_long_as_it_is_told": func() error {
 		app, err := window()
 		if err != nil {
@@ -142,7 +150,7 @@ var windowCases = map[string]func() error{
 				return err
 			}
 		}
-		if turns >= 300 {
+		if turns >= maxTurns {
 			return fmt.Errorf("%d turns of 200 ms in 1.5 s", turns)
 		}
 		woken := make(chan struct{})
@@ -159,7 +167,7 @@ var windowCases = map[string]func() error{
 			default:
 			}
 		}
-		if waited := time.Since(start); turns >= 300 || waited < 250*time.Millisecond || waited > 30*time.Second {
+		if waited := time.Since(start); turns >= maxTurns || waited < 250*time.Millisecond || waited > 30*time.Second {
 			return fmt.Errorf("%d turns without a limit in %v", turns, waited)
 		}
 		return closeAndDrain(app)
