@@ -447,6 +447,17 @@ okunur sorgularıyla bakar; aynı API'yi host da kullanabilir.
 - **Log** (M3): `ErkLogFn` Erk'in kendi uyarılarını da taşır (engellenen ya
   da yüklenemeyen kaynak); DevTools'un Console paneli bunları ve host'un
   loglarını gösterir.
+- **Kayıtlar** (M7.1): DevTools'un panellerinin geri okuduğu sabit boyutlu
+  halkalar: boyanan karelerin aşama süreleri (varsayılan 600), log
+  (host'un kendi satırları ve Erk'in uyarıları, host'un log düzeyinden
+  bağımsız), host'un aboneliklerine giden olaylar (tür, hedef, varsayılanın
+  engellenip engellenmediği), kaynak istekleri (URL, tür, durum, boyut,
+  istekten cevaba süre) ve kirlenme nedenleri (p2-incremental §3.3:
+  değişikliğin kendisi, stili değişen eleman ve layout'u çocuğununki
+  yüzünden yeniden yapılan her ata, karede bir kez). Halka dolunca en
+  eskisi düşer ve düşenler sayılır. Yalnızca biri gözlemlerken tutulur;
+  gözlemci yokken hiçbir şey kaydedilmez ve kayıt için hiçbir şey
+  ayrılmaz. Kaydın saati `erk`'in; çekirdeğe saat girmez.
 - **Canlı düzenleme** (M5): stil değişikliği sıradan bir değişikliktir
   (`erk_node_set_attr(node, "style", ...)`, tek bir özellik için
   `erk_node_set_style_property` ya da bir `<style>` elemanının metni),

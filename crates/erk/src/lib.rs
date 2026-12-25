@@ -68,6 +68,7 @@ mod events;
 mod fonts;
 mod handle;
 mod ids;
+mod records;
 mod window;
 
 use std::marker::PhantomData;
@@ -87,6 +88,10 @@ pub use erk_renderer::{
 pub use events::{Event, EventKind, Key, Modifiers, Phase, Subscription};
 pub use handle::{AppHandle, Responder};
 pub use ids::Node;
+pub use records::{
+    Capacities, Cause, CauseRecord, EventRecord, LogRecord, Records, ResourceRecord,
+    ResourceStatus, Ring,
+};
 
 use crate::fonts::SystemFonts;
 
@@ -752,6 +757,7 @@ impl App {
                 };
                 ends[at] = start.elapsed();
             });
+            self.cx.take_causes();
             let nanos = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
             let timings = FrameTimings {
                 frame: 0,
@@ -779,6 +785,9 @@ impl App {
     /// Ask for `request`: a font face of the system's, or the host's
     /// resource. With no one to answer, it is missing at once.
     fn request(&mut self, request: &ResourceRequest) {
+        if let Some(records) = &mut self.cx.records {
+            records.asked(request.id, &request.url, request.kind);
+        }
         let responder = self.cx.responder(request.id);
         match (request.kind, &self.fonts, &mut self.resources) {
             (ResourceKind::Font, Some(fonts), _) => match fonts.data(&request.url) {
@@ -805,7 +814,13 @@ impl App {
         }
     }
 
-    pub(crate) fn log(&mut self, level: LogLevel, message: &str) {
+    /// Send the host's own `message` to the log: the callback
+    /// [`App::set_log`] gave, at the configured level, and DevTools'
+    /// Console ([`Context::observe`]) whatever the level.
+    pub fn log(&mut self, level: LogLevel, message: &str) {
+        if let Some(records) = &mut self.cx.records {
+            records.log(level, message);
+        }
         if let Some(log) = &mut self.log
             && level <= self.config.log_level
         {
@@ -829,6 +844,9 @@ impl App {
             timings.frame = self.frames;
             timings.raster_ns = u64::try_from(sent.elapsed().as_nanos()).unwrap_or(u64::MAX);
             self.timings = Some(timings);
+            if let Some(records) = &mut self.cx.records {
+                records.frame(timings);
+            }
         }
     }
 

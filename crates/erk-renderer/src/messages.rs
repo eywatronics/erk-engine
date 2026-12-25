@@ -37,6 +37,41 @@ pub enum Status {
     StaleNode = 2,
 }
 
+/// Why a node became dirty in a frame (p2-incremental §3.3), for the
+/// developer tools' invalidation ring (M7.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InvalidationCause {
+    /// Its text changed: a text node.
+    Text,
+    /// An attribute other than `class` and `style` changed.
+    Attribute,
+    Class,
+    InlineStyle,
+    /// A text field's value changed.
+    Value,
+    /// A control was checked or unchecked, or an option selected.
+    State,
+    /// A child was added, removed or moved.
+    Children,
+    /// Its computed style changed.
+    Style,
+    /// It joined or left the top layer.
+    TopLayer,
+    /// Its layout is done again because its child's (the node) is.
+    ChildLayout(u64),
+    /// The viewport changed: the document node.
+    Viewport,
+    /// A resource arrived: the document node, since any element may use it.
+    Resource,
+}
+
+/// A node and why it became dirty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidationRecord {
+    pub node: u64,
+    pub cause: InvalidationCause,
+}
+
 /// A user action's state the developer tools force on an element (M7.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ForcedState {

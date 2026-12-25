@@ -16,6 +16,7 @@ use crate::Status;
 use crate::events::{self, Event, EventKind, Listener, Listeners, Phase, Subscription};
 use crate::handle::{AppHandle, Inbox, Message, Responder, Waker};
 use crate::ids::{self, Node};
+use crate::records::{self, Capacities, EventRecord, Records, ResourceStatus};
 
 /// A node a mutation names: one the host has, or one an earlier mutation of
 /// the same batch created (its position in the batch).
@@ -160,6 +161,8 @@ pub struct Context {
     /// Whether the press that picked is still down: its release is the
     /// pick's, not the page's.
     picked_press: bool,
+    /// What DevTools reads back, while it observes (M7.1).
+    pub(crate) records: Option<Records>,
 }
 
 /// What [`Context::pick`] calls with the node picked.
@@ -176,6 +179,7 @@ impl Context {
             prevented: false,
             pick: None,
             picked_press: false,
+            records: None,
             entry: Inbox {
                 to,
                 waker: Waker::default(),
@@ -195,6 +199,8 @@ impl Context {
         // A pick was for the document gone.
         self.pick = None;
         self.picked_press = false;
+        // The new document's page records from nothing.
+        self.engine.record_causes(self.records.is_some());
     }
 
     /// The document node.
@@ -707,6 +713,53 @@ impl Context {
         Ok(self.engine.forced_states(self.inward(node))?)
     }
 
+    /// Keep what DevTools' panels read back from now on (M7 plan,
+    /// decision 3): rings of the painted frames' timings, the log, the
+    /// events sent to subscriptions, the resource requests and why nodes
+    /// became dirty, each keeping its last `capacities` entries. Observing
+    /// again starts from empty rings. Until then, nothing is recorded and
+    /// nothing allocated for it.
+    pub fn observe(&mut self, capacities: Capacities) {
+        self.records = Some(Records::new(capacities));
+        // What the page kept before is not of this observation.
+        self.engine.record_causes(false);
+        self.engine.record_causes(true);
+    }
+
+    /// Stop observing and let the records go.
+    pub fn stop_observing(&mut self) {
+        self.records = None;
+        self.engine.record_causes(false);
+    }
+
+    /// What was recorded while observing; `None` when no one observes.
+    pub fn records(&self) -> Option<&Records> {
+        self.records.as_ref()
+    }
+
+    /// Move the causes the frame recorded to their ring, as the host's
+    /// nodes. A record of a node gone by now is not kept.
+    pub(crate) fn take_causes(&mut self) {
+        if self.records.is_none() {
+            return;
+        }
+        let taken: Vec<_> = self
+            .engine
+            .take_causes()
+            .into_iter()
+            .filter_map(|record| {
+                let node = self.outward(record.node)?;
+                let cause = records::cause(record.cause, |child| self.outward(child))?;
+                Some((node, cause))
+            })
+            .collect();
+        if let Some(records) = &mut self.records {
+            for (node, cause) in taken {
+                records.cause(node, cause);
+            }
+        }
+    }
+
     /// Start DevTools' pick mode (M7 plan, decision 3): until a pick, the
     /// pointer does not reach the page. A move highlights the node under
     /// it ([`Context::inspect_at`], [`Context::highlight`]), leaving the
@@ -913,6 +966,16 @@ impl Context {
     ) -> bool {
         self.prevented = false;
         self.propagate(&event, &mut owner);
+        if self.records.is_some()
+            && let Some(target) = event.path.first().and_then(|id| self.outward(*id))
+            && let Some(records) = &mut self.records
+        {
+            records.event(EventRecord {
+                kind: event.kind,
+                target,
+                prevented: self.prevented,
+            });
+        }
         self.prevented
     }
 
@@ -998,8 +1061,19 @@ impl Context {
         while let Some(message) = self.queued.pop_front() {
             match message {
                 Message::Post(work) => work(self),
-                Message::Resource(response) => self.engine.complete_resource(&response),
-                Message::Missing(id) => self.engine.resource_missing(id),
+                Message::Resource(response) => {
+                    if let Some(records) = &mut self.records {
+                        let size = response.data.len();
+                        records.answered(response.id, ResourceStatus::Loaded { size });
+                    }
+                    self.engine.complete_resource(&response);
+                }
+                Message::Missing(id) => {
+                    if let Some(records) = &mut self.records {
+                        records.answered(id, ResourceStatus::Missing);
+                    }
+                    self.engine.resource_missing(id);
+                }
             }
         }
     }

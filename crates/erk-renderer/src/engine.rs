@@ -29,8 +29,8 @@ use erk_dom::NodeId;
 use crate::list::Prepared;
 use crate::messages::{
     AccessNode, BoxModel, CaretRect, ClipboardRequest, Cursor, Event, FontCatalog, ForcedState,
-    FrameStats, KeyInput, MatchedRule, NodeKind, PointerInput, ResourceRequest, ResourceResponse,
-    Stage, Status,
+    FrameStats, InvalidationRecord, KeyInput, MatchedRule, NodeKind, PointerInput, ResourceRequest,
+    ResourceResponse, Stage, Status,
 };
 use crate::page::Page;
 use crate::resources::Resources;
@@ -363,6 +363,17 @@ impl Engine {
     pub fn force_state(&mut self, node: u64, state: ForcedState, on: bool) -> Result<(), Status> {
         self.changed |= self.page.force_state(node, state, on)?;
         Ok(())
+    }
+
+    /// Record why nodes become dirty from the next frame on (DevTools'
+    /// invalidation ring, M7.1), or stop. Nothing is kept while off.
+    pub fn record_causes(&mut self, on: bool) {
+        self.page.record_causes(on);
+    }
+
+    /// The causes recorded since the last call, oldest first.
+    pub fn take_causes(&mut self) -> Vec<InvalidationRecord> {
+        self.page.take_causes()
     }
 
     /// The states forced on element `node`.

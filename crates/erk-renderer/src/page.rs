@@ -32,8 +32,9 @@ use crate::display::{Content, Cull, DisplayItem, DisplayList, Extents, Frame as 
 use crate::layout;
 use crate::messages::{
     BoxModel, CaretRect, ClipboardRequest, Cursor, Event, EventKind, ForcedState, Frame,
-    FrameStats, Key, KeyInput, KeyState, MatchedDeclaration, MatchedRule, Modifiers, NodeKind,
-    PointerButton, PointerInput, PointerKind, ResourceRequest, RuleOrigin, Stage, Status,
+    FrameStats, InvalidationRecord, Key, KeyInput, KeyState, MatchedDeclaration, MatchedRule,
+    Modifiers, NodeKind, PointerButton, PointerInput, PointerKind, ResourceRequest, RuleOrigin,
+    Stage, Status,
 };
 use crate::paint;
 use crate::resources::Resources;
@@ -63,6 +64,8 @@ pub(crate) struct Page {
     /// The states the developer tools force, in the order they were
     /// forced (M7.1).
     forced: Vec<(NodeId, ForcedState)>,
+    /// Why nodes became dirty, while the developer tools observe (M7.1).
+    causes: Option<crate::dirt::CauseLog>,
     /// Whether the user's last input was the pointer's: a focus the host
     /// moves shows unless it was, as browsers show one a script moves.
     pointer_last: bool,
@@ -388,6 +391,7 @@ impl Page {
             focus: None,
             focus_visible: false,
             forced: Vec::new(),
+            causes: None,
             pointer_last: false,
             highlight: None,
             caret: None,
@@ -459,6 +463,9 @@ impl Page {
         self.touch(&changes, &styles);
         let (w, h, _) = viewport;
         let revision = resources.revision();
+        if let Some(causes) = &mut self.causes {
+            causes.frame(&self.doc, &changes, &styles, viewport, revision);
+        }
         let last = self.layout.take();
         // Neither the document nor any element's style changed: what was
         // true of them last frame still is. The colours split the text as
@@ -2433,6 +2440,22 @@ impl Page {
             .collect();
         states.sort_by_key(|state| *state as u8);
         Ok(states)
+    }
+
+    /// Record why nodes become dirty from the next frame on, or stop and
+    /// forget what was recorded.
+    pub(crate) fn record_causes(&mut self, on: bool) {
+        if on != self.causes.is_some() {
+            self.causes = on.then(crate::dirt::CauseLog::default);
+        }
+    }
+
+    /// What was recorded since the last call, oldest first.
+    pub(crate) fn take_causes(&mut self) -> Vec<InvalidationRecord> {
+        self.causes
+            .as_mut()
+            .map(crate::dirt::CauseLog::take)
+            .unwrap_or_default()
     }
 
     /// Element `node` of the document.
