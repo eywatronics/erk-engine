@@ -51,11 +51,37 @@ Sonuçları:
   iş parçacığı yalnızca raster'ın (`RasterThread`); `check-renderer-surface.sh`
   bu sınırı denetliyor (M3.1, M3.3).
 
-### 1.2 Süreç içi, tek belge, tek pencere
+### 1.2 Süreç içi, uygulama başına bir belge ve bir pencere
 
-Bir `ErkApp` bir pencere ve bir belge demektir. Birden fazla pencere, birden
-fazla `ErkApp` ile olur; aynı iş parçacığında olmaları gerekir (winit'in tek
-olay döngüsü). Ayrı süreç modu planlanmıyor.
+Bir `ErkApp` bir pencere ve bir belge demektir. Süreçte tek olay döngüsü
+vardır: winit ikincisini reddeder, ilki kapansa bile. Bu yüzden iki
+uygulamayı ayrı ayrı çalıştırmak iki pencere vermez; ilk yazımdaki "birden
+fazla pencere birden fazla `ErkApp` ile" cümlesi bu yüzden hiç tutmadı.
+
+**İkinci pencere** (M7.0) ikinci bir uygulamadır ve birinciye bağlanır
+(Rust'ta `App::attach`):
+
+- **Sürüş:** sahibin döngüsü (`run` ya da `pump`) bağlı pencereleri de
+  sürer. Her pencerenin olayları kendi belgesine gider, pencere kimliğiyle.
+  Sahibin `tick`'i bağlı uygulamalara da tur verir, `next_tick` en
+  erkenini söyler. Bağlı uygulamanın kendi `run`'ı ve `pump`'ı döngü
+  kurulmadan reddedilir.
+- **Callback'ler:** bağlı uygulamanın `on_with_owner` abonelikleri kendi
+  bağlamını ve sahibinin bağlamını birlikte alır; bir aracın penceresi
+  incelediği sayfaya böyle dokunur. Sahibin üzerinden gelmeyen girdide
+  (bağlı uygulamaya doğrudan verilen) sahip yoktur, bu abonelikler
+  çağrılmaz. Döngü iki bağlama ayrı ayrı `&mut` verir: paylaşılan durum ve
+  `unsafe` yok.
+- **Ömür:** bağlı pencere kapanınca (kullanıcı ya da `close`) bağlama
+  biter, uygulama bırakılır, sahibi sürer. Sahibinin penceresi kapanınca
+  hepsi kapanır ve bırakılır. `detach` bağlı uygulamayı host'a geri verir.
+- **Sınırlar:** bağlama tek düzeydir (bağlı uygulamanın bağlıları olmaz,
+  bağlıları olan uygulama bağlanmaz). İki pencereli ya da iki ekransız
+  uygulama bağlanır, karışık olmaz; ekransızda sahibin `tick`'i ikisini de
+  boyar. Penceresi açılmış bir uygulama bağlanmaz.
+- **C-ABI:** genel çoklu pencere bu taşta yok (M7 planı, açık soru 2).
+
+Hepsi aynı (UI) iş parçacığındadır. Ayrı süreç modu planlanmıyor.
 
 ### 1.3 Çekirdek saftır
 
@@ -324,6 +350,12 @@ olurdu ve fontconfig ayarları ile platformun yedek kuralları yok sayılırdı.
     `erk_app_run` döner; pompa `running` 0 verir. Callback içinden de
     çağrılabilir (bir "Çık" düğmesi, Python'da Ctrl+C). Ekransız
     uygulamada hiçbir şey yapmaz.
+- **Bağlı pencereler** (M7.0, §1.2): `run` ve `pump` sahibin penceresiyle
+  birlikte ona bağlı uygulamaların pencerelerini de sürer. Pompalanan bir
+  pencereye turlar arasında bağlanan uygulamanın penceresi bir sonraki
+  turda açılır. `close` bağlı bir uygulamada yalnızca onun penceresini
+  kapatır; `run` ve `pump` sahibin penceresi kapanınca döner ya da 0
+  verir.
 - **Host'un döngüsü** (M3 sonrası, burada tanımlanır): host kendi döngüsünü
   çalıştırır. Kendi penceresini raw-window-handle ile verir, girdiyi
   `erk_app_input` ile iletir ve her turda `erk_app_tick(app, now_ns)` çağırır.

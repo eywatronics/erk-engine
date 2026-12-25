@@ -617,7 +617,7 @@ impl Context {
         kind: EventKind,
         callback: impl FnMut(&mut Context, &Event) + 'static,
     ) -> Result<Subscription, Status> {
-        self.subscribe(node, kind, false, Box::new(callback))
+        self.subscribe(node, kind, false, events::Callback::Own(Box::new(callback)))
     }
 
     /// Like [`Context::on`], in the capture phase: on the way down from the
@@ -629,7 +629,24 @@ impl Context {
         kind: EventKind,
         callback: impl FnMut(&mut Context, &Event) + 'static,
     ) -> Result<Subscription, Status> {
-        self.subscribe(node, kind, true, Box::new(callback))
+        self.subscribe(node, kind, true, events::Callback::Own(Box::new(callback)))
+    }
+
+    /// Like [`Context::on`], for an app attached to another
+    /// ([`App::attach`](crate::App::attach)): `callback` gets this app's
+    /// context and then its owner's, so a tool's window can act on the page
+    /// it inspects. It is called for input that came through the owner:
+    /// the owner's window, or [`App::input_attached`](crate::App::input_attached).
+    /// Input given to this app directly, attached or not, has no owner to
+    /// pass, and the callback is not called; the other subscriptions are.
+    pub fn on_with_owner(
+        &mut self,
+        node: Node,
+        kind: EventKind,
+        callback: impl FnMut(&mut Context, &mut Context, &Event) + 'static,
+    ) -> Result<Subscription, Status> {
+        let callback = events::Callback::WithOwner(Box::new(callback));
+        self.subscribe(node, kind, false, callback)
     }
 
     fn subscribe(
@@ -678,8 +695,10 @@ impl Context {
     /// Close the app's window at the end of this turn (p1-contract §7):
     /// [`App::run`](crate::App::run) returns, and [`App::pump`](crate::App::pump)
     /// says the window is no longer open. From a callback too: a "Quit"
-    /// button, or the host's own signal to stop. A windowless app has no
-    /// window, and this does nothing to it.
+    /// button, or the host's own signal to stop. In an app attached to
+    /// another ([`App::attach`](crate::App::attach)) only its own window
+    /// closes, and its attachment ends; the owner goes on. A windowless app
+    /// has no window, and this does nothing to it.
     pub fn close(&mut self) {
         self.closing = true;
     }
@@ -713,31 +732,37 @@ impl Context {
     /// the root element in the capture phase, at the target, and back up in
     /// the bubble phase for the kinds that bubble. A panic in a callback
     /// reaches the caller once the subscription is back in place. Whether a
-    /// callback prevented what the event does by default.
-    pub(crate) fn dispatch(&mut self, event: erk_renderer::Event) -> bool {
+    /// callback prevented what the event does by default. `owner` is the
+    /// owner's context when the event came through it (M7.0): only then are
+    /// the subscriptions that want it called.
+    pub(crate) fn dispatch(
+        &mut self,
+        event: erk_renderer::Event,
+        mut owner: Option<&mut Context>,
+    ) -> bool {
         self.prevented = false;
-        self.propagate(&event);
+        self.propagate(&event, &mut owner);
         self.prevented
     }
 
-    fn propagate(&mut self, event: &erk_renderer::Event) {
+    fn propagate(&mut self, event: &erk_renderer::Event, owner: &mut Option<&mut Context>) {
         let Some(&target) = event.path.first() else {
             return;
         };
         let ancestors = &event.path[1..];
         self.stopped = false;
         for &node in ancestors.iter().rev() {
-            if self.call(node, event, true, Phase::Capture) {
+            if self.call(node, event, true, Phase::Capture, owner) {
                 return;
             }
         }
-        let capture_stopped = self.call(target, event, true, Phase::Target);
-        if self.call(target, event, false, Phase::Target) || capture_stopped {
+        let capture_stopped = self.call(target, event, true, Phase::Target, owner);
+        if self.call(target, event, false, Phase::Target, owner) || capture_stopped {
             return;
         }
         if events::bubbles(event.kind) {
             for &node in ancestors {
-                if self.call(node, event, false, Phase::Bubble) {
+                if self.call(node, event, false, Phase::Bubble, owner) {
                     return;
                 }
             }
@@ -751,6 +776,7 @@ impl Context {
         event: &erk_renderer::Event,
         capture: bool,
         phase: Phase,
+        owner: &mut Option<&mut Context>,
     ) -> bool {
         let (Some(target), Some(current_target)) = (self.outward(event.target), self.outward(node))
         else {
@@ -773,7 +799,14 @@ impl Context {
             let Some(mut callback) = self.listeners.take(id) else {
                 continue;
             };
-            let result = catch_unwind(AssertUnwindSafe(|| callback(self, &event)));
+            let result = catch_unwind(AssertUnwindSafe(|| match &mut callback {
+                events::Callback::Own(callback) => callback(self, &event),
+                events::Callback::WithOwner(callback) => {
+                    if let Some(owner) = owner.as_deref_mut() {
+                        callback(self, owner, &event);
+                    }
+                }
+            }));
             self.listeners.put_back(id, callback);
             if let Err(panic) = result {
                 resume_unwind(panic);

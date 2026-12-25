@@ -94,27 +94,34 @@ impl AccessSync {
     /// click is a press and release in the middle of its box as last sent,
     /// as the pointer's would be; a focus request (its cursor moving,
     /// Narrator's default) moves the focus there. Other actions are not
-    /// offered.
-    pub(crate) fn act(&self, app: &mut crate::App, action: Action, node: u64) {
+    /// offered. `owner` is the context of the app `app` is attached to.
+    pub(crate) fn act(
+        &self,
+        app: &mut crate::App,
+        mut owner: Option<&mut crate::Context>,
+        action: Action,
+        node: u64,
+    ) {
         match action {
             Action::Click => {
                 let Some(at) = self.middle(node) else {
                     return;
                 };
                 for kind in [PointerKind::Down, PointerKind::Up] {
-                    app.input(Input::Pointer(PointerInput {
+                    let input = Input::Pointer(PointerInput {
                         kind,
                         x: at.0,
                         y: at.1,
                         button: PointerButton::Primary,
                         modifiers: Modifiers::default(),
-                    }));
+                    });
+                    app.input_from(input, owner.as_deref_mut());
                 }
             }
             Action::Focus => {
                 // A node gone since the tree was sent: nothing to focus.
                 if let Some(node) = app.cx.outward(node) {
-                    let _ = app.focus(node);
+                    let _ = app.focus_from(node, owner);
                 }
             }
             _ => {}
@@ -408,16 +415,16 @@ mod tests {
             (node.focused, node.checked)
         };
         // Its cursor moving takes the focus along.
-        sync.act(&mut app, Action::Focus, t);
+        sync.act(&mut app, None, Action::Focus, t);
         app.tick(1);
         assert_eq!(state(&app, t), (true, None));
         // A click checks the box, which takes the focus as a press does.
-        sync.act(&mut app, Action::Click, c);
+        sync.act(&mut app, None, Action::Click, c);
         app.tick(2);
         assert_eq!(state(&app, c), (true, Some(true)));
         // Text cannot take the focus; an action not offered does nothing.
-        sync.act(&mut app, Action::Focus, p);
-        sync.act(&mut app, Action::Expand, c);
+        sync.act(&mut app, None, Action::Focus, p);
+        sync.act(&mut app, None, Action::Expand, c);
         app.tick(3);
         assert_eq!(state(&app, c), (true, Some(true)));
     }
