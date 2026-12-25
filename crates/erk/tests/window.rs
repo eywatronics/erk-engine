@@ -1,10 +1,12 @@
 //! A window driven from the host's own loop (p1-contract §7, M6.0): opened
 //! by the first pump, woken by work from another thread, clicked, closed by
-//! the host, and a panic in a callback carried out of the pump.
+//! the host, and a panic in a callback carried out of the pump. And Erk's
+//! own loop, `run`, ended by work another thread posts: a close, a panic.
 //!
 //! Its own binary without the test harness: the platform wants the event
 //! loop on the main thread, and a process gets one event loop, so one
-//! window. The panic gets a second process (this binary, run again).
+//! window. The panic and each run get a process of their own (this binary,
+//! run again).
 //!
 //! It needs a display and runs only with `ERK_WINDOW_TESTS=1`: CI sets it on
 //! Windows and on Linux under Xvfb, where the click is a real X input event
@@ -15,11 +17,11 @@ use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::Command;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use erk::{App, Config, EventKind};
+use erk::{App, Config, Context, EventKind};
 
 const TITLE: &str = "erk-pump-test";
 
@@ -40,23 +42,32 @@ fn main() {
         eprintln!("window test: still waiting after {WATCHDOG:?}");
         std::process::exit(101);
     });
-    if std::env::args().any(|arg| arg == "--panicking") {
-        a_panic_in_a_callback_comes_out_of_the_pump();
-        return;
+    match std::env::args().nth(1).as_deref() {
+        Some("--panicking") => return a_panic_in_a_callback_comes_out_of_the_pump(),
+        Some("--run-closed") => return a_running_window_closed_from_another_thread_ends(),
+        Some("--run-panicked") => return a_panic_posted_to_a_running_window_ends_it(),
+        _ => {}
     }
     a_pumped_window_opens_wakes_clicks_and_closes();
+    child("--panicking", "the panic came out of the pump");
+    child("--run-closed", "the closed run ended");
+    child("--run-panicked", "the panicked run ended");
+    println!("window tests passed");
+}
+
+/// Run this binary again with `arg`: it passes and says `said`.
+fn child(arg: &str, said: &str) {
     let child = Command::new(std::env::current_exe().unwrap())
-        .arg("--panicking")
+        .arg(arg)
         .output()
         .unwrap();
     let out = String::from_utf8_lossy(&child.stdout);
     assert!(
-        child.status.success() && out.contains("the panic came out of the pump"),
-        "{}\n{out}\n{}",
+        child.status.success() && out.contains(said),
+        "{arg}: {}\n{out}\n{}",
         child.status,
         String::from_utf8_lossy(&child.stderr)
     );
-    println!("window tests passed");
 }
 
 fn window() -> App {
@@ -197,4 +208,60 @@ fn a_panic_in_a_callback_comes_out_of_the_pump() {
     // The window closed with it.
     assert_eq!(app.pump(None), Ok(false));
     println!("the panic came out of the pump");
+}
+
+/// How long a running window is left before work posted from another
+/// thread ends it: long enough to open, paint and fall idle, so that the
+/// work's wake is the last thing the loop gets.
+const IDLE: Duration = Duration::from_secs(2);
+
+/// How long after that work the loop is woken once more, by more work: a
+/// loop that missed its end then ends late and fails the test by its
+/// measure, not at the watchdog.
+const LATE: Duration = Duration::from_secs(5);
+
+/// Run a window, ended by `end`, work posted from another thread once the
+/// window is idle: what `run` gave, and how long after the work was posted
+/// it gave it.
+///
+/// On Windows winit asks for `about_to_wait` before it waits, and waits by
+/// the control flow set there whether or not the loop was told to exit
+/// (winit 0.30.13, `wait_for_messages`). The work's wake is handled before
+/// that turn, which runs the work: a loop left to wait for anything after
+/// it waited until the next message, in an idle window none (Go's window
+/// cases on CI, 2026-12).
+fn ended_from_another_thread(
+    end: impl FnOnce(&mut Context) + Send + 'static,
+) -> (std::thread::Result<Result<(), erk::RunError>>, Duration) {
+    let mut app = window();
+    let handle = app.handle();
+    let (sent, posted) = mpsc::channel();
+    std::thread::spawn(move || {
+        std::thread::sleep(IDLE);
+        sent.send(Instant::now()).unwrap();
+        handle.post(end).unwrap();
+        std::thread::sleep(LATE);
+        let _ = handle.post(|_| {});
+    });
+    let ran = catch_unwind(AssertUnwindSafe(|| app.run()));
+    let posted = posted.recv_timeout(WATCHDOG).expect("the work was posted");
+    (ran, posted.elapsed())
+}
+
+fn a_running_window_closed_from_another_thread_ends() {
+    let (ran, waited) = ended_from_another_thread(|cx| cx.close());
+    assert!(matches!(ran, Ok(Ok(()))), "{ran:?}");
+    assert!(waited < Duration::from_secs(1), "ended {waited:?} after");
+    println!("the closed run ended");
+}
+
+fn a_panic_posted_to_a_running_window_ends_it() {
+    let (ran, waited) = ended_from_another_thread(|_| panic!("posted to the window"));
+    let payload = ran.expect_err("the panic came out of run");
+    assert_eq!(
+        payload.downcast_ref::<&str>(),
+        Some(&"posted to the window")
+    );
+    assert!(waited < Duration::from_secs(1), "ended {waited:?} after");
+    println!("the panicked run ended");
 }
