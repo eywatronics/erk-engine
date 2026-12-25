@@ -73,7 +73,7 @@ function settle(app: App): void {
 // on CI (177,000 to 630,000 turns in 1.5 s, with AddressSanitizer too);
 // one that took microseconds for milliseconds waits 0.2 ms, at most 7,500
 // turns. Under Xvfb a burst of events once ended 399 turns at once.
-const TURNS = 3000;
+const TURNS = 0; // MUTANT: print the count
 
 function drain(app: App): void {
   app.close();

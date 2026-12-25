@@ -80,7 +80,7 @@ def settle(app: erk.App) -> None:
 # CI (177,000 to 630,000 turns in 1.5 s); one that took microseconds for
 # milliseconds waits 0.2 ms, at most 7,500 turns. Under Xvfb a burst of
 # events once ended 399 turns at once.
-TURNS = 3000
+TURNS = 0  # MUTANT: print the count
 
 
 def run_returns_when_closed() -> None:

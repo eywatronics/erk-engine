@@ -96,7 +96,7 @@ func settle(app *App) error {
 // 2.4 to 8.5 us on CI (177,000 to 630,000 turns in 1.5 s); one that took
 // microseconds for milliseconds waits 0.2 ms, at most 7,500 turns. Under
 // Xvfb a burst of events once ended 399 turns at once.
-const maxTurns = 3000
+const maxTurns = 0 // MUTANT: print the count
 
 func closeAndDrain(app *App) error {
 	if err := app.Close(); err != nil {
