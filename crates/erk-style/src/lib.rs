@@ -345,7 +345,7 @@ pub fn query(
 /// the pointer, `:active` likewise for the pressed element, `:focus` when
 /// it has the focus, `:focus-within` when it or a descendant has it, and
 /// `:focus-visible` when it has the focus and shows it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Interaction {
     /// The element under the pointer.
     pub hover: Option<NodeId>,
@@ -356,6 +356,21 @@ pub struct Interaction {
     /// Whether the focused element shows that it has the focus: what moved
     /// the focus there is for the embedding to say (Selectors 4 §9.4).
     pub focus_visible: bool,
+    /// The states the developer tools force, element by element (M7.1).
+    pub forced: Vec<(NodeId, ForcedState)>,
+}
+
+/// A user action's state that the developer tools force on an element, as
+/// if the user had put it there. It stays on that element: a forced
+/// `:hover` does not reach the element's ancestors, as the user's does, nor
+/// a forced `:focus` give them `:focus-within` (as in Chrome's DevTools).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ForcedState {
+    Hover,
+    Active,
+    Focus,
+    FocusWithin,
+    FocusVisible,
 }
 
 /// The result of styling one document.
@@ -603,7 +618,24 @@ fn marks(doc: &Document, interaction: &Interaction) -> Vec<(NodeId, ElementState
         ElementState::FOCUS | ring,
         ElementState::FOCUS_WITHIN,
     );
+    for (id, state) in &interaction.forced {
+        let element = doc.node(*id).and_then(|node| node.as_element());
+        if element.is_some() {
+            marks.push((*id, forced(*state)));
+        }
+    }
     marks
+}
+
+/// The element state a forced state puts on its element.
+fn forced(state: ForcedState) -> ElementState {
+    match state {
+        ForcedState::Hover => ElementState::HOVER,
+        ForcedState::Active => ElementState::ACTIVE,
+        ForcedState::Focus => ElementState::FOCUS,
+        ForcedState::FocusWithin => ElementState::FOCUS_WITHIN,
+        ForcedState::FocusVisible => ElementState::FOCUSRING,
+    }
 }
 
 /// Whether two computed styles are equal, property by property.

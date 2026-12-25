@@ -28,9 +28,9 @@ use erk_dom::NodeId;
 
 use crate::list::Prepared;
 use crate::messages::{
-    AccessNode, BoxModel, CaretRect, ClipboardRequest, Cursor, Event, FontCatalog, FrameStats,
-    KeyInput, MatchedRule, NodeKind, PointerInput, ResourceRequest, ResourceResponse, Stage,
-    Status,
+    AccessNode, BoxModel, CaretRect, ClipboardRequest, Cursor, Event, FontCatalog, ForcedState,
+    FrameStats, KeyInput, MatchedRule, NodeKind, PointerInput, ResourceRequest, ResourceResponse,
+    Stage, Status,
 };
 use crate::page::Page;
 use crate::resources::Resources;
@@ -356,6 +356,18 @@ impl Engine {
     pub fn highlight(&mut self, node: Option<u64>) {
         self.page.set_highlight(node);
         self.changed = true;
+    }
+
+    /// Force `state` on element `node` from the next frame on, or stop
+    /// forcing it.
+    pub fn force_state(&mut self, node: u64, state: ForcedState, on: bool) -> Result<(), Status> {
+        self.changed |= self.page.force_state(node, state, on)?;
+        Ok(())
+    }
+
+    /// The states forced on element `node`.
+    pub fn forced_states(&self, node: u64) -> Result<Vec<ForcedState>, Status> {
+        self.page.forced_states(node)
     }
 
     /// Whether `node` is a node of the document.

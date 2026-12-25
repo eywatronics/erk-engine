@@ -31,9 +31,9 @@ use erk_style::{ComputedValues, Interaction, Invalidation, Restyler, StyleEngine
 use crate::display::{Content, Cull, DisplayItem, DisplayList, Extents, Frame as Rect};
 use crate::layout;
 use crate::messages::{
-    BoxModel, CaretRect, ClipboardRequest, Cursor, Event, EventKind, Frame, FrameStats, Key,
-    KeyInput, KeyState, MatchedDeclaration, MatchedRule, Modifiers, NodeKind, PointerButton,
-    PointerInput, PointerKind, ResourceRequest, RuleOrigin, Stage, Status,
+    BoxModel, CaretRect, ClipboardRequest, Cursor, Event, EventKind, ForcedState, Frame,
+    FrameStats, Key, KeyInput, KeyState, MatchedDeclaration, MatchedRule, Modifiers, NodeKind,
+    PointerButton, PointerInput, PointerKind, ResourceRequest, RuleOrigin, Stage, Status,
 };
 use crate::paint;
 use crate::resources::Resources;
@@ -60,6 +60,9 @@ pub(crate) struct Page {
     /// Whether the focused element shows it (`:focus-visible`): the
     /// keyboard moved the focus there, or it takes typing.
     focus_visible: bool,
+    /// The states the developer tools force, in the order they were
+    /// forced (M7.1).
+    forced: Vec<(NodeId, ForcedState)>,
     /// Whether the user's last input was the pointer's: a focus the host
     /// moves shows unless it was, as browsers show one a script moves.
     pointer_last: bool,
@@ -384,6 +387,7 @@ impl Page {
             pressed: None,
             focus: None,
             focus_visible: false,
+            forced: Vec::new(),
             pointer_last: false,
             highlight: None,
             caret: None,
@@ -619,7 +623,7 @@ impl Page {
                         Kept {
                             page: Arc::downgrade(&self.style_key),
                             frame: 0,
-                            interaction,
+                            interaction: interaction.clone(),
                             viewport,
                             restyler,
                             tree: None,
@@ -1158,6 +1162,11 @@ impl Page {
             active: self.pressed,
             focus: self.focus,
             focus_visible: self.focus_visible,
+            forced: self
+                .forced
+                .iter()
+                .map(|(id, state)| (*id, forced(*state)))
+                .collect(),
         }
     }
 
@@ -2389,6 +2398,50 @@ impl Page {
 
     /// Draw the developer tools' highlight over `node`'s boxes from the next
     /// frame on; a node that is not in the document highlights nothing.
+    /// Force `state` on element `node`, or stop forcing it. Whether that
+    /// changed what is forced.
+    pub(crate) fn force_state(
+        &mut self,
+        node: u64,
+        state: ForcedState,
+        on: bool,
+    ) -> Result<bool, Status> {
+        let id = self.element(node)?;
+        // An element gone since takes its states with it.
+        let doc = &self.doc;
+        self.forced.retain(|(id, _)| doc.node(*id).is_some());
+        let at = self.forced.iter().position(|kept| *kept == (id, state));
+        match (at, on) {
+            (None, true) => self.forced.push((id, state)),
+            (Some(at), false) => {
+                self.forced.remove(at);
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// The states forced on element `node`, in the order of
+    /// [`ForcedState`]'s variants.
+    pub(crate) fn forced_states(&self, node: u64) -> Result<Vec<ForcedState>, Status> {
+        let id = self.element(node)?;
+        let mut states: Vec<ForcedState> = self
+            .forced
+            .iter()
+            .filter(|(kept, _)| *kept == id)
+            .map(|(_, state)| *state)
+            .collect();
+        states.sort_by_key(|state| *state as u8);
+        Ok(states)
+    }
+
+    /// Element `node` of the document.
+    fn element(&self, node: u64) -> Result<NodeId, Status> {
+        let id = self.node(node)?;
+        let element = self.doc.node(id).and_then(|node| node.as_element());
+        element.map(|_| id).ok_or(Status::InvalidArgument)
+    }
+
     pub(crate) fn set_highlight(&mut self, node: Option<u64>) {
         self.highlight = node
             .and_then(NodeId::from_bits)
@@ -2820,6 +2873,17 @@ impl Page {
     fn node(&self, bits: u64) -> Result<NodeId, Status> {
         let id = NodeId::from_bits(bits).ok_or(Status::InvalidArgument)?;
         self.doc.node(id).map(|_| id).ok_or(Status::StaleNode)
+    }
+}
+
+/// A forced state as styling takes it.
+fn forced(state: ForcedState) -> erk_style::ForcedState {
+    match state {
+        ForcedState::Hover => erk_style::ForcedState::Hover,
+        ForcedState::Active => erk_style::ForcedState::Active,
+        ForcedState::Focus => erk_style::ForcedState::Focus,
+        ForcedState::FocusWithin => erk_style::ForcedState::FocusWithin,
+        ForcedState::FocusVisible => erk_style::ForcedState::FocusVisible,
     }
 }
 

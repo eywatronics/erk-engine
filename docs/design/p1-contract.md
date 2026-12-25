@@ -420,6 +420,16 @@ okunur sorgularıyla bakar; aynı API'yi host da kullanabilir.
   eski id'de `ERK_ERR_STALE_NODE`. Bağlı stil sayfaları
   (`<link rel=stylesheet>`) bugün yüklenmiyor; kaynak türü onlara yer
   bırakıyor (M7 planı, M7.5'ten önce).
+- **Zorlanmış durumlar** (M7.1): bir elemana `:hover`, `:active`,
+  `:focus`, `:focus-within` ya da `:focus-visible` kullanıcı koymuş gibi
+  zorlanır ve bırakılır; birden çok eleman ve durum birlikte. Belge
+  değişmez; durum, kullanıcınınkiyle aynı artımlı yoldan gider: yalnızca
+  seçicileri o durumu soran elemanlar yeniden stillenir. Zorlanmış durum
+  elemanında kalır (Chrome'un DevTools'u gibi): zorlanmış `:hover` ataları
+  `:hover` yapmaz, zorlanmış `:focus` onlara `:focus-within` vermez.
+  Kullanıcının durumuyla toplanır. Eleman olmayan düğümde
+  `ERK_ERR_INVALID_ARGUMENT`, eski id'de `ERK_ERR_STALE_NODE`; yeni bir
+  belge hiçbir şey zorlanmamış başlar.
 - **Seçme ve vurgu** (M2): `erk_inspect_at(app, x, y, &node)` hit-test'in
   sonucunu döndürür; `erk_highlight(app, node)` seçili düğümün kutularını bir
   kaplamayla çizer. Kaplama display list'e eklenir, belgeye değil: DOM'da ve

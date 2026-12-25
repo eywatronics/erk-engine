@@ -37,6 +37,16 @@ pub enum Status {
     StaleNode = 2,
 }
 
+/// A user action's state the developer tools force on an element (M7.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ForcedState {
+    Hover,
+    Active,
+    Focus,
+    FocusWithin,
+    FocusVisible,
+}
+
 /// The CSS `cursor` keywords (CSS UI 4 §5.1), and `None` for a hidden
 /// pointer. Cursor images are not loaded: their fallback keyword is used.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

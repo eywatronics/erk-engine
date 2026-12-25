@@ -7,7 +7,9 @@ use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::mpsc::Receiver;
 
-use erk_renderer::{AccessRole, BoxModel, Engine, FrameStats, MatchedDeclaration, NodeKind};
+use erk_renderer::{
+    AccessRole, BoxModel, Engine, ForcedState, FrameStats, MatchedDeclaration, NodeKind,
+};
 
 use crate::Status;
 use crate::events::{self, Event, EventKind, Listener, Listeners, Phase, Subscription};
@@ -664,6 +666,31 @@ impl Context {
         // The one just opened: committing it cannot fail.
         let _ = self.commit_transaction();
         result
+    }
+
+    /// Force `state` on element `node` from the next frame on, as if the
+    /// user had put it there, or stop forcing it: what DevTools' `:hov`
+    /// toggles do. The document does not change; only the elements whose
+    /// selectors ask for the state are styled again. The state stays on
+    /// `node`: a forced `:hover` does not reach its ancestors. A new
+    /// document starts with nothing forced.
+    ///
+    /// [`Status::InvalidArgument`] for a node that is not an element,
+    /// [`Status::StaleNode`] for one no longer in the document.
+    pub fn force_state(
+        &mut self,
+        node: Node,
+        state: ForcedState,
+        forced: bool,
+    ) -> Result<(), Status> {
+        let id = self.inward(node);
+        Ok(self.engine.force_state(id, state, forced)?)
+    }
+
+    /// The states forced on element `node`, in the order of
+    /// [`ForcedState`]'s variants.
+    pub fn forced_states(&self, node: Node) -> Result<Vec<ForcedState>, Status> {
+        Ok(self.engine.forced_states(self.inward(node))?)
     }
 
     /// Draw the developer tools' highlight over `node`'s boxes from the next

@@ -240,6 +240,7 @@ fn a_node_that_is_not_in_the_document_puts_no_element_in_a_state() {
         active: stale(doc),
         focus: stale(doc),
         focus_visible: true,
+        forced: Vec::new(),
     });
     for tag in ["section", "article", "p", "aside"] {
         assert_eq!(rgb(&computed(&doc, &styles, tag)), [0.0, 0.0, 0.0], "{tag}");
@@ -253,9 +254,18 @@ fn styles_say_which_states_their_selectors_depend_on() {
     let none = Interaction::default();
     let styles = StyleEngine::new(800.0, 600.0).style(&doc);
     for changed in [
-        Interaction { hover: p, ..none },
-        Interaction { active: p, ..none },
-        Interaction { focus: p, ..none },
+        Interaction {
+            hover: p,
+            ..none.clone()
+        },
+        Interaction {
+            active: p,
+            ..none.clone()
+        },
+        Interaction {
+            focus: p,
+            ..none.clone()
+        },
     ] {
         assert!(styles.react_to(&none, &changed), "{changed:?}");
         assert!(!styles.react_to(&changed, &changed), "{changed:?}");
@@ -264,9 +274,27 @@ fn styles_say_which_states_their_selectors_depend_on() {
     let doc = Document::parse_html("<style>p:hover { color: red }</style><p>x</p>");
     let p = Some(find(&doc, "p"));
     let styles = StyleEngine::new(800.0, 600.0).style(&doc);
-    assert!(styles.react_to(&none, &Interaction { hover: p, ..none }));
-    assert!(!styles.react_to(&none, &Interaction { active: p, ..none }));
-    assert!(!styles.react_to(&none, &Interaction { focus: p, ..none }));
+    assert!(styles.react_to(
+        &none,
+        &Interaction {
+            hover: p,
+            ..none.clone()
+        }
+    ));
+    assert!(!styles.react_to(
+        &none,
+        &Interaction {
+            active: p,
+            ..none.clone()
+        }
+    ));
+    assert!(!styles.react_to(
+        &none,
+        &Interaction {
+            focus: p,
+            ..none.clone()
+        }
+    ));
 
     let doc = Document::parse_html("<p>x</p>");
     let p = Some(find(&doc, "p"));
@@ -276,6 +304,7 @@ fn styles_say_which_states_their_selectors_depend_on() {
         active: p,
         focus: p,
         focus_visible: true,
+        forced: Vec::new(),
     };
     assert!(
         !styles.react_to(&none, &all),
@@ -329,7 +358,10 @@ fn queries_find_what_css_selectors_match_in_document_order() {
 
     // State pseudo-classes follow the interaction.
     let s = Some(query(&doc, doc.root(), "#s", &none).unwrap()[0]);
-    let hovering = Interaction { hover: s, ..none };
+    let hovering = Interaction {
+        hover: s,
+        ..none.clone()
+    };
     assert_eq!(
         ids(
             &doc,

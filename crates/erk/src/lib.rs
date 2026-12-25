@@ -80,8 +80,9 @@ use erk_renderer::{ClipboardRequest, Engine, Painted, Prepared, RasterThread, St
 
 pub use context::{AccessNode, BatchError, Context, MatchedRule, Mutation, Ref, RuleOrigin};
 pub use erk_renderer::{
-    AccessRole, BoxModel, CaretRect, Frame, FrameStats, KeyInput, KeyState, MatchedDeclaration,
-    NodeKind, PointerButton, PointerInput, PointerKind, ResourceKind, ResourceRequest,
+    AccessRole, BoxModel, CaretRect, ForcedState, Frame, FrameStats, KeyInput, KeyState,
+    MatchedDeclaration, NodeKind, PointerButton, PointerInput, PointerKind, ResourceKind,
+    ResourceRequest,
 };
 pub use events::{Event, EventKind, Key, Modifiers, Phase, Subscription};
 pub use handle::{AppHandle, Responder};
