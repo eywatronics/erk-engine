@@ -434,6 +434,13 @@ okunur sorgularıyla bakar; aynı API'yi host da kullanabilir.
   sonucunu döndürür; `erk_highlight(app, node)` seçili düğümün kutularını bir
   kaplamayla çizer. Kaplama display list'e eklenir, belgeye değil: DOM'da ve
   hesaplanmış stillerde iz bırakmaz.
+  **Seçme kipi** (M7.1): açıkken işaretçi sayfaya gitmez; hareket altındaki
+  düğümü vurgular, sayfadan çıkmak vurguyu kaldırır, birincil düğmeyle
+  basmak altındaki düğümü seçer. Seçim kipi kapatır (Chrome'un denetleme
+  kipi gibi), düğüm vurgulu kalır ve host'un verdiği callback düğümle
+  çağrılır. Seçen basış da bırakılışı da sayfaya gitmez; öteki düğmeler bir
+  şey yapmaz, klavye ve tekerlek sayfaya gider. Host kipi seçimsiz
+  kapatabilir (vurgu kalkar); yeni bir belge kipi kapatır.
 - **Aşama süreleri** (M3): kare başına stil, layout, display list ve raster
   süreleri. Çekirdek saat okumadığı için (§1.3) süreleri aşamaları sırayla
   çağıran `erk` crate'i ölçer; çekirdeğe saat girmez.

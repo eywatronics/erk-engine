@@ -9,6 +9,7 @@ use std::sync::mpsc::Receiver;
 
 use erk_renderer::{
     AccessRole, BoxModel, Engine, ForcedState, FrameStats, MatchedDeclaration, NodeKind,
+    PointerButton, PointerInput, PointerKind,
 };
 
 use crate::Status;
@@ -154,7 +155,15 @@ pub struct Context {
     queued: VecDeque<Message>,
     /// Set by [`Context::close`]: the window closes at the end of the turn.
     closing: bool,
+    /// What a pick calls, while DevTools' pick mode is on (M7.1).
+    pick: Option<PickCallback>,
+    /// Whether the press that picked is still down: its release is the
+    /// pick's, not the page's.
+    picked_press: bool,
 }
+
+/// What [`Context::pick`] calls with the node picked.
+type PickCallback = Box<dyn FnOnce(&mut Context, Node)>;
 
 impl Context {
     pub(crate) fn new(engine: Engine, key: u64) -> Self {
@@ -165,6 +174,8 @@ impl Context {
             listeners: Listeners::default(),
             stopped: false,
             prevented: false,
+            pick: None,
+            picked_press: false,
             entry: Inbox {
                 to,
                 waker: Waker::default(),
@@ -181,6 +192,9 @@ impl Context {
     pub fn load_html(&mut self, html: &str) {
         self.engine.load_html(html);
         self.forget_gone_nodes();
+        // A pick was for the document gone.
+        self.pick = None;
+        self.picked_press = false;
     }
 
     /// The document node.
@@ -691,6 +705,59 @@ impl Context {
     /// [`ForcedState`]'s variants.
     pub fn forced_states(&self, node: Node) -> Result<Vec<ForcedState>, Status> {
         Ok(self.engine.forced_states(self.inward(node))?)
+    }
+
+    /// Start DevTools' pick mode (M7 plan, decision 3): until a pick, the
+    /// pointer does not reach the page. A move highlights the node under
+    /// it ([`Context::inspect_at`], [`Context::highlight`]), leaving the
+    /// page takes the highlight away, and a primary-button press picks the
+    /// node under it: the mode ends, the node stays highlighted and
+    /// `picked` is called with it. The press and its release never reach
+    /// the page; other buttons do nothing. Keys and the wheel still do.
+    /// Picking again replaces `picked`; a new document ends the mode.
+    pub fn pick(&mut self, picked: impl FnOnce(&mut Context, Node) + 'static) {
+        self.pick = Some(Box::new(picked));
+    }
+
+    /// End the pick mode without a pick, taking its highlight away.
+    pub fn cancel_pick(&mut self) {
+        if self.pick.take().is_some() {
+            self.engine.highlight(None);
+        }
+    }
+
+    /// Whether the pick mode is on.
+    pub fn picking(&self) -> bool {
+        self.pick.is_some()
+    }
+
+    /// Take `pointer` for the pick mode: whether it was the mode's, and so
+    /// must not reach the page.
+    pub(crate) fn pick_input(&mut self, pointer: &PointerInput) -> bool {
+        if pointer.kind == PointerKind::Up && std::mem::take(&mut self.picked_press) {
+            return true;
+        }
+        if self.pick.is_none() {
+            return false;
+        }
+        match pointer.kind {
+            PointerKind::Move => {
+                let under = self.engine.inspect_at(pointer.x, pointer.y);
+                self.engine.highlight(under);
+            }
+            PointerKind::Leave => self.engine.highlight(None),
+            PointerKind::Down if pointer.button == PointerButton::Primary => {
+                let under = self.engine.inspect_at(pointer.x, pointer.y);
+                if let Some((id, node)) = under.and_then(|id| Some((id, self.outward(id)?))) {
+                    self.engine.highlight(Some(id));
+                    self.picked_press = true;
+                    let picked = self.pick.take().expect("picking");
+                    picked(self, node);
+                }
+            }
+            PointerKind::Down | PointerKind::Up => {}
+        }
+        true
     }
 
     /// Draw the developer tools' highlight over `node`'s boxes from the next

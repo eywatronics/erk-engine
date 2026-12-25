@@ -569,6 +569,12 @@ impl App {
 
     /// [`App::input`], from the owner `owner` when it came through one.
     pub(crate) fn input_from(&mut self, input: Input, mut owner: Option<&mut Context>) {
+        // DevTools' pick mode takes the pointer from the page (M7.1).
+        if let Input::Pointer(pointer) = &input
+            && self.cx.pick_input(pointer)
+        {
+            return;
+        }
         let events = match input {
             Input::Pointer(pointer) => self.cx.engine.pointer(&pointer),
             Input::Key(key) => {
