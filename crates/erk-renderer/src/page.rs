@@ -31,9 +31,10 @@ use erk_style::{ComputedValues, Interaction, Invalidation, Restyler, StyleEngine
 use crate::display::{Content, Cull, DisplayItem, DisplayList, Extents, Frame as Rect};
 use crate::layout;
 use crate::messages::{
-    BoxModel, CaretRect, ClipboardRequest, Cursor, Event, EventKind, Frame, FrameStats, Key,
-    KeyInput, KeyState, Modifiers, NodeKind, PointerButton, PointerInput, PointerKind,
-    ResourceRequest, Stage, Status,
+    BoxModel, CaretRect, ClipboardRequest, Cursor, Event, EventKind, ForcedState, Frame,
+    FrameStats, InvalidationRecord, Key, KeyInput, KeyState, MatchedDeclaration, MatchedRule,
+    Modifiers, NodeKind, PointerButton, PointerInput, PointerKind, ResourceRequest, RuleOrigin,
+    Stage, Status,
 };
 use crate::paint;
 use crate::resources::Resources;
@@ -60,6 +61,11 @@ pub(crate) struct Page {
     /// Whether the focused element shows it (`:focus-visible`): the
     /// keyboard moved the focus there, or it takes typing.
     focus_visible: bool,
+    /// The states the developer tools force, in the order they were
+    /// forced (M7.1).
+    forced: Vec<(NodeId, ForcedState)>,
+    /// Why nodes became dirty, while the developer tools observe (M7.1).
+    causes: Option<crate::dirt::CauseLog>,
     /// Whether the user's last input was the pointer's: a focus the host
     /// moves shows unless it was, as browsers show one a script moves.
     pointer_last: bool,
@@ -384,6 +390,8 @@ impl Page {
             pressed: None,
             focus: None,
             focus_visible: false,
+            forced: Vec::new(),
+            causes: None,
             pointer_last: false,
             highlight: None,
             caret: None,
@@ -455,6 +463,9 @@ impl Page {
         self.touch(&changes, &styles);
         let (w, h, _) = viewport;
         let revision = resources.revision();
+        if let Some(causes) = &mut self.causes {
+            causes.frame(&self.doc, &changes, &styles, viewport, revision);
+        }
         let last = self.layout.take();
         // Neither the document nor any element's style changed: what was
         // true of them last frame still is. The colours split the text as
@@ -619,7 +630,7 @@ impl Page {
                         Kept {
                             page: Arc::downgrade(&self.style_key),
                             frame: 0,
-                            interaction,
+                            interaction: interaction.clone(),
                             viewport,
                             restyler,
                             tree: None,
@@ -1158,6 +1169,11 @@ impl Page {
             active: self.pressed,
             focus: self.focus,
             focus_visible: self.focus_visible,
+            forced: self
+                .forced
+                .iter()
+                .map(|(id, state)| (*id, forced(*state)))
+                .collect(),
         }
     }
 
@@ -2389,6 +2405,66 @@ impl Page {
 
     /// Draw the developer tools' highlight over `node`'s boxes from the next
     /// frame on; a node that is not in the document highlights nothing.
+    /// Force `state` on element `node`, or stop forcing it. Whether that
+    /// changed what is forced.
+    pub(crate) fn force_state(
+        &mut self,
+        node: u64,
+        state: ForcedState,
+        on: bool,
+    ) -> Result<bool, Status> {
+        let id = self.element(node)?;
+        // An element gone since takes its states with it.
+        let doc = &self.doc;
+        self.forced.retain(|(id, _)| doc.node(*id).is_some());
+        let at = self.forced.iter().position(|kept| *kept == (id, state));
+        match (at, on) {
+            (None, true) => self.forced.push((id, state)),
+            (Some(at), false) => {
+                self.forced.remove(at);
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// The states forced on element `node`, in the order of
+    /// [`ForcedState`]'s variants.
+    pub(crate) fn forced_states(&self, node: u64) -> Result<Vec<ForcedState>, Status> {
+        let id = self.element(node)?;
+        let mut states: Vec<ForcedState> = self
+            .forced
+            .iter()
+            .filter(|(kept, _)| *kept == id)
+            .map(|(_, state)| *state)
+            .collect();
+        states.sort_by_key(|state| *state as u8);
+        Ok(states)
+    }
+
+    /// Record why nodes become dirty from the next frame on, or stop and
+    /// forget what was recorded.
+    pub(crate) fn record_causes(&mut self, on: bool) {
+        if on != self.causes.is_some() {
+            self.causes = on.then(crate::dirt::CauseLog::default);
+        }
+    }
+
+    /// What was recorded since the last call, oldest first.
+    pub(crate) fn take_causes(&mut self) -> Vec<InvalidationRecord> {
+        self.causes
+            .as_mut()
+            .map(crate::dirt::CauseLog::take)
+            .unwrap_or_default()
+    }
+
+    /// Element `node` of the document.
+    fn element(&self, node: u64) -> Result<NodeId, Status> {
+        let id = self.node(node)?;
+        let element = self.doc.node(id).and_then(|node| node.as_element());
+        element.map(|_| id).ok_or(Status::InvalidArgument)
+    }
+
     pub(crate) fn set_highlight(&mut self, node: Option<u64>) {
         self.highlight = node
             .and_then(NodeId::from_bits)
@@ -2498,6 +2574,22 @@ impl Page {
                 out.push_str(&format!("{name}: {value};\n"));
             }
             out
+        }))
+    }
+
+    /// The rules of `node`'s cascade in the last frame, the strongest
+    /// first; `None` for a node the frame did not style. The restyler that
+    /// made the frame keeps what they are read from.
+    pub(crate) fn matched_rules(&self, node: u64) -> Result<Option<Vec<MatchedRule>>, Status> {
+        let id = self.node(node)?;
+        Ok(RESTYLERS.with_borrow(|kept| {
+            let entry = kept
+                .iter()
+                .find(|entry| std::ptr::eq(entry.page.as_ptr(), Arc::as_ptr(&self.style_key)))?;
+            let rules = entry
+                .restyler
+                .matched_rules(&self.doc, id, &entry.interaction)?;
+            Some(rules.into_iter().map(matched_rule).collect())
         }))
     }
 
@@ -2807,6 +2899,17 @@ impl Page {
     }
 }
 
+/// A forced state as styling takes it.
+fn forced(state: ForcedState) -> erk_style::ForcedState {
+    match state {
+        ForcedState::Hover => erk_style::ForcedState::Hover,
+        ForcedState::Active => erk_style::ForcedState::Active,
+        ForcedState::Focus => erk_style::ForcedState::Focus,
+        ForcedState::FocusWithin => erk_style::ForcedState::FocusWithin,
+        ForcedState::FocusVisible => erk_style::ForcedState::FocusVisible,
+    }
+}
+
 /// A refused change as the API's status.
 fn status(error: erk_dom::MutationError) -> Status {
     match error {
@@ -2820,6 +2923,40 @@ fn status(error: erk_dom::MutationError) -> Status {
 /// The box of `id`, where the last frame placed it: in CSS pixels
 /// relative to the viewport, scrolled as painted. Made when asked: making
 /// every element's each frame took milliseconds on a large page.
+/// A matched rule as plain data, its sheet's element as the host's id.
+fn matched_rule(rule: erk_style::MatchedRule) -> MatchedRule {
+    use erk_style::RuleOrigin as From;
+    MatchedRule {
+        origin: match rule.origin {
+            From::UserAgent { line, column } => RuleOrigin::UserAgent { line, column },
+            From::Style {
+                element,
+                line,
+                column,
+            } => RuleOrigin::Style {
+                element: element.to_bits(),
+                line,
+                column,
+            },
+            From::StyleAttribute => RuleOrigin::StyleAttribute,
+            From::Presentational => RuleOrigin::Presentational,
+            From::Animation => RuleOrigin::Animation,
+        },
+        selector: rule.selector,
+        specificity: rule.specificity,
+        declarations: rule
+            .declarations
+            .into_iter()
+            .map(|d| MatchedDeclaration {
+                name: d.name,
+                value: d.value,
+                important: d.important,
+                overridden: d.overridden,
+            })
+            .collect(),
+    }
+}
+
 fn box_model(layouts: &layout::Layouts, scrolling: &Scrolling, id: NodeId) -> Option<BoxModel> {
     let sides = |rect: &taffy::Rect<f32>| [rect.top, rect.right, rect.bottom, rect.left];
     // Only elements are laid out under their own id: a text node's

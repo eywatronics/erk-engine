@@ -7,12 +7,16 @@ use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::mpsc::Receiver;
 
-use erk_renderer::{AccessRole, BoxModel, Engine, FrameStats, NodeKind};
+use erk_renderer::{
+    AccessRole, BoxModel, Engine, ForcedState, FrameStats, MatchedDeclaration, NodeKind,
+    PointerButton, PointerInput, PointerKind,
+};
 
 use crate::Status;
 use crate::events::{self, Event, EventKind, Listener, Listeners, Phase, Subscription};
 use crate::handle::{AppHandle, Inbox, Message, Responder, Waker};
 use crate::ids::{self, Node};
+use crate::records::{self, Capacities, EventRecord, Records, ResourceStatus};
 
 /// A node a mutation names: one the host has, or one an earlier mutation of
 /// the same batch created (its position in the batch).
@@ -62,6 +66,43 @@ impl std::fmt::Display for BatchError {
 }
 
 impl std::error::Error for BatchError {}
+
+/// A rule of an element's cascade in the last frame, as DevTools' Styles
+/// panel shows it (M7.1, p1-contract §8.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatchedRule {
+    pub origin: RuleOrigin,
+    /// The rule's selector list as Erk serializes it; `None` for the
+    /// style attribute and an animation, which have none.
+    pub selector: Option<String>,
+    /// The specificity (ids, classes, types) of the most specific selector
+    /// of the list that matches the element; `None` without a selector, or
+    /// when none matches the document as it is now.
+    pub specificity: Option<[u32; 3]>,
+    /// Its declarations in the order they are written, a shorthand as the
+    /// longhands it sets.
+    pub declarations: Vec<MatchedDeclaration>,
+}
+
+/// Where a matched rule came from. Lines count from 1, columns from 1 in
+/// UTF-16 code units, both in the sheet's own text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuleOrigin {
+    /// Erk's user agent sheet.
+    UserAgent { line: u32, column: u32 },
+    /// The sheet of `<style>` element `element`.
+    Style {
+        element: Node,
+        line: u32,
+        column: u32,
+    },
+    /// The element's `style` attribute.
+    StyleAttribute,
+    /// What the element's attributes say about its presentation.
+    Presentational,
+    /// A running transition.
+    Animation,
+}
 
 /// A node of the accessibility tree (M5.11, p1-contract §6.1): what a
 /// screen reader is told about an element or a run of text, from its
@@ -115,7 +156,17 @@ pub struct Context {
     queued: VecDeque<Message>,
     /// Set by [`Context::close`]: the window closes at the end of the turn.
     closing: bool,
+    /// What a pick calls, while DevTools' pick mode is on (M7.1).
+    pick: Option<PickCallback>,
+    /// Whether the press that picked is still down: its release is the
+    /// pick's, not the page's.
+    picked_press: bool,
+    /// What DevTools reads back, while it observes (M7.1).
+    pub(crate) records: Option<Records>,
 }
+
+/// What [`Context::pick`] calls with the node picked.
+type PickCallback = Box<dyn FnOnce(&mut Context, Node)>;
 
 impl Context {
     pub(crate) fn new(engine: Engine, key: u64) -> Self {
@@ -126,6 +177,9 @@ impl Context {
             listeners: Listeners::default(),
             stopped: false,
             prevented: false,
+            pick: None,
+            picked_press: false,
+            records: None,
             entry: Inbox {
                 to,
                 waker: Waker::default(),
@@ -142,6 +196,11 @@ impl Context {
     pub fn load_html(&mut self, html: &str) {
         self.engine.load_html(html);
         self.forget_gone_nodes();
+        // A pick was for the document gone.
+        self.pick = None;
+        self.picked_press = false;
+        // The new document's page records from nothing.
+        self.engine.record_causes(self.records.is_some());
     }
 
     /// The document node.
@@ -511,6 +570,46 @@ impl Context {
             .ok_or(Status::NotFound)
     }
 
+    /// The rules of `node`'s cascade in the last frame, the one that wins
+    /// first (M7.1): the style attribute, then the page's rules by
+    /// specificity and order, then the user agent's, each with where it
+    /// came from, its selector and which of its declarations lost to a
+    /// stronger one. `NotFound` for a node without a style, as
+    /// [`Context::computed_style`].
+    ///
+    /// It takes the context mutably: the cascade is kept where frames are
+    /// prepared, and the document goes there to read it.
+    pub fn matched_rules(&mut self, node: Node) -> Result<Vec<MatchedRule>, Status> {
+        use erk_renderer::RuleOrigin as From;
+        let rules = self
+            .engine
+            .matched_rules(self.inward(node))?
+            .ok_or(Status::NotFound)?;
+        Ok(rules
+            .into_iter()
+            .map(|rule| MatchedRule {
+                origin: match rule.origin {
+                    From::UserAgent { line, column } => RuleOrigin::UserAgent { line, column },
+                    From::Style {
+                        element,
+                        line,
+                        column,
+                    } => RuleOrigin::Style {
+                        element: self.outward(element).expect("a sheet's element has an id"),
+                        line,
+                        column,
+                    },
+                    From::StyleAttribute => RuleOrigin::StyleAttribute,
+                    From::Presentational => RuleOrigin::Presentational,
+                    From::Animation => RuleOrigin::Animation,
+                },
+                selector: rule.selector,
+                specificity: rule.specificity,
+                declarations: rule.declarations,
+            })
+            .collect())
+    }
+
     /// The topmost node at `x`, `y` (CSS pixels) in the last frame, as a
     /// click there would find it (p1-contract §8.1, `erk_inspect_at`).
     pub fn inspect_at(&self, x: f32, y: f32) -> Option<Node> {
@@ -587,6 +686,131 @@ impl Context {
         // The one just opened: committing it cannot fail.
         let _ = self.commit_transaction();
         result
+    }
+
+    /// Force `state` on element `node` from the next frame on, as if the
+    /// user had put it there, or stop forcing it: what DevTools' `:hov`
+    /// toggles do. The document does not change; only the elements whose
+    /// selectors ask for the state are styled again. The state stays on
+    /// `node`: a forced `:hover` does not reach its ancestors. A new
+    /// document starts with nothing forced.
+    ///
+    /// [`Status::InvalidArgument`] for a node that is not an element,
+    /// [`Status::StaleNode`] for one no longer in the document.
+    pub fn force_state(
+        &mut self,
+        node: Node,
+        state: ForcedState,
+        forced: bool,
+    ) -> Result<(), Status> {
+        let id = self.inward(node);
+        Ok(self.engine.force_state(id, state, forced)?)
+    }
+
+    /// The states forced on element `node`, in the order of
+    /// [`ForcedState`]'s variants.
+    pub fn forced_states(&self, node: Node) -> Result<Vec<ForcedState>, Status> {
+        Ok(self.engine.forced_states(self.inward(node))?)
+    }
+
+    /// Keep what DevTools' panels read back from now on (M7 plan,
+    /// decision 3): rings of the painted frames' timings, the log, the
+    /// events sent to subscriptions, the resource requests and why nodes
+    /// became dirty, each keeping its last `capacities` entries. Observing
+    /// again starts from empty rings. Until then, nothing is recorded and
+    /// nothing allocated for it.
+    pub fn observe(&mut self, capacities: Capacities) {
+        self.records = Some(Records::new(capacities));
+        // What the page kept before is not of this observation.
+        self.engine.record_causes(false);
+        self.engine.record_causes(true);
+    }
+
+    /// Stop observing and let the records go.
+    pub fn stop_observing(&mut self) {
+        self.records = None;
+        self.engine.record_causes(false);
+    }
+
+    /// What was recorded while observing; `None` when no one observes.
+    pub fn records(&self) -> Option<&Records> {
+        self.records.as_ref()
+    }
+
+    /// Move the causes the frame recorded to their ring, as the host's
+    /// nodes. A record of a node gone by now is not kept.
+    pub(crate) fn take_causes(&mut self) {
+        if self.records.is_none() {
+            return;
+        }
+        let taken: Vec<_> = self
+            .engine
+            .take_causes()
+            .into_iter()
+            .filter_map(|record| {
+                let node = self.outward(record.node)?;
+                let cause = records::cause(record.cause, |child| self.outward(child))?;
+                Some((node, cause))
+            })
+            .collect();
+        if let Some(records) = &mut self.records {
+            for (node, cause) in taken {
+                records.cause(node, cause);
+            }
+        }
+    }
+
+    /// Start DevTools' pick mode (M7 plan, decision 3): until a pick, the
+    /// pointer does not reach the page. A move highlights the node under
+    /// it ([`Context::inspect_at`], [`Context::highlight`]), leaving the
+    /// page takes the highlight away, and a primary-button press picks the
+    /// node under it: the mode ends, the node stays highlighted and
+    /// `picked` is called with it. The press and its release never reach
+    /// the page; other buttons do nothing. Keys and the wheel still do.
+    /// Picking again replaces `picked`; a new document ends the mode.
+    pub fn pick(&mut self, picked: impl FnOnce(&mut Context, Node) + 'static) {
+        self.pick = Some(Box::new(picked));
+    }
+
+    /// End the pick mode without a pick, taking its highlight away.
+    pub fn cancel_pick(&mut self) {
+        if self.pick.take().is_some() {
+            self.engine.highlight(None);
+        }
+    }
+
+    /// Whether the pick mode is on.
+    pub fn picking(&self) -> bool {
+        self.pick.is_some()
+    }
+
+    /// Take `pointer` for the pick mode: whether it was the mode's, and so
+    /// must not reach the page.
+    pub(crate) fn pick_input(&mut self, pointer: &PointerInput) -> bool {
+        if pointer.kind == PointerKind::Up && std::mem::take(&mut self.picked_press) {
+            return true;
+        }
+        if self.pick.is_none() {
+            return false;
+        }
+        match pointer.kind {
+            PointerKind::Move => {
+                let under = self.engine.inspect_at(pointer.x, pointer.y);
+                self.engine.highlight(under);
+            }
+            PointerKind::Leave => self.engine.highlight(None),
+            PointerKind::Down if pointer.button == PointerButton::Primary => {
+                let under = self.engine.inspect_at(pointer.x, pointer.y);
+                if let Some((id, node)) = under.and_then(|id| Some((id, self.outward(id)?))) {
+                    self.engine.highlight(Some(id));
+                    self.picked_press = true;
+                    let picked = self.pick.take().expect("picking");
+                    picked(self, node);
+                }
+            }
+            PointerKind::Down | PointerKind::Up => {}
+        }
+        true
     }
 
     /// Draw the developer tools' highlight over `node`'s boxes from the next
@@ -742,6 +966,16 @@ impl Context {
     ) -> bool {
         self.prevented = false;
         self.propagate(&event, &mut owner);
+        if self.records.is_some()
+            && let Some(target) = event.path.first().and_then(|id| self.outward(*id))
+            && let Some(records) = &mut self.records
+        {
+            records.event(EventRecord {
+                kind: event.kind,
+                target,
+                prevented: self.prevented,
+            });
+        }
         self.prevented
     }
 
@@ -827,8 +1061,19 @@ impl Context {
         while let Some(message) = self.queued.pop_front() {
             match message {
                 Message::Post(work) => work(self),
-                Message::Resource(response) => self.engine.complete_resource(&response),
-                Message::Missing(id) => self.engine.resource_missing(id),
+                Message::Resource(response) => {
+                    if let Some(records) = &mut self.records {
+                        let size = response.data.len();
+                        records.answered(response.id, ResourceStatus::Loaded { size });
+                    }
+                    self.engine.complete_resource(&response);
+                }
+                Message::Missing(id) => {
+                    if let Some(records) = &mut self.records {
+                        records.answered(id, ResourceStatus::Missing);
+                    }
+                    self.engine.resource_missing(id);
+                }
             }
         }
     }

@@ -253,24 +253,24 @@ Yeni bir dış bağımlılık beklenmiyor; gelirse karar olarak buraya yazılır
 
 ### M7.1: Denetim yüzeyi
 
-- [ ] Eşleşen kurallar: `erk-style` kural ağacını kaynak konumuyla veriyor;
+- [x] Eşleşen kurallar: `erk-style` kural ağacını kaynak konumuyla veriyor;
   `erk`'te `Context::matched_rules(node)`. Test: bir sayfada UA,
-  `<style>`, bağlı sayfa ve `style` özniteliğinden gelen kurallar doğru
-  sırada, geçersiz kılınanlar işaretli. Yazar kurallarında kâhin Chrome:
+  `<style>` ve `style` özniteliğinden gelen kurallar doğru sırada,
+  geçersiz kılınanlar işaretli (bağlı sayfa: yürütme notlarında, M7.1). Yazar kurallarında kâhin Chrome:
   referans testinin yöntemiyle (`--dump-dom` ve sayfaya eklenen betik)
   `document.styleSheets`'in kuralları `element.matches` ile süzülüyor. UA
   kuralları bu kâhinin dışında kalıyor.
-- [ ] Zorlanmış durumlar: `:hover` zorlanınca hesaplanmış stil, işaretçi
+- [x] Zorlanmış durumlar: `:hover` zorlanınca hesaplanmış stil, işaretçi
   gerçekten elemanın üstündeyken olanla aynı (ekransız bir işaretçi
   hareketi, `erk_app_input`).
   DOM değişmiyor; `:hover`'ı soran seçicilerin elemanları dışında kimse
   yeniden stillenmiyor (artımlı yol, M5.3).
-- [ ] Seçme kipi: açıkken tıklama sayfanın callback'ine gitmiyor, seçim
+- [x] Seçme kipi: açıkken tıklama sayfanın callback'ine gitmiyor, seçim
   host'a geliyor; kapanınca sayfa tıklamayı yine alıyor.
-- [ ] Halkalar: kare süreleri, log, olaylar, kaynak istekleri, kirlenme
+- [x] Halkalar: kare süreleri, log, olaylar, kaynak istekleri, kirlenme
   nedenleri. Gözlemci yokken ayırma yok (sayaçlı ayırıcı); halka dolunca
   en eskisi düşüyor.
-- [ ] `inspect_at` ve vurgunun M2'den kalan testleri aynı.
+- [x] `inspect_at` ve vurgunun M2'den kalan testleri aynı.
 
 ### M7.2: `erk-devtools` ve Elements
 
@@ -314,6 +314,14 @@ Yeni bir dış bağımlılık beklenmiyor; gelirse karar olarak buraya yazılır
   boyutları. Ağ paneli değildir.
 - [ ] Accessibility: seçili düğümün rolü, adı, değeri ve durumu,
   erişilebilirlik ağacında yeri (M5.11).
+
+### M7.5 öncesi: Bağlı stil sayfaları
+
+- [ ] `<link rel=stylesheet href>` host'un kaynak callback'inden yükleniyor
+  (p1-contract §6), sayfalar belge sırasında kaskada giriyor; eşleşen
+  kurallarda kaynağı bağlı sayfa (`href`, satır, sütun). Test: `<style>`
+  ile sırası karışık bağlı sayfalar Chrome'la aynı sırada; yüklenemeyen
+  sayfa log'a gidiyor, sayfanın geri kalanı çiziliyor.
 
 ### M7.5: Hot reload
 
@@ -404,4 +412,28 @@ notlarına yazılır (M5'in yöntemi).
 | Döngü ölçümü (M6.4) | `bindings/node/bench/run.mjs` (20 sn boşta, 60 gerçek tıklama), M6.6'nın sahnelenmiş Node bağlaması iki `erk_ffi.dll`'le, sırayla ikişer kez. Boştaki CPU: main %7,49 ve %1,01, M7.0 %0,70 ve %1,24 (main'in ilk %7,49'u açılışın işi; M6.4'ün notunda da boştaki CPU medyanla okunuyor). Tıklamadan callback'e, tam 60 tıklamalı koşular: main p50 8,48 p95 14,71 ms, M7.0 p50 7,90 p95 15,25 ms. Öteki iki koşuyu betik "imleç pencerenin üstünde değil" diye kesti (ekranda fare oynadı): M7.0'ın 22 tıklaması p50 4,25 p95 13,59 (biri kaçtı, kesildiği anda), main'inki ölçülmedi. `setTimeout(10)`'un gecikmesi dört koşuda da p50 5,8–5,9 ms. Ölçütler (boşta %1'in altı medyanda, p95 ≤ 16,7 ms) iki tarafta da aynı yerde |
 | Boyut | `erk_ffi.dll` main 25 283 584, M7.0 25 321 472 bayt (+37 888, %0,15); bütçe 27 805 747 |
 | Sınanmayan yol | Ekran okuyucunun bağlı penceredeki eylemi (`AccessSync::act`) sahibin bağlamını taşıyor ama bir testte sürülmüyor. `act`'in kendisi birim testinde; M5.11'de de pencere tarafı (bağdaştırıcı, olaylar) gerçek bir ekran okuyucuyla elle denendi, CI platformun erişilebilirlik API'sini sürmüyor |
+| Windows'ta takılmanın kökü | #178'de bulundu: Windows'ta winit `about_to_wait`'ten sonra çıkış bayrağına bakmadan bekliyor; Erk orada `exit()`'ten hemen sonra `ControlFlow::Wait` kuruyordu, döngü bir ileti daha bekledi. Takılan Go senaryoları ve bu testin 60 saniyelik kesilmesi aynı yoldan |
 | Sonraki adımlara | Karar 7'nin F12'si döngünün içinde, sayfadan önce bir uygulama bağlamak istiyor. Döngü sahibin `&mut App`'ini tuttuğu için bu bir döngü kancasıyla (M7.4/M7.6) yapılabilir; bugünkü yapı engel değil |
+
+### M7.1
+
+| Konu | Not |
+|---|---|
+| İnceleme raporları | Başlarken `docs/reviews/`'ta izlenmeyen rapor yoktu |
+| Bağlı stil sayfaları | Plan eşleşen kuralların testinde bağlı sayfa istiyordu, ama Erk `<link rel=stylesheet>`'i hiç yüklemiyor: yükleme host'un kaynak callback'inden, belge sırasında kaskada giriş ve yüklenemeyen sayfanın davranışı başlı başına bir iş. M7.5'ten önce kendi adımı oldu (yukarıda); hot reload zaten bir stil sayfası kaynağının değişmesini istiyor. M7.1'de kaynak türü (`RuleOrigin`) onlara yer bırakıyor |
+| Kural ağacından kurala | Stylo 0.20'de kural ağacının düğümü yalnızca bildirim bloğunu ve kaskat düzeyini tutuyor, kuralın kendisini değil. Blok, sayfaların stil kuralları arasında işaretçi kimliğiyle yeniden bulunuyor (iç içe kurallar ebeveynin seçicileriyle, `@media`, `@supports`, `@container`, `@layer`, `@scope`, `@starting-style` içleri dahil); `style` özniteliğinin bloğu elemanın kendi bloğu. Bulunamayan blok düzeyine göre sunum ipucu ya da animasyon sayılıyor. Reddedilen: her kareyle kuralları da kaydetmek (her eleman için, kimse sormazken) |
+| Geçersiz kılınma | Bildirim, daha güçlü bir düzeyde aynı fiziksel özelliği koyan bir bildirim varsa geçersiz; mantıksal özellikler elemanın yazma kipiyle fiziksele çevriliyor. İlk mutasyon turu bir bloğun içindeki sırayı korumayan değişikliği kaçırdı: mantıksal ve fiziksel bildirimi aynı kenara koyan bir kural için ayrı test eklendi |
+| Çerçeve iş parçacığı | Yeniden stilleyici Stylo'nun stylist'i `Send` olmadığı için kare iş parçacığında yaşıyor. Sorgu sayfayı oraya bir kare gibi gönderiyor (`Task::Rules`), bu yüzden `Context::matched_rules` `&mut self` alıyor. Reddedilen: sayfayı o iş parçacığına referansla ödünç vermek (`unsafe` ister) |
+| `cssparser` | Seçiciler cssparser'ın `ToCss`'iyle metne dönüyor; Stylo bunu yeniden dışa açmıyor. `erk-style` cssparser'a doğrudan, Stylo'nun kullandığı sürüme sabit (`=0.37.0`) bağlandı: kilitte yeni crate yok, iki kilide de yalnızca bir satır girdi |
+| Chrome kâhini | `crates/erk/tests/rules/selectors.html` (27 kural, 18 eleman: birleştiriciler, yapısal sözde sınıflar, `:is`/`:where`/`:not`, öznitelik seçicileri, iki `@media`, iki `@supports`, seçici listesi). Yakalama (`capture_chrome_rules`, `--ignored`) sayfanın kopyasının `<head>`'ine bir betik koyuyor: gövdenin sonuna konan betik `:last-child`'ı bozuyordu. Çıktı `selectors.chrome.txt`, başlığında Chrome sürümü (159.0.8154.113) ve sayfanın özeti; değişen sayfa yeniden yakalanmadan testi kırıyor. İlk karşılaştırmada tek fark `@supports (display: grid)` idi: Erk'in Stylo'sunda grid tercihi kapalı (`layout.grid.enabled`, grid "Later"); sayfa `display: flex` sorusuna çevrildi |
+| Zorlanmış durumlar | `Context::force_state(node, ForcedState, bool)` ve `forced_states(node)`. Durum `Interaction`'a eleman başına bir liste olarak giriyor ve stil, kullanıcının durumunu işaretlediği yerden (`marks`) işaretliyor: anlık görüntüyle artımlı yol (M5.3), yeni bir yol yok. Planın "işaretçi gerçekten üstündeyken olanla aynı" ölçütü elemanın kendisi için tutuyor; ataları Chrome'daki gibi zorlanmıyor (`div:hover > p` zorlanmış `p`'de eşleşmiyor). Reddedilen: kullanıcının durumu gibi ataya da yaymak; DevTools'ta seçilen eleman ile stilini görmek istenen eleman aynı, ve Chrome'la ayrışırdı |
+| Zorlanmış durumların testleri | `crates/erk/tests/forced.rs` (8): gerçek işaretçi hover'ıyla aynı hesaplanmış stil ve belge değişmiyor; yalnızca seçicisi soran eleman stilleniyor (1, soran olmayan 0, ikinci kez zorlamak 0); beş durumun her biri yalnızca kendi kuralını açıyor; birlikte zorlanan durumlar ve elemanlar; atalara yayılmıyor; kullanıcının durumuyla toplanıyor; metin düğümü ve eski id, yeni belge; silinen eleman. `erk-style`'da: zorlanmış durum kare kare tam stile eşit ve yalnızca stillediği yuvaları okuyor (1 stillenen, 4 okunan; 200 paragraflık sayfa) |
+| Zorlanmış durumların mutasyonları | 11 mutasyonun 11'i yakalandı: zorlanan durumların işaretlenmemesi; `:hover`'ın `:active`, `:focus-visible`'ın ve `:focus-within`'in `:focus` diye zorlanması; atalara yayılması; zorlamanın kare istememesi; stilin zorlananları görmemesi; metnin eleman sayılması; durumların zorlandığı sırayla verilmesi; bırakmanın yok sayılması; zorlamanın ağacın tamamını dolaşması. Sonuncusu `erk` testlerinden kaçtı (stillenen yine 1); 609 yuva okuyordu, okunan yuvaları sayan `erk-style` testi bunun için eklendi |
+| Seçme kipi | `Context::pick(\|cx, node\|)`, `cancel_pick`, `picking`. Seçimi host'a bildirmenin yolu tek seferlik bir callback: kip bir seçimle bittiği için (Chrome'un denetleme kipi de öyle) callback'in ömrü kipinkiyle aynı, ve DevTools (M7.2) onu `AppHandle` ile kendi uygulamasına taşıyabilir. Reddedilen: host'un yokladığı bir `take_picked` (host döngüsü olmayan bağlamalarda bekleyen bir sorgu ister) ve kipin host kapatana kadar açık kalması (her seçimden sonra host'un kapatmayı unutması sayfayı tıklamasız bırakır). İşaretçi motora tek yoldan gidiyor (`App::input_from`); kip onu orada alıyor, motorun hover'ı ve basılı düğümü değişmiyor. Seçen basışın bırakılışı kip bittikten sonra geliyor: yarım bir tıklama olarak sayfaya gitmesin diye o da yutuluyor |
+| Seçme kipinin testleri | `crates/erk/tests/pick.rs` (8): basış altındaki düğümü seçiyor, sayfaya tıklama da odak da gitmiyor, kip bitiyor ve sayfa tıklamaları yine alıyor; hareket vurguluyor (aynı vurgunun karesiyle piksel piksel), `:hover` olmuyor, çıkış vurguyu kaldırıyor; ikincil ve orta düğme seçmiyor ve sayfaya gitmiyor, görüntü alanı dışında seçecek bir şey yok; kipten önce başlayan basışın ve seçen basışın bırakılışı sayfaya gitmiyor; iptal vurgusuz bitiriyor; yeniden seçmek callback'i değiştiriyor; callback yeniden seçebiliyor; seçilen vurgulu kalıyor, yeni belge kipi bitiriyor. `inspect.rs`'teki M2 testleri değişmedi |
+| Seçme kipinin mutasyonları | 13 mutasyonun 13'ü yakalandı: işaretçinin sayfaya gitmesi; hareketin vurgulamaması; çıkışın vurguyu bırakmaması; her düğmenin seçmesi; seçimin kipi bitirmemesi; seçen basışın ve kip açıkken bir bırakılışın sayfaya gitmesi; yeni belgenin kipi tutması; iptalin vurguyu ve kipi bırakmaması; seçilenin vurgulanmaması; boşluğa basışın kipi bitirmesi; yeniden seçmenin ilk callback'i tutması |
+| Halkalar | `Context::observe(Capacities)`, `stop_observing`, `records() -> Option<&Records>`; `Records`'ta beş `Ring` (en eskisi önce, `capacity`, `dropped`). Halkalar `Context`'te, çünkü DevTools'un callback'leri `&mut Context` alıyor; kare süreleri, log ve kaynak istekleri `App`'ten oraya yazılıyor. Host'un kendi log satırı için `App::log` herkese açık oldu: Console host'un loglarını da gösterecek (karar 3). Log halkası host'un log düzeyine bakmıyor: düzeyin altındaki satırı host'un callback'i görmüyor, Console görüyor |
+| Kirlenme nedenleri | `erk-invalidation`'ın `Causes` tamponu (p2-incremental §3.3) bugüne kadar hiçbir yerde kaydedilmiyordu ve kapısı bir derleme özelliğiydi (`inspect`). M7'nin şartı çalışma anında bir gözlemci: sayfa gözlemlenirken bir `CauseLog` tutuyor (`erk-renderer/src/dirt.rs`), her karede günlüğün birleştirdiği değişiklikleri, stili değişen elemanları ve layout'u değişen her tohumdan yukarı, ataları `ChildLayout(çocuk)` ile kaydediyor; bir ata karede bir kez, ilk ulaşan tohumla. `erk` her karenin hazırlığından sonra kayıtları alıp host'un düğümlerine çeviriyor; o ana kadar giden düğümün kaydı tutulmuyor. Sözlük p2'ninkinden genişledi: `Children`, `Value`, `Style`, `TopLayer`; `ParentLayout` bu adımda kaydedilmiyor: zincir için yukarı yön (çocuktan ataya) yetiyor, aşağı yönün (ebeveynden çocuğa) kaydı layout'un içine girmeyi ister ve DevTools'un bir paneli onu istediğinde gelir; kaynağın gelişi köke yazılıyor. Reddedilen: `inspect` özelliğini açmak; yayın derlemesinde DevTools'u imkânsız kılardı, ya da her derlemede ayırma getirirdi |
+| Halkaların testleri | `crates/erk/tests/records.rs` (9): gözlemci yokken kayıt yok, gözlemle boş halkalar; kare halkası son kareleri tutuyor, düşenleri sayıyor, boyamayan tur kaydetmiyor; log halkası host'un düzeyin altındaki satırını ve Erk'in uyarısını (reddedilen görüntü) tutuyor, host'un callback'i yalnızca kendi düzeyini görüyor; olaylar ve engellenmeleri; kaynaklar yüklenen, eksik ve bekleyen, sonra cevaplanan; nedenler metinden köke zincir; ata karede bir kez; sınıf, satır içi stil, öznitelik, çocuk, görüntü alanı; yeniden gözlem boş başlıyor, gözlemsiz karelerin izi kalmıyor, yeni belge gözlemleniyor. `records_alloc.rs`: dhat'in saydığı ayırmalarla aynı adımlar (metin değişikliği, tıklama, log satırı, kare) gözlemden önce ve sonra adım başına aynı sayıda, gözlemlerken daha çok ayırıyor (sayım kayıtları görebiliyor). `erk` `unsafe`'i yasakladığı için sayaçlı ayırıcı yerine dhat (M5.13'ün ölçümündeki dev-dependency) |
+| Halkaların mutasyonları | 21 mutasyonun 21'i yakalandı: durdurmanın kayıtları tutması; sayfanın gözlemsiz neden kaydetmesi; dolu halkanın büyümesi ya da en yeniyi düşürmesi; düşenlerin sayılmaması; log halkasının log düzeyine uyması; engellemenin, eksik cevabın, sürenin, karelerin, isteklerin, olayların kaydedilmemesi; nedenlerin hiç alınmaması; yeni belgenin gözlemlenmemesi; yukarı yürünmemesi; atanın iki kez açıklanması; sınıfın ve satır içi stilin öznitelik sayılması; stil, çocuk ve görüntü alanı nedenlerinin kaydedilmemesi |
+| Mutasyonlar | 13 mutasyonun 13'ü yakalandı: önem düzeyinin yok sayılması; mantıksal özelliğin fiziksele çevrilmemesi; bloğun içinde öncekinin kazanması; `style` özniteliğinin ayırt edilmemesi; en az özgül seçicinin alınması; özgüllüğün yanlış açılması; satırın 0'dan sayılması; `@media` ve `@supports` içlerinin aranmaması; önemli düzeylerin ayrıca listelenmesi; sayfaların yanlış `<style>`'a bağlanması; yazar sayfasının UA sayılması; sahiplerin yeniden okunmaması |

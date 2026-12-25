@@ -1,0 +1,408 @@
+//! What DevTools reads back (M7.1, M7 plan decision 3): rings of frame
+//! timings, the log, events, resource requests and why nodes became
+//! dirty, kept only while someone observes, the oldest dropped when full.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use erk::{
+    App, Capacities, Cause, CauseRecord, Config, EventKind, EventRecord, LogLevel, LogRecord,
+    ResourceKind, ResourceStatus,
+};
+
+const PAGE: &str = r#"<!DOCTYPE html><style>body { margin: 0 } p { margin: 0; height: 20px }</style>
+<body><div id="list"><p id="a" class="x">a</p><p id="b">b</p></div></body>"#;
+
+fn app(html: &str) -> App {
+    let mut app = App::headless(Config {
+        width: 200,
+        height: 120,
+        system_fonts: false,
+        ..Config::default()
+    })
+    .unwrap();
+    app.load_html(html);
+    app.tick(0);
+    app
+}
+
+fn node(app: &App, selector: &str) -> erk::Node {
+    app.query(None, selector).unwrap().unwrap()
+}
+
+fn capacities(each: usize) -> Capacities {
+    Capacities {
+        frames: each,
+        log: each,
+        events: each,
+        resources: each,
+        causes: each,
+    }
+}
+
+#[test]
+fn nothing_is_recorded_without_an_observer() {
+    let mut app = app(PAGE);
+    let a = node(&app, "#a");
+    assert!(app.records().is_none());
+    app.set_text(a, "x").unwrap();
+    app.log(LogLevel::Warning, "unseen");
+    app.click(5.0, 5.0);
+    app.tick(1);
+    app.observe(Capacities::default());
+    let records = app.records().unwrap();
+    assert!(records.frames.is_empty());
+    assert!(records.log.is_empty());
+    assert!(records.events.is_empty());
+    assert!(records.causes.is_empty());
+    assert_eq!(records.frames.capacity(), 600);
+    app.stop_observing();
+    assert!(app.records().is_none());
+}
+
+#[test]
+fn the_frames_ring_keeps_the_last_frames_timings() {
+    let mut app = app(PAGE);
+    let a = node(&app, "#a");
+    app.observe(capacities(3));
+    for at in 1..=5 {
+        app.set_text(a, &at.to_string()).unwrap();
+        app.tick(at);
+    }
+    let frames = &app.records().unwrap().frames;
+    assert_eq!(frames.len(), 3);
+    assert_eq!(frames.dropped(), 2);
+    let numbers: Vec<u64> = frames.iter().map(|timings| timings.frame).collect();
+    assert_eq!(numbers, [4, 5, 6], "the first frame was painted before");
+    assert_eq!(frames.iter().last().copied(), app.last_frame_timings());
+    // A tick that paints nothing records nothing.
+    app.tick(6);
+    assert_eq!(app.records().unwrap().frames.len(), 3);
+    assert_eq!(app.records().unwrap().frames.dropped(), 2);
+}
+
+#[test]
+fn the_log_ring_keeps_the_hosts_lines_and_erks_warnings() {
+    let mut app = app(r#"<!DOCTYPE html><body><img src="bad.png"></body>"#);
+    let logged: Rc<RefCell<Vec<String>>> = Rc::default();
+    let into = logged.clone();
+    app.set_log(move |_, message| into.borrow_mut().push(message.to_owned()));
+    app.set_resource_provider(|_, _, responder| responder.respond("image/png", b"no png".to_vec()));
+    app.observe(capacities(2));
+    app.log(LogLevel::Debug, "below the log level");
+    app.load_html(r#"<!DOCTYPE html><body><img src="bad.png"></body>"#);
+    app.tick(1);
+    app.tick(2);
+    let log: Vec<LogRecord> = app.records().unwrap().log.iter().cloned().collect();
+    assert_eq!(log.len(), 2, "{log:?}");
+    assert_eq!(
+        log[0],
+        LogRecord {
+            level: LogLevel::Debug,
+            message: "below the log level".to_owned()
+        }
+    );
+    assert_eq!(log[1].level, LogLevel::Warning);
+    assert!(log[1].message.contains("bad.png"), "{log:?}");
+    // The host's callback has its level: the debug line is not its.
+    assert_eq!(*logged.borrow(), [log[1].message.clone()]);
+    app.log(LogLevel::Error, "third");
+    let log = &app.records().unwrap().log;
+    assert_eq!(log.dropped(), 1);
+    assert_eq!(log.iter().last().unwrap().message, "third");
+}
+
+#[test]
+fn the_events_ring_keeps_what_was_sent_and_whether_it_was_prevented() {
+    let mut app = app(PAGE);
+    let (a, b) = (node(&app, "#a"), node(&app, "#b"));
+    app.on(b, EventKind::Click, |cx, _| cx.prevent_default())
+        .unwrap();
+    app.observe(Capacities::default());
+    app.click(5.0, 5.0);
+    app.click(5.0, 25.0);
+    let events: Vec<EventRecord> = app.records().unwrap().events.iter().copied().collect();
+    assert_eq!(
+        events,
+        [
+            EventRecord {
+                kind: EventKind::Click,
+                target: a,
+                prevented: false
+            },
+            EventRecord {
+                kind: EventKind::Click,
+                target: b,
+                prevented: true
+            },
+        ]
+    );
+}
+
+#[test]
+fn the_resources_ring_keeps_each_request_and_its_answer() {
+    let mut app = app(PAGE);
+    let held = Rc::new(RefCell::new(Vec::new()));
+    let keep = held.clone();
+    app.set_resource_provider(move |_, request, responder| match request.url.as_str() {
+        "missing.png" => responder.missing(),
+        "late.png" => keep.borrow_mut().push(responder),
+        _ => responder.respond("image/png", png()),
+    });
+    app.observe(Capacities::default());
+    app.load_html(
+        r#"<!DOCTYPE html><body><img src="one.png"><img src="missing.png"><img src="late.png"></body>"#,
+    );
+    app.tick(1);
+    app.tick(2);
+    let resources: Vec<_> = app
+        .records()
+        .unwrap()
+        .resources
+        .iter()
+        .map(|record| {
+            (
+                record.url.as_str(),
+                record.kind,
+                record.status,
+                record.duration_ns.is_some(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        resources,
+        [
+            (
+                "one.png",
+                ResourceKind::Image,
+                ResourceStatus::Loaded { size: png().len() },
+                true
+            ),
+            (
+                "missing.png",
+                ResourceKind::Image,
+                ResourceStatus::Missing,
+                true
+            ),
+            (
+                "late.png",
+                ResourceKind::Image,
+                ResourceStatus::Pending,
+                false
+            ),
+        ]
+    );
+    held.borrow_mut().pop().unwrap().missing();
+    app.tick(3);
+    let late = app.records().unwrap().resources.iter().last().unwrap();
+    assert_eq!(late.status, ResourceStatus::Missing);
+    assert!(late.duration_ns.is_some());
+}
+
+/// A 2 × 2 PNG.
+fn png() -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, 2, 2);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer
+            .write_image_data(&[255, 0, 0, 255].repeat(4))
+            .unwrap();
+    }
+    out
+}
+
+/// The records of the last frame's causes.
+fn causes(app: &App) -> Vec<CauseRecord> {
+    app.records().unwrap().causes.iter().copied().collect()
+}
+
+#[test]
+fn the_causes_ring_reads_back_from_a_node_to_its_change() {
+    let mut app = app(PAGE);
+    let (a, list) = (node(&app, "#a"), node(&app, "#list"));
+    let (body, html, root) = (node(&app, "body"), node(&app, "html"), app.root());
+    let text = app.child_at(a, 0).unwrap().unwrap();
+    app.observe(Capacities::default());
+    app.set_text(text, "changed").unwrap();
+    app.tick(1);
+    // p2-incremental §3.3's chain: each ancestor's layout because of its
+    // child's, down to the text that changed.
+    assert_eq!(
+        causes(&app),
+        [
+            CauseRecord {
+                node: text,
+                cause: Cause::Text
+            },
+            CauseRecord {
+                node: a,
+                cause: Cause::ChildLayout(text)
+            },
+            CauseRecord {
+                node: list,
+                cause: Cause::ChildLayout(a)
+            },
+            CauseRecord {
+                node: body,
+                cause: Cause::ChildLayout(list)
+            },
+            CauseRecord {
+                node: html,
+                cause: Cause::ChildLayout(body)
+            },
+            CauseRecord {
+                node: root,
+                cause: Cause::ChildLayout(html)
+            },
+        ]
+    );
+}
+
+#[test]
+fn an_ancestor_is_explained_once_a_frame() {
+    // Two texts changed under one list: the first explains the list and
+    // what is above it, the second only its own paragraph.
+    let mut app = app(PAGE);
+    let (a, b, list) = (node(&app, "#a"), node(&app, "#b"), node(&app, "#list"));
+    let (text_a, text_b) = (
+        app.child_at(a, 0).unwrap().unwrap(),
+        app.child_at(b, 0).unwrap().unwrap(),
+    );
+    app.observe(Capacities::default());
+    app.set_text(text_a, "1").unwrap();
+    app.set_text(text_b, "2").unwrap();
+    app.tick(1);
+    let found = causes(&app);
+    let of = |node| found.iter().filter(|record| record.node == node).count();
+    assert_eq!(
+        (of(a), of(b), of(list), of(app.root())),
+        (1, 1, 1, 1),
+        "{found:?}"
+    );
+    assert!(found.contains(&CauseRecord {
+        node: b,
+        cause: Cause::ChildLayout(text_b)
+    }));
+}
+
+#[test]
+fn each_change_has_its_cause() {
+    let mut app = app(
+        r#"<!DOCTYPE html><style>.y { color: red } .z { width: 50px }</style>
+<body><div id="list"><p id="a" class="x">a</p><p id="b">b</p></div></body>"#,
+    );
+    let (a, b, list) = (node(&app, "#a"), node(&app, "#b"), node(&app, "#list"));
+    app.observe(Capacities::default());
+    let seen = |app: &mut App, change: &dyn Fn(&mut App)| {
+        let before = app.records().unwrap().causes.len();
+        change(app);
+        app.tick(1);
+        app.records()
+            .unwrap()
+            .causes
+            .iter()
+            .skip(before)
+            .copied()
+            .collect::<Vec<_>>()
+    };
+
+    // A class that only paints: its style changed, no layout above it.
+    let painted = seen(&mut app, &|app| app.set_attr(a, "class", "y").unwrap());
+    assert_eq!(
+        painted[..2],
+        [
+            CauseRecord {
+                node: a,
+                cause: Cause::Class
+            },
+            CauseRecord {
+                node: a,
+                cause: Cause::Style
+            },
+        ]
+    );
+    // An attribute builds its element again, and so its ancestors' layout.
+    assert!(
+        painted.contains(&CauseRecord {
+            node: list,
+            cause: Cause::ChildLayout(a)
+        }),
+        "{painted:?}"
+    );
+
+    let inline = seen(&mut app, &|app| {
+        app.set_attr(b, "style", "width: 10px").unwrap()
+    });
+    assert_eq!(
+        inline[0],
+        CauseRecord {
+            node: b,
+            cause: Cause::InlineStyle
+        }
+    );
+    assert!(inline.contains(&CauseRecord {
+        node: b,
+        cause: Cause::Style
+    }));
+
+    let other = seen(&mut app, &|app| app.set_attr(b, "data-x", "1").unwrap());
+    assert_eq!(
+        other[0],
+        CauseRecord {
+            node: b,
+            cause: Cause::Attribute
+        }
+    );
+
+    let removed = seen(&mut app, &|app| app.remove(b).unwrap());
+    assert_eq!(
+        removed[0],
+        CauseRecord {
+            node: list,
+            cause: Cause::Children
+        }
+    );
+
+    let resized = seen(&mut app, &|app| app.resize(300, 120).unwrap());
+    assert_eq!(
+        resized[0],
+        CauseRecord {
+            node: app.root(),
+            cause: Cause::Viewport
+        }
+    );
+}
+
+#[test]
+fn observing_again_starts_empty_and_a_new_document_is_observed() {
+    let mut app = app(PAGE);
+    let a = node(&app, "#a");
+    app.observe(Capacities::default());
+    app.set_text(a, "x").unwrap();
+    app.tick(1);
+    assert!(!causes(&app).is_empty());
+    app.observe(Capacities::default());
+    assert!(causes(&app).is_empty());
+    app.tick(2);
+    assert!(causes(&app).is_empty(), "a frame with nothing to do");
+    // Frames made while no one observed leave nothing behind.
+    app.stop_observing();
+    app.set_text(a, "y").unwrap();
+    app.tick(3);
+    app.observe(Capacities::default());
+    app.tick(4);
+    assert!(causes(&app).is_empty(), "{:?}", causes(&app));
+
+    app.load_html(PAGE);
+    app.tick(5);
+    let a = node(&app, "#a");
+    app.set_attr(a, "class", "q").unwrap();
+    app.tick(6);
+    assert!(causes(&app).contains(&CauseRecord {
+        node: a,
+        cause: Cause::Class
+    }));
+}

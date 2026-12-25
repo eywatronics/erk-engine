@@ -1,0 +1,62 @@
+# Google Chrome 159.0.8154.113, page 543c0fe8c1d434d4
+0 body 0 *
+1 div 0 *
+1 div 0 #main
+2 p 0 *
+2 p 0 p
+2 p 0 .a
+2 p 0 div > p
+2 p 0 div p
+2 p 0 p:first-child
+2 p 0 .a
+2 p 0 b, i, #main .a
+3 h2 0 *
+4 p 0 *
+4 p 0 p
+4 p 0 div > p
+4 p 0 div p
+4 p 0 h2 + p
+4 p 0 h2 ~ p
+4 p 1 .b
+5 span 0 *
+5 span 0 :where(.a, .b) span
+6 p 0 *
+6 p 0 p
+6 p 0 .a
+6 p 0 div > p
+6 p 0 div p
+6 p 0 h2 ~ p
+6 p 0 [data-x]
+6 p 0 .a
+6 p 0 b, i, #main .a
+6 p 1 .b
+6 p 1 p.a.b
+7 b 0 *
+7 b 0 b, i, #main .a
+8 i 0 *
+8 i 0 b, i, #main .a
+9 ul 0 *
+10 li 0 *
+10 li 0 li:nth-child(2n+1)
+10 li 0 li:not(.skip)
+10 li 0 :is(ul, ol) > li
+11 li 0 *
+11 li 0 :is(ul, ol) > li
+12 li 0 *
+12 li 0 li:nth-child(2n+1)
+12 li 0 li:not(.skip)
+12 li 0 :is(ul, ol) > li
+12 li 1 li:last-child
+13 ol 0 *
+14 li 0 *
+14 li 0 li:nth-child(2n+1)
+14 li 0 li:not(.skip)
+14 li 0 :is(ul, ol) > li
+14 li 1 li:last-child
+15 div 0 *
+15 div 0 .grid
+16 input 0 *
+16 input 0 input[type="text"]
+16 input 0 body > div:last-child input
+17 a 0 *
+17 a 0 a[href^="https"]

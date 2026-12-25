@@ -10,6 +10,8 @@ rust-version.workspace = true
 
 [dependencies]
 app_units = "0.7.5"
+# Stylo's own version: selectors serialize through its ToCss (M7.1).
+cssparser = "=0.37.0"
 erk-dom = { path = "../erk-dom" }
 erk-invalidation = { path = "../erk-invalidation" }
 euclid = "0.22"

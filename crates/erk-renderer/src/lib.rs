@@ -11,6 +11,7 @@
 mod case;
 mod color;
 mod damage;
+mod dirt;
 mod display;
 mod engine;
 mod fonts;
@@ -35,9 +36,10 @@ pub use gpu::Window;
 pub use list::Prepared;
 pub use messages::{
     AccessNode, AccessRole, BoxModel, CaretRect, ClipboardRequest, Cursor, ElementBox, Event,
-    EventKind, FontCatalog, Frame, FrameStats, GenericFamilies, Key, KeyInput, KeyState, Modifiers,
+    EventKind, FontCatalog, ForcedState, Frame, FrameStats, GenericFamilies, InvalidationCause,
+    InvalidationRecord, Key, KeyInput, KeyState, MatchedDeclaration, MatchedRule, Modifiers,
     NodeKind, Painted, PointerButton, PointerInput, PointerKind, Raster, ResourceKind,
-    ResourceRequest, ResourceResponse, ScriptFallback, Stage, Status, TextBox,
+    ResourceRequest, ResourceResponse, RuleOrigin, ScriptFallback, Stage, Status, TextBox,
 };
 pub use raster::RasterThread;
 

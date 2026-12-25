@@ -406,16 +406,58 @@ okunur sorgularıyla bakar; aynı API'yi host da kullanabilir.
   kalanlar Erk'in yok saydığı değerler olurdu. C-ABI'deki karşılıkları
   (`erk_node_child_count`, `erk_node_kind`, `erk_node_tag`,
   `erk_node_attributes`) M3.5'te, taslağa ekleme olarak gelir.
+- **Eşleşen kurallar** (M7.1): bir elemanın son karedeki stilini veren
+  kurallar, kaskadın en güçlüsünden en zayıfına: her birinin kaynağı (UA,
+  bir `<style>` elemanı, `style` özniteliği, sunum ipucu, animasyon),
+  kaynak konumu (satır 1'den, sütun 1'den UTF-16 birimiyle), seçicisi ve
+  eşleşen seçicilerinin en yüksek özgüllüğü, bildirimleri (ad, değer,
+  `!important`) ve her bildirimin daha güçlü bir bildirimce geçersiz
+  kılınıp kılınmadığı. Mantıksal bir özellik eşlendiği fiziksel kenar
+  sayılır: sayfanın `margin-top`'u UA'nın `margin-block-start`'ını
+  geçersiz kılar. `!important` bildirimler kendi kuralının içinde
+  durur, ayrı bir giriş olmaz. Kutu ve hesaplanmış stil gibi son karenindir:
+  ilk kareden önce, metinde ve gösterilmeyen elemanda `ERK_ERR_NOT_FOUND`,
+  eski id'de `ERK_ERR_STALE_NODE`. Bağlı stil sayfaları
+  (`<link rel=stylesheet>`) bugün yüklenmiyor; kaynak türü onlara yer
+  bırakıyor (M7 planı, M7.5'ten önce).
+- **Zorlanmış durumlar** (M7.1): bir elemana `:hover`, `:active`,
+  `:focus`, `:focus-within` ya da `:focus-visible` kullanıcı koymuş gibi
+  zorlanır ve bırakılır; birden çok eleman ve durum birlikte. Belge
+  değişmez; durum, kullanıcınınkiyle aynı artımlı yoldan gider: yalnızca
+  seçicileri o durumu soran elemanlar yeniden stillenir. Zorlanmış durum
+  elemanında kalır (Chrome'un DevTools'u gibi): zorlanmış `:hover` ataları
+  `:hover` yapmaz, zorlanmış `:focus` onlara `:focus-within` vermez.
+  Kullanıcının durumuyla toplanır. Eleman olmayan düğümde
+  `ERK_ERR_INVALID_ARGUMENT`, eski id'de `ERK_ERR_STALE_NODE`; yeni bir
+  belge hiçbir şey zorlanmamış başlar.
 - **Seçme ve vurgu** (M2): `erk_inspect_at(app, x, y, &node)` hit-test'in
   sonucunu döndürür; `erk_highlight(app, node)` seçili düğümün kutularını bir
   kaplamayla çizer. Kaplama display list'e eklenir, belgeye değil: DOM'da ve
   hesaplanmış stillerde iz bırakmaz.
+  **Seçme kipi** (M7.1): açıkken işaretçi sayfaya gitmez; hareket altındaki
+  düğümü vurgular, sayfadan çıkmak vurguyu kaldırır, birincil düğmeyle
+  basmak altındaki düğümü seçer. Seçim kipi kapatır (Chrome'un denetleme
+  kipi gibi), düğüm vurgulu kalır ve host'un verdiği callback düğümle
+  çağrılır. Seçen basış da bırakılışı da sayfaya gitmez; öteki düğmeler bir
+  şey yapmaz, klavye ve tekerlek sayfaya gider. Host kipi seçimsiz
+  kapatabilir (vurgu kalkar); yeni bir belge kipi kapatır.
 - **Aşama süreleri** (M3): kare başına stil, layout, display list ve raster
   süreleri. Çekirdek saat okumadığı için (§1.3) süreleri aşamaları sırayla
   çağıran `erk` crate'i ölçer; çekirdeğe saat girmez.
 - **Log** (M3): `ErkLogFn` Erk'in kendi uyarılarını da taşır (engellenen ya
   da yüklenemeyen kaynak); DevTools'un Console paneli bunları ve host'un
   loglarını gösterir.
+- **Kayıtlar** (M7.1): DevTools'un panellerinin geri okuduğu sabit boyutlu
+  halkalar: boyanan karelerin aşama süreleri (varsayılan 600), log
+  (host'un kendi satırları ve Erk'in uyarıları, host'un log düzeyinden
+  bağımsız), host'un aboneliklerine giden olaylar (tür, hedef, varsayılanın
+  engellenip engellenmediği), kaynak istekleri (URL, tür, durum, boyut,
+  istekten cevaba süre) ve kirlenme nedenleri (p2-incremental §3.3:
+  değişikliğin kendisi, stili değişen eleman ve layout'u çocuğununki
+  yüzünden yeniden yapılan her ata, karede bir kez). Halka dolunca en
+  eskisi düşer ve düşenler sayılır. Yalnızca biri gözlemlerken tutulur;
+  gözlemci yokken hiçbir şey kaydedilmez ve kayıt için hiçbir şey
+  ayrılmaz. Kaydın saati `erk`'in; çekirdeğe saat girmez.
 - **Canlı düzenleme** (M5): stil değişikliği sıradan bir değişikliktir
   (`erk_node_set_attr(node, "style", ...)`, tek bir özellik için
   `erk_node_set_style_property` ya da bir `<style>` elemanının metni),
