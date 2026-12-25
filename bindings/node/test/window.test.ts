@@ -9,8 +9,6 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -36,20 +34,3 @@ for (const name of NAMES) {
     assert.ok(done.stdout.includes(`${name} ok`), output);
   });
 }
-
-// TEMPORARY: the turn census, five processes, its numbers in the failure.
-test("window: turn census", { skip: !enabled, timeout: 600_000 }, () => {
-  const lines: string[] = [];
-  for (let i = 0; i < 5; i++) {
-    const done = spawnSync(process.execPath, [join(here, "window_cases.ts"), "turn_census"], {
-      encoding: "utf8",
-      timeout: 120_000,
-    });
-    lines.push(`${done.status} ${done.stdout.split("\n").filter((l) => l.startsWith("CENSUS")).join("")}${done.status === 0 ? "" : done.stderr}`);
-  }
-  let others = "";
-  try {
-    others = readFileSync(join(process.env.RUNNER_TEMP ?? tmpdir(), "erk-census.txt"), "utf8");
-  } catch {}
-  assert.fail(`${lines.join("\n")}\n--- python and go:\n${others}`);
-});

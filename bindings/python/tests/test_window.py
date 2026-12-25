@@ -42,27 +42,3 @@ def test_window(case):
     )
     assert done.returncode == 0, done.stdout + done.stderr
     assert f"{case} ok" in done.stdout
-
-
-def test_turn_census():
-    """TEMPORARY: the turn census, five processes, its numbers in the failure."""
-    env = dict(os.environ)
-    env["PYTHONPATH"] = os.pathsep.join(
-        [str(Path(erk.__file__).resolve().parent.parent), env.get("PYTHONPATH", "")]
-    )
-    lines = []
-    for _ in range(5):
-        done = subprocess.run(
-            [sys.executable, str(HERE / "window_cases.py"), "turn_census"],
-            capture_output=True,
-            text=True,
-            timeout=120,
-            env=env,
-        )
-        census = "".join(line for line in done.stdout.splitlines() if line.startswith("CENSUS"))
-        lines.append(f"{done.returncode} {census}{'' if done.returncode == 0 else done.stderr}")
-    import tempfile
-
-    folder = os.environ.get("RUNNER_TEMP", tempfile.gettempdir())
-    with open(os.path.join(folder, "erk-census.txt"), "a", encoding="utf8") as file:
-        file.write("\n".join(lines) + "\n")
