@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html><head>
+<style>
+* { box-sizing: border-box }
+p { color: red }
+.a { color: green }
+#main { margin: 0 }
+div > p { padding: 1px }
+div p { padding: 2px }
+h2 + p { margin-top: 3px }
+h2 ~ p { margin-bottom: 4px }
+p:first-child { font-weight: bold }
+li:nth-child(2n+1) { color: blue }
+li:not(.skip) { padding: 5px }
+:is(ul, ol) > li { margin-left: 0 }
+:where(.a, .b) span { color: gray }
+input[type="text"] { border: 1px solid }
+a[href^="https"] { color: navy }
+[data-x] { padding-left: 8px }
+section .missing { color: black }
+@media (min-width: 100px) { .a { padding: 6px } }
+@media (min-width: 5000px) { .a { padding: 7px } }
+@supports (display: flex) { .grid { display: flex } }
+@supports (display: no-such-display) { .grid { display: block } }
+b, i, #main .a { font-style: italic }
+body > div:last-child input { margin: 2px }
+</style>
+<style>
+.b { color: purple }
+p.a.b { color: teal }
+li:last-child { margin: 1px }
+:not(p) > span { font-weight: normal }
+</style>
+</head>
+<body>
+<div id="main">
+<p class="a">bir</p>
+<h2>başlık</h2>
+<p class="b">iki <span>üç</span></p>
+<p class="a b" data-x="1">dört <b>kalın</b> <i>eğik</i></p>
+</div>
+<ul><li>1</li><li class="skip">2</li><li>3</li></ul>
+<ol><li>a</li></ol>
+<div class="grid"><input type="text" value="x"><a href="https://example.com">bağ</a></div>
+</body></html>

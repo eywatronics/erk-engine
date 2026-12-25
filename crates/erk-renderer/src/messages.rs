@@ -431,6 +431,48 @@ pub struct BoxModel {
     pub padding: [f32; 4],
 }
 
+/// A rule of an element's cascade in the last frame (M7.1): where it came
+/// from, its selector and the specificity it matches with, and its
+/// declarations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatchedRule {
+    pub origin: RuleOrigin,
+    /// The selector list; none for the style attribute or an animation.
+    pub selector: Option<String>,
+    /// Ids, classes and types of the most specific selector that matches.
+    pub specificity: Option<[u32; 3]>,
+    pub declarations: Vec<MatchedDeclaration>,
+}
+
+/// Where a matched rule came from. Lines count from 1; columns from 1, in
+/// UTF-16 code units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuleOrigin {
+    UserAgent {
+        line: u32,
+        column: u32,
+    },
+    /// The sheet of `<style>` element `element`.
+    Style {
+        element: u64,
+        line: u32,
+        column: u32,
+    },
+    StyleAttribute,
+    Presentational,
+    Animation,
+}
+
+/// A declaration of a matched rule: a longhand (or custom property), its
+/// value, and whether a stronger declaration sets the same property.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatchedDeclaration {
+    pub name: String,
+    pub value: String,
+    pub important: bool,
+    pub overridden: bool,
+}
+
 /// What a node is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NodeKind {

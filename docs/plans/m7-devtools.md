@@ -253,10 +253,10 @@ Yeni bir dış bağımlılık beklenmiyor; gelirse karar olarak buraya yazılır
 
 ### M7.1: Denetim yüzeyi
 
-- [ ] Eşleşen kurallar: `erk-style` kural ağacını kaynak konumuyla veriyor;
+- [x] Eşleşen kurallar: `erk-style` kural ağacını kaynak konumuyla veriyor;
   `erk`'te `Context::matched_rules(node)`. Test: bir sayfada UA,
-  `<style>`, bağlı sayfa ve `style` özniteliğinden gelen kurallar doğru
-  sırada, geçersiz kılınanlar işaretli. Yazar kurallarında kâhin Chrome:
+  `<style>` ve `style` özniteliğinden gelen kurallar doğru sırada,
+  geçersiz kılınanlar işaretli (bağlı sayfa: yürütme notlarında, M7.1). Yazar kurallarında kâhin Chrome:
   referans testinin yöntemiyle (`--dump-dom` ve sayfaya eklenen betik)
   `document.styleSheets`'in kuralları `element.matches` ile süzülüyor. UA
   kuralları bu kâhinin dışında kalıyor.
@@ -314,6 +314,14 @@ Yeni bir dış bağımlılık beklenmiyor; gelirse karar olarak buraya yazılır
   boyutları. Ağ paneli değildir.
 - [ ] Accessibility: seçili düğümün rolü, adı, değeri ve durumu,
   erişilebilirlik ağacında yeri (M5.11).
+
+### M7.5 öncesi: Bağlı stil sayfaları
+
+- [ ] `<link rel=stylesheet href>` host'un kaynak callback'inden yükleniyor
+  (p1-contract §6), sayfalar belge sırasında kaskada giriyor; eşleşen
+  kurallarda kaynağı bağlı sayfa (`href`, satır, sütun). Test: `<style>`
+  ile sırası karışık bağlı sayfalar Chrome'la aynı sırada; yüklenemeyen
+  sayfa log'a gidiyor, sayfanın geri kalanı çiziliyor.
 
 ### M7.5: Hot reload
 
@@ -404,4 +412,18 @@ notlarına yazılır (M5'in yöntemi).
 | Döngü ölçümü (M6.4) | `bindings/node/bench/run.mjs` (20 sn boşta, 60 gerçek tıklama), M6.6'nın sahnelenmiş Node bağlaması iki `erk_ffi.dll`'le, sırayla ikişer kez. Boştaki CPU: main %7,49 ve %1,01, M7.0 %0,70 ve %1,24 (main'in ilk %7,49'u açılışın işi; M6.4'ün notunda da boştaki CPU medyanla okunuyor). Tıklamadan callback'e, tam 60 tıklamalı koşular: main p50 8,48 p95 14,71 ms, M7.0 p50 7,90 p95 15,25 ms. Öteki iki koşuyu betik "imleç pencerenin üstünde değil" diye kesti (ekranda fare oynadı): M7.0'ın 22 tıklaması p50 4,25 p95 13,59 (biri kaçtı, kesildiği anda), main'inki ölçülmedi. `setTimeout(10)`'un gecikmesi dört koşuda da p50 5,8–5,9 ms. Ölçütler (boşta %1'in altı medyanda, p95 ≤ 16,7 ms) iki tarafta da aynı yerde |
 | Boyut | `erk_ffi.dll` main 25 283 584, M7.0 25 321 472 bayt (+37 888, %0,15); bütçe 27 805 747 |
 | Sınanmayan yol | Ekran okuyucunun bağlı penceredeki eylemi (`AccessSync::act`) sahibin bağlamını taşıyor ama bir testte sürülmüyor. `act`'in kendisi birim testinde; M5.11'de de pencere tarafı (bağdaştırıcı, olaylar) gerçek bir ekran okuyucuyla elle denendi, CI platformun erişilebilirlik API'sini sürmüyor |
+| Windows'ta takılmanın kökü | #178'de bulundu: Windows'ta winit `about_to_wait`'ten sonra çıkış bayrağına bakmadan bekliyor; Erk orada `exit()`'ten hemen sonra `ControlFlow::Wait` kuruyordu, döngü bir ileti daha bekledi. Takılan Go senaryoları ve bu testin 60 saniyelik kesilmesi aynı yoldan |
 | Sonraki adımlara | Karar 7'nin F12'si döngünün içinde, sayfadan önce bir uygulama bağlamak istiyor. Döngü sahibin `&mut App`'ini tuttuğu için bu bir döngü kancasıyla (M7.4/M7.6) yapılabilir; bugünkü yapı engel değil |
+
+### M7.1
+
+| Konu | Not |
+|---|---|
+| İnceleme raporları | Başlarken `docs/reviews/`'ta izlenmeyen rapor yoktu |
+| Bağlı stil sayfaları | Plan eşleşen kuralların testinde bağlı sayfa istiyordu, ama Erk `<link rel=stylesheet>`'i hiç yüklemiyor: yükleme host'un kaynak callback'inden, belge sırasında kaskada giriş ve yüklenemeyen sayfanın davranışı başlı başına bir iş. M7.5'ten önce kendi adımı oldu (yukarıda); hot reload zaten bir stil sayfası kaynağının değişmesini istiyor. M7.1'de kaynak türü (`RuleOrigin`) onlara yer bırakıyor |
+| Kural ağacından kurala | Stylo 0.20'de kural ağacının düğümü yalnızca bildirim bloğunu ve kaskat düzeyini tutuyor, kuralın kendisini değil. Blok, sayfaların stil kuralları arasında işaretçi kimliğiyle yeniden bulunuyor (iç içe kurallar ebeveynin seçicileriyle, `@media`, `@supports`, `@container`, `@layer`, `@scope`, `@starting-style` içleri dahil); `style` özniteliğinin bloğu elemanın kendi bloğu. Bulunamayan blok düzeyine göre sunum ipucu ya da animasyon sayılıyor. Reddedilen: her kareyle kuralları da kaydetmek (her eleman için, kimse sormazken) |
+| Geçersiz kılınma | Bildirim, daha güçlü bir düzeyde aynı fiziksel özelliği koyan bir bildirim varsa geçersiz; mantıksal özellikler elemanın yazma kipiyle fiziksele çevriliyor. İlk mutasyon turu bir bloğun içindeki sırayı korumayan değişikliği kaçırdı: mantıksal ve fiziksel bildirimi aynı kenara koyan bir kural için ayrı test eklendi |
+| Çerçeve iş parçacığı | Yeniden stilleyici Stylo'nun stylist'i `Send` olmadığı için kare iş parçacığında yaşıyor. Sorgu sayfayı oraya bir kare gibi gönderiyor (`Task::Rules`), bu yüzden `Context::matched_rules` `&mut self` alıyor. Reddedilen: sayfayı o iş parçacığına referansla ödünç vermek (`unsafe` ister) |
+| `cssparser` | Seçiciler cssparser'ın `ToCss`'iyle metne dönüyor; Stylo bunu yeniden dışa açmıyor. `erk-style` cssparser'a doğrudan, Stylo'nun kullandığı sürüme sabit (`=0.37.0`) bağlandı: kilitte yeni crate yok, iki kilide de yalnızca bir satır girdi |
+| Chrome kâhini | `crates/erk/tests/rules/selectors.html` (27 kural, 18 eleman: birleştiriciler, yapısal sözde sınıflar, `:is`/`:where`/`:not`, öznitelik seçicileri, iki `@media`, iki `@supports`, seçici listesi). Yakalama (`capture_chrome_rules`, `--ignored`) sayfanın kopyasının `<head>`'ine bir betik koyuyor: gövdenin sonuna konan betik `:last-child`'ı bozuyordu. Çıktı `selectors.chrome.txt`, başlığında Chrome sürümü (159.0.8154.113) ve sayfanın özeti; değişen sayfa yeniden yakalanmadan testi kırıyor. İlk karşılaştırmada tek fark `@supports (display: grid)` idi: Erk'in Stylo'sunda grid tercihi kapalı (`layout.grid.enabled`, grid "Later"); sayfa `display: flex` sorusuna çevrildi |
+| Mutasyonlar | 13 mutasyonun 13'ü yakalandı: önem düzeyinin yok sayılması; mantıksal özelliğin fiziksele çevrilmemesi; bloğun içinde öncekinin kazanması; `style` özniteliğinin ayırt edilmemesi; en az özgül seçicinin alınması; özgüllüğün yanlış açılması; satırın 0'dan sayılması; `@media` ve `@supports` içlerinin aranmaması; önemli düzeylerin ayrıca listelenmesi; sayfaların yanlış `<style>`'a bağlanması; yazar sayfasının UA sayılması; sahiplerin yeniden okunmaması |

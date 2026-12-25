@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::mpsc::Receiver;
 
-use erk_renderer::{AccessRole, BoxModel, Engine, FrameStats, NodeKind};
+use erk_renderer::{AccessRole, BoxModel, Engine, FrameStats, MatchedDeclaration, NodeKind};
 
 use crate::Status;
 use crate::events::{self, Event, EventKind, Listener, Listeners, Phase, Subscription};
@@ -62,6 +62,43 @@ impl std::fmt::Display for BatchError {
 }
 
 impl std::error::Error for BatchError {}
+
+/// A rule of an element's cascade in the last frame, as DevTools' Styles
+/// panel shows it (M7.1, p1-contract §8.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatchedRule {
+    pub origin: RuleOrigin,
+    /// The rule's selector list as Erk serializes it; `None` for the
+    /// style attribute and an animation, which have none.
+    pub selector: Option<String>,
+    /// The specificity (ids, classes, types) of the most specific selector
+    /// of the list that matches the element; `None` without a selector, or
+    /// when none matches the document as it is now.
+    pub specificity: Option<[u32; 3]>,
+    /// Its declarations in the order they are written, a shorthand as the
+    /// longhands it sets.
+    pub declarations: Vec<MatchedDeclaration>,
+}
+
+/// Where a matched rule came from. Lines count from 1, columns from 1 in
+/// UTF-16 code units, both in the sheet's own text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuleOrigin {
+    /// Erk's user agent sheet.
+    UserAgent { line: u32, column: u32 },
+    /// The sheet of `<style>` element `element`.
+    Style {
+        element: Node,
+        line: u32,
+        column: u32,
+    },
+    /// The element's `style` attribute.
+    StyleAttribute,
+    /// What the element's attributes say about its presentation.
+    Presentational,
+    /// A running transition.
+    Animation,
+}
 
 /// A node of the accessibility tree (M5.11, p1-contract §6.1): what a
 /// screen reader is told about an element or a run of text, from its
@@ -509,6 +546,46 @@ impl Context {
         self.engine
             .computed_style(self.inward(node))?
             .ok_or(Status::NotFound)
+    }
+
+    /// The rules of `node`'s cascade in the last frame, the one that wins
+    /// first (M7.1): the style attribute, then the page's rules by
+    /// specificity and order, then the user agent's, each with where it
+    /// came from, its selector and which of its declarations lost to a
+    /// stronger one. `NotFound` for a node without a style, as
+    /// [`Context::computed_style`].
+    ///
+    /// It takes the context mutably: the cascade is kept where frames are
+    /// prepared, and the document goes there to read it.
+    pub fn matched_rules(&mut self, node: Node) -> Result<Vec<MatchedRule>, Status> {
+        use erk_renderer::RuleOrigin as From;
+        let rules = self
+            .engine
+            .matched_rules(self.inward(node))?
+            .ok_or(Status::NotFound)?;
+        Ok(rules
+            .into_iter()
+            .map(|rule| MatchedRule {
+                origin: match rule.origin {
+                    From::UserAgent { line, column } => RuleOrigin::UserAgent { line, column },
+                    From::Style {
+                        element,
+                        line,
+                        column,
+                    } => RuleOrigin::Style {
+                        element: self.outward(element).expect("a sheet's element has an id"),
+                        line,
+                        column,
+                    },
+                    From::StyleAttribute => RuleOrigin::StyleAttribute,
+                    From::Presentational => RuleOrigin::Presentational,
+                    From::Animation => RuleOrigin::Animation,
+                },
+                selector: rule.selector,
+                specificity: rule.specificity,
+                declarations: rule.declarations,
+            })
+            .collect())
     }
 
     /// The topmost node at `x`, `y` (CSS pixels) in the last frame, as a

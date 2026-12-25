@@ -32,8 +32,8 @@ use crate::display::{Content, Cull, DisplayItem, DisplayList, Extents, Frame as 
 use crate::layout;
 use crate::messages::{
     BoxModel, CaretRect, ClipboardRequest, Cursor, Event, EventKind, Frame, FrameStats, Key,
-    KeyInput, KeyState, Modifiers, NodeKind, PointerButton, PointerInput, PointerKind,
-    ResourceRequest, Stage, Status,
+    KeyInput, KeyState, MatchedDeclaration, MatchedRule, Modifiers, NodeKind, PointerButton,
+    PointerInput, PointerKind, ResourceRequest, RuleOrigin, Stage, Status,
 };
 use crate::paint;
 use crate::resources::Resources;
@@ -2501,6 +2501,22 @@ impl Page {
         }))
     }
 
+    /// The rules of `node`'s cascade in the last frame, the strongest
+    /// first; `None` for a node the frame did not style. The restyler that
+    /// made the frame keeps what they are read from.
+    pub(crate) fn matched_rules(&self, node: u64) -> Result<Option<Vec<MatchedRule>>, Status> {
+        let id = self.node(node)?;
+        Ok(RESTYLERS.with_borrow(|kept| {
+            let entry = kept
+                .iter()
+                .find(|entry| std::ptr::eq(entry.page.as_ptr(), Arc::as_ptr(&self.style_key)))?;
+            let rules = entry
+                .restyler
+                .matched_rules(&self.doc, id, &entry.interaction)?;
+            Some(rules.into_iter().map(matched_rule).collect())
+        }))
+    }
+
     /// Whether `node` is a node of the document.
     pub(crate) fn contains(&self, node: u64) -> bool {
         self.node(node).is_ok()
@@ -2820,6 +2836,40 @@ fn status(error: erk_dom::MutationError) -> Status {
 /// The box of `id`, where the last frame placed it: in CSS pixels
 /// relative to the viewport, scrolled as painted. Made when asked: making
 /// every element's each frame took milliseconds on a large page.
+/// A matched rule as plain data, its sheet's element as the host's id.
+fn matched_rule(rule: erk_style::MatchedRule) -> MatchedRule {
+    use erk_style::RuleOrigin as From;
+    MatchedRule {
+        origin: match rule.origin {
+            From::UserAgent { line, column } => RuleOrigin::UserAgent { line, column },
+            From::Style {
+                element,
+                line,
+                column,
+            } => RuleOrigin::Style {
+                element: element.to_bits(),
+                line,
+                column,
+            },
+            From::StyleAttribute => RuleOrigin::StyleAttribute,
+            From::Presentational => RuleOrigin::Presentational,
+            From::Animation => RuleOrigin::Animation,
+        },
+        selector: rule.selector,
+        specificity: rule.specificity,
+        declarations: rule
+            .declarations
+            .into_iter()
+            .map(|d| MatchedDeclaration {
+                name: d.name,
+                value: d.value,
+                important: d.important,
+                overridden: d.overridden,
+            })
+            .collect(),
+    }
+}
+
 fn box_model(layouts: &layout::Layouts, scrolling: &Scrolling, id: NodeId) -> Option<BoxModel> {
     let sides = |rect: &taffy::Rect<f32>| [rect.top, rect.right, rect.bottom, rect.left];
     // Only elements are laid out under their own id: a text node's

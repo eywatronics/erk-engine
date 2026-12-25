@@ -406,6 +406,20 @@ okunur sorgularıyla bakar; aynı API'yi host da kullanabilir.
   kalanlar Erk'in yok saydığı değerler olurdu. C-ABI'deki karşılıkları
   (`erk_node_child_count`, `erk_node_kind`, `erk_node_tag`,
   `erk_node_attributes`) M3.5'te, taslağa ekleme olarak gelir.
+- **Eşleşen kurallar** (M7.1): bir elemanın son karedeki stilini veren
+  kurallar, kaskadın en güçlüsünden en zayıfına: her birinin kaynağı (UA,
+  bir `<style>` elemanı, `style` özniteliği, sunum ipucu, animasyon),
+  kaynak konumu (satır 1'den, sütun 1'den UTF-16 birimiyle), seçicisi ve
+  eşleşen seçicilerinin en yüksek özgüllüğü, bildirimleri (ad, değer,
+  `!important`) ve her bildirimin daha güçlü bir bildirimce geçersiz
+  kılınıp kılınmadığı. Mantıksal bir özellik eşlendiği fiziksel kenar
+  sayılır: sayfanın `margin-top`'u UA'nın `margin-block-start`'ını
+  geçersiz kılar. `!important` bildirimler kendi kuralının içinde
+  durur, ayrı bir giriş olmaz. Kutu ve hesaplanmış stil gibi son karenindir:
+  ilk kareden önce, metinde ve gösterilmeyen elemanda `ERK_ERR_NOT_FOUND`,
+  eski id'de `ERK_ERR_STALE_NODE`. Bağlı stil sayfaları
+  (`<link rel=stylesheet>`) bugün yüklenmiyor; kaynak türü onlara yer
+  bırakıyor (M7 planı, M7.5'ten önce).
 - **Seçme ve vurgu** (M2): `erk_inspect_at(app, x, y, &node)` hit-test'in
   sonucunu döndürür; `erk_highlight(app, node)` seçili düğümün kutularını bir
   kaplamayla çizer. Kaplama display list'e eklenir, belgeye değil: DOM'da ve

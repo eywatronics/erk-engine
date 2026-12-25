@@ -9,6 +9,7 @@
 mod inline;
 mod node;
 mod restyle;
+mod rules;
 mod side;
 mod transition;
 
@@ -48,6 +49,7 @@ pub use crate::inline::{
     InvalidProperty, remove_style_property, set_style_property, style_property,
 };
 pub use crate::restyle::Restyler;
+pub use crate::rules::{MatchedDeclaration, MatchedRule, RuleOrigin};
 pub use crate::transition::Transitions;
 pub use erk_invalidation::Invalidation;
 
@@ -142,7 +144,7 @@ impl StyleEngine {
         let transitions = transitions.clone();
         let sheets: Vec<_> = author_styles(doc)
             .iter()
-            .map(|css| self.sheet(css))
+            .map(|(_, css)| self.sheet(css))
             .collect();
         let mut stylist = self.stylist(&sheets);
         let slots = fresh_slots(doc, &self.url, &self.guard, &states(doc, interaction));
@@ -633,7 +635,7 @@ pub fn same_style(a: &ComputedValues, b: &ComputedValues) -> bool {
 }
 
 /// The text of every `<style>` element, in tree order.
-fn author_styles(doc: &Document) -> Vec<String> {
+fn author_styles(doc: &Document) -> Vec<(NodeId, String)> {
     let mut sheets = Vec::new();
     let mut stack = vec![doc.root()];
     while let Some(id) = stack.pop() {
@@ -651,7 +653,7 @@ fn author_styles(doc: &Document) -> Vec<String> {
                     _ => None,
                 })
                 .collect();
-            sheets.push(css);
+            sheets.push((id, css));
         }
     }
     sheets

@@ -29,7 +29,8 @@ use erk_dom::NodeId;
 use crate::list::Prepared;
 use crate::messages::{
     AccessNode, BoxModel, CaretRect, ClipboardRequest, Cursor, Event, FontCatalog, FrameStats,
-    KeyInput, NodeKind, PointerInput, ResourceRequest, ResourceResponse, Stage, Status,
+    KeyInput, MatchedRule, NodeKind, PointerInput, ResourceRequest, ResourceResponse, Stage,
+    Status,
 };
 use crate::page::Page;
 use crate::resources::Resources;
@@ -39,26 +40,38 @@ use crate::resources::Resources;
 /// address space, committed only as it is used.
 pub(crate) const FRAME_STACK: usize = 16 * 1024 * 1024;
 
-/// A frame to prepare on the frame thread: the page and its resources,
-/// moved there and back. With `oracle` the page is not prepared but
-/// recomputed from nothing, changing nothing ([`Engine::verify`]).
+/// Work for the frame thread: the page and its resources, moved there and
+/// back.
 struct FrameJob {
     page: Page,
     resources: Resources,
     width: u16,
     height: u16,
     scale: f32,
-    oracle: bool,
+    task: Task,
     reply: Sender<FrameEvent>,
 }
 
-/// What the frame thread prepared.
-type FrameOutput = (
-    Page,
-    Resources,
-    crate::list::DisplayList,
-    Vec<ResourceRequest>,
-);
+/// What the frame thread does with a page.
+enum Task {
+    /// Prepare its next frame.
+    Frame,
+    /// Recompute the last frame from nothing, changing nothing
+    /// ([`Engine::verify`]).
+    Oracle,
+    /// Read a node's matched rules from the restyler the thread keeps for
+    /// the page (M7.1).
+    Rules(u64),
+}
+
+/// What the frame thread made of a task.
+enum Output {
+    List(crate::list::DisplayList, Vec<ResourceRequest>),
+    Rules(Result<Option<Vec<MatchedRule>>, Status>),
+}
+
+/// The page and resources back, with what the task made.
+type FrameOutput = (Page, Resources, Output);
 
 enum FrameEvent {
     /// A stage ended.
@@ -83,20 +96,31 @@ fn frame_thread() -> &'static Sender<FrameJob> {
                         width,
                         height,
                         scale,
-                        oracle,
+                        task,
                         reply,
                     } = job;
                     let marks = reply.clone();
                     let done = catch_unwind(AssertUnwindSafe(move || {
-                        let (list, requests) = if oracle {
-                            let list = page.oracle(width, height, scale, &mut resources);
-                            (list, Vec::new())
-                        } else {
-                            page.prepare(width, height, scale, &mut resources, &mut |stage| {
-                                let _ = marks.send(FrameEvent::Mark(stage));
-                            })
+                        let output = match task {
+                            Task::Oracle => Output::List(
+                                page.oracle(width, height, scale, &mut resources),
+                                Vec::new(),
+                            ),
+                            Task::Frame => {
+                                let (list, requests) = page.prepare(
+                                    width,
+                                    height,
+                                    scale,
+                                    &mut resources,
+                                    &mut |stage| {
+                                        let _ = marks.send(FrameEvent::Mark(stage));
+                                    },
+                                );
+                                Output::List(list, requests)
+                            }
+                            Task::Rules(node) => Output::Rules(page.matched_rules(node)),
                         };
-                        (page, resources, list, requests)
+                        (page, resources, output)
                     }));
                     let _ = reply.send(FrameEvent::Done(
                         Box::new(done),
@@ -588,6 +612,18 @@ impl Engine {
         self.page.computed_style(node)
     }
 
+    /// The rules of `node`'s cascade in the last frame, the strongest
+    /// first (M7.1); `None` for a node the frame did not style. The
+    /// cascade is kept on the frame thread, where the page goes to read
+    /// it, so this takes the engine as a frame does.
+    pub fn matched_rules(&mut self, node: u64) -> Result<Option<Vec<MatchedRule>>, Status> {
+        let (width, height) = self.size.unwrap_or((0, 0));
+        match self.on_frame_thread(width, height, Task::Rules(node), &mut |_| {}) {
+            Output::Rules(rules) => rules,
+            Output::List(..) => unreachable!("a query makes no list"),
+        }
+    }
+
     /// What the pointer should look like over the last frame.
     pub fn cursor(&self) -> Cursor {
         self.page.cursor()
@@ -637,7 +673,10 @@ impl Engine {
             .as_ref()
             .filter(|_| self.verifying)
             .map(|seen| self.page.difference(seen));
-        let (list, requests) = self.on_frame_thread(width, height, false, mark);
+        let Output::List(list, requests) = self.on_frame_thread(width, height, Task::Frame, mark)
+        else {
+            unreachable!("a frame makes a list")
+        };
         if self.verifying {
             self.last = Some((list.clone(), width, height));
             let found = self.page.changes();
@@ -714,21 +753,25 @@ impl Engine {
         let Some((last, width, height)) = self.last.take() else {
             return Ok(());
         };
-        let (oracle, _) = self.on_frame_thread(width, height, true, &mut |_| {});
+        let Output::List(oracle, _) =
+            self.on_frame_thread(width, height, Task::Oracle, &mut |_| {})
+        else {
+            unreachable!("the oracle makes a list")
+        };
         let result = compare(&last, &oracle);
         self.last = Some((last, width, height));
         result
     }
 
-    /// Run the pipeline for the page on the frame thread, with its stack:
-    /// the frame, or with `oracle` the recomputation that changes nothing.
+    /// Do `task` for the page on the frame thread, with its stack and the
+    /// styling it keeps there.
     fn on_frame_thread(
         &mut self,
         width: u16,
         height: u16,
-        oracle: bool,
+        task: Task,
         mark: &mut dyn FnMut(Stage),
-    ) -> (crate::list::DisplayList, Vec<ResourceRequest>) {
+    ) -> Output {
         let (reply, events) = channel();
         let job = FrameJob {
             page: std::mem::replace(&mut self.page, Page::empty()),
@@ -736,7 +779,7 @@ impl Engine {
             width,
             height,
             scale: self.scale,
-            oracle,
+            task,
             reply,
         };
         frame_thread()
@@ -746,14 +789,14 @@ impl Engine {
             match events.recv() {
                 Ok(FrameEvent::Mark(stage)) => mark(stage),
                 Ok(FrameEvent::Done(done, _thread)) => match *done {
-                    Ok((page, resources, list, requests)) => {
+                    Ok((page, resources, output)) => {
                         self.page = page;
                         self.resources = resources;
                         #[cfg(test)]
                         {
                             self.frame_thread = Some(_thread);
                         }
-                        return (list, requests);
+                        return output;
                     }
                     // The page went with the panic; the empty one stays.
                     Err(panic) => resume_unwind(panic),

@@ -78,10 +78,10 @@ use std::time::{Duration, Instant};
 
 use erk_renderer::{ClipboardRequest, Engine, Painted, Prepared, RasterThread, Stage};
 
-pub use context::{AccessNode, BatchError, Context, Mutation, Ref};
+pub use context::{AccessNode, BatchError, Context, MatchedRule, Mutation, Ref, RuleOrigin};
 pub use erk_renderer::{
-    AccessRole, BoxModel, CaretRect, Frame, FrameStats, KeyInput, KeyState, NodeKind,
-    PointerButton, PointerInput, PointerKind, ResourceKind, ResourceRequest,
+    AccessRole, BoxModel, CaretRect, Frame, FrameStats, KeyInput, KeyState, MatchedDeclaration,
+    NodeKind, PointerButton, PointerInput, PointerKind, ResourceKind, ResourceRequest,
 };
 pub use events::{Event, EventKind, Key, Modifiers, Phase, Subscription};
 pub use handle::{AppHandle, Responder};
