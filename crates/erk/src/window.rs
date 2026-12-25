@@ -830,11 +830,28 @@ impl ApplicationHandler<UserEvent> for Host<'_> {
                 win.after_turn();
             }
         }
-        // Wake for what moves by itself (the caret's blink), else for input.
-        event_loop.set_control_flow(match self.app.next_tick() {
-            Some(at) => ControlFlow::WaitUntil(self.s.started + Duration::from_nanos(at)),
-            None => ControlFlow::Wait,
-        });
+        event_loop.set_control_flow(control_flow(
+            event_loop.exiting(),
+            self.app.next_tick(),
+            self.s.started,
+        ));
+    }
+}
+
+/// How the loop waits after a turn. Wake for what moves by itself (the
+/// caret's blink), else for input; once told to exit (a close, a panic in
+/// the turn), not at all. On Windows winit waits after `about_to_wait` by
+/// the control flow it set, exiting or not (winit 0.30.13,
+/// `wait_for_messages`): a loop left to wait for input waited for the
+/// next message before `run` returned, and in an idle window there is
+/// none.
+fn control_flow(exiting: bool, next_tick: Option<u64>, started: Instant) -> ControlFlow {
+    if exiting {
+        return ControlFlow::Poll;
+    }
+    match next_tick {
+        Some(at) => ControlFlow::WaitUntil(started + Duration::from_nanos(at)),
+        None => ControlFlow::Wait,
     }
 }
 
@@ -1023,6 +1040,19 @@ mod tests {
         // macOS, which turns it itself) keeps its direction.
         let sideways = MouseScrollDelta::LineDelta(-1.0, 0.0);
         assert_eq!(wheel_delta(sideways, 1.0, true), (LINE, 0.0));
+    }
+
+    #[test]
+    fn a_loop_told_to_exit_does_not_wait() {
+        let started = Instant::now();
+        assert_eq!(control_flow(false, None, started), ControlFlow::Wait);
+        assert_eq!(
+            control_flow(false, Some(500), started),
+            ControlFlow::WaitUntil(started + Duration::from_nanos(500))
+        );
+        // Not for input, nor for the caret's next blink.
+        assert_eq!(control_flow(true, None, started), ControlFlow::Poll);
+        assert_eq!(control_flow(true, Some(500), started), ControlFlow::Poll);
     }
 
     #[test]

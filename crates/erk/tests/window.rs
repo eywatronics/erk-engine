@@ -1,9 +1,11 @@
 //! A window driven from the host's own loop (p1-contract §7, M6.0): opened
 //! by the first pump, woken by work from another thread, clicked, closed by
-//! the host, and a panic in a callback carried out of the pump. Then the
-//! windows of apps attached to the one that runs the loop (M7.0): opened
-//! and painted with the owner's, clicked each on its own, one closed while
-//! the owner goes on, all closed with the owner, by `run` and by `pump`.
+//! the host, and a panic in a callback carried out of the pump. Erk's own
+//! loop, `run`, ended by work another thread posts: a close, a panic. Then
+//! the windows of apps attached to the one that runs the loop (M7.0):
+//! opened and painted with the owner's, clicked each on its own, one closed
+//! while the owner goes on, all closed with the owner, by `run` and by
+//! `pump`.
 //!
 //! Its own binary without the test harness: the platform wants the event
 //! loop on the main thread, and a process gets one event loop. Each case
@@ -19,10 +21,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use erk::{App, Attachment, Config, EventKind};
+use erk::{App, Attachment, Config, Context, EventKind};
 
 const TITLE: &str = "erk-pump-test";
 const OWNER: &str = "erk-owner-test";
@@ -64,11 +66,21 @@ fn main() {
         eprintln!("window tests skipped: set ERK_WINDOW_TESTS=1 where there is a display");
         return;
     }
-    let cases: [(&str, fn(), &str); 4] = [
+    let cases: [(&str, fn(), &str); 6] = [
         (
             "--panicking",
             a_panic_in_a_callback_comes_out_of_the_pump,
             "the panic came out of the pump",
+        ),
+        (
+            "--run-closed",
+            a_running_window_closed_from_another_thread_ends,
+            "the closed run ended",
+        ),
+        (
+            "--run-panicked",
+            a_panic_posted_to_a_running_window_ends_it,
+            "the panicked run ended",
         ),
         (
             "--attached-pump",
@@ -387,7 +399,6 @@ fn a_panic_in_a_callback_comes_out_of_the_pump() {
     );
     // The window closed with it.
     assert_eq!(app.pump(None), Ok(false));
-    println!("the panic came out of the pump");
 }
 
 /// The owner's window and one attached to it, each counting the clicks on
@@ -609,4 +620,58 @@ fn a_panic_in_an_attached_apps_callback_comes_out_of_the_pump() {
     // Every window closed with it.
     assert_eq!(owner.pump(None), Ok(false));
     assert!(owner.attached(id).is_none());
+}
+
+/// How long a running window is left before work posted from another
+/// thread ends it: long enough to open, paint and fall idle, so that the
+/// work's wake is the last thing the loop gets.
+const IDLE: Duration = Duration::from_secs(2);
+
+/// How long after that work the loop is woken once more, by more work: a
+/// loop that missed its end then ends late and fails the test by its
+/// measure, not at the watchdog.
+const LATE: Duration = Duration::from_secs(5);
+
+/// Run a window, ended by `end`, work posted from another thread once the
+/// window is idle: what `run` gave, and how long after the work was posted
+/// it gave it.
+///
+/// On Windows winit asks for `about_to_wait` before it waits, and waits by
+/// the control flow set there whether or not the loop was told to exit
+/// (winit 0.30.13, `wait_for_messages`). The work's wake is handled before
+/// that turn, which runs the work: a loop left to wait for anything after
+/// it waited until the next message, in an idle window none (Go's window
+/// cases on CI, 2026-12).
+fn ended_from_another_thread(
+    end: impl FnOnce(&mut Context) + Send + 'static,
+) -> (std::thread::Result<Result<(), erk::RunError>>, Duration) {
+    let mut app = window();
+    let handle = app.handle();
+    let (sent, posted) = mpsc::channel();
+    std::thread::spawn(move || {
+        std::thread::sleep(IDLE);
+        sent.send(Instant::now()).unwrap();
+        handle.post(end).unwrap();
+        std::thread::sleep(LATE);
+        let _ = handle.post(|_| {});
+    });
+    let ran = catch_unwind(AssertUnwindSafe(|| app.run()));
+    let posted = posted.recv_timeout(WATCHDOG).expect("the work was posted");
+    (ran, posted.elapsed())
+}
+
+fn a_running_window_closed_from_another_thread_ends() {
+    let (ran, waited) = ended_from_another_thread(|cx| cx.close());
+    assert!(matches!(ran, Ok(Ok(()))), "{ran:?}");
+    assert!(waited < Duration::from_secs(1), "ended {waited:?} after");
+}
+
+fn a_panic_posted_to_a_running_window_ends_it() {
+    let (ran, waited) = ended_from_another_thread(|_| panic!("posted to the window"));
+    let payload = ran.expect_err("the panic came out of run");
+    assert_eq!(
+        payload.downcast_ref::<&str>(),
+        Some(&"posted to the window")
+    );
+    assert!(waited < Duration::from_secs(1), "ended {waited:?} after");
 }
