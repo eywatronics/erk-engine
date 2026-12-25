@@ -75,12 +75,12 @@ def settle(app: erk.App) -> None:
         quiet = quiet + 1 if time.monotonic() - start >= 0.04 else 0
 
 
-# Fewer turns than this in 1.5 s, the mean turn at least 0.5 ms: what a
-# turn that waits keeps to. A turn that does not wait took 2.4 to 8.5 us on
-# CI (177,000 to 630,000 turns in 1.5 s); one that took microseconds for
-# milliseconds waits 0.2 ms, at most 7,500 turns. Under Xvfb a burst of
-# events once ended 399 turns at once.
-TURNS = 0  # MUTANT: print the count
+# Fewer turns than this in 1.5 s, the mean turn at least 1.5 ms: what a
+# turn that waits keeps to. On CI a burst of Xvfb events once ended 399
+# turns; a turn that does not wait took 110,000 to 340,000, and turns of
+# 0.2 s passed as 200 us took 6,400 on Linux and 2,700 on Windows, where
+# winit's timer stretches such a wait to about 0.55 ms.
+TURNS = 1000
 
 
 def run_returns_when_closed() -> None:
@@ -121,7 +121,8 @@ def a_turn_waits_as_long_as_it_is_told() -> None:
     waiting for posted work. Counted, not timed one by one: under Xvfb a
     settled window still gets bursts of events, each ending a turn at once
     (five turns once took 0.8 ms, 399 turns once came in 1.5 s). TURNS is
-    far above any burst seen and far below a turn that does not wait."""
+    2.5 times the largest burst seen and below the count of a turn that
+    waits microseconds or not at all."""
     with window() as app:
         settle(app)
         start = time.monotonic()

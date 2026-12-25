@@ -91,12 +91,12 @@ func settle(app *App) error {
 	return nil
 }
 
-// maxTurns is fewer turns than this in 1.5 s, the mean turn at least
-// 0.5 ms: what a turn that waits keeps to. A turn that does not wait took
-// 2.4 to 8.5 us on CI (177,000 to 630,000 turns in 1.5 s); one that took
-// microseconds for milliseconds waits 0.2 ms, at most 7,500 turns. Under
-// Xvfb a burst of events once ended 399 turns at once.
-const maxTurns = 0 // MUTANT: print the count
+// maxTurns: fewer turns than this in 1.5 s, the mean turn at least 1.5 ms,
+// is what a turn that waits keeps to. On CI a burst of Xvfb events once
+// ended 399 turns; a turn that does not wait took 110,000 to 340,000, and
+// turns of 200 ms passed as 200 us took 6,400 on Linux and 2,700 on
+// Windows, where winit's timer stretches such a wait to about 0.55 ms.
+const maxTurns = 1000
 
 func closeAndDrain(app *App) error {
 	if err := app.Close(); err != nil {
@@ -133,8 +133,8 @@ var windowCases = map[string]func() error{
 	// handful (8 to 13 on CI), and turns without a limit are few while
 	// waiting for posted work. Counted, not timed one by one: under Xvfb a
 	// settled window still gets bursts of events (399 turns once came in
-	// 1.5 s). maxTurns is far above any burst seen and far below a turn
-	// that does not wait.
+	// 1.5 s). maxTurns is 2.5 times the largest burst seen and below the
+	// count of a turn that waits microseconds or not at all.
 	"a_turn_waits_as_long_as_it_is_told": func() error {
 		app, err := window()
 		if err != nil {
