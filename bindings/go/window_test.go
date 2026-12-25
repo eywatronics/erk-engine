@@ -257,7 +257,16 @@ func TestTurnCensus(t *testing.T) {
 		output, err := command.CombinedOutput()
 		lines += fmt.Sprintf("%v\n%s\n", err, output)
 	}
-	t.Fatal(lines)
+	folder := os.Getenv("RUNNER_TEMP")
+	if folder == "" {
+		folder = os.TempDir()
+	}
+	file, err := os.OpenFile(folder+"/erk-census.txt", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	file.WriteString(lines)
 }
 
 func TestWindow(t *testing.T) {

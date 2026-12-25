@@ -61,4 +61,8 @@ def test_turn_census():
         )
         census = "".join(line for line in done.stdout.splitlines() if line.startswith("CENSUS"))
         lines.append(f"{done.returncode} {census}{'' if done.returncode == 0 else done.stderr}")
-    pytest.fail("\n".join(lines))
+    import tempfile
+
+    folder = os.environ.get("RUNNER_TEMP", tempfile.gettempdir())
+    with open(os.path.join(folder, "erk-census.txt"), "a", encoding="utf8") as file:
+        file.write("\n".join(lines) + "\n")
