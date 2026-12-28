@@ -629,6 +629,17 @@ impl Context {
             .collect())
     }
 
+    /// The content of resource `url` changed: the host's file watcher saw
+    /// it (p1-contract §6, M7.5, hot reload). Erk asks the provider for
+    /// it again on the next turn and keeps what it has until the answer;
+    /// a style sheet then restyles only what its old and new rules can
+    /// match, and the document, the focus, the selection and the fields'
+    /// values stay; an image is decoded again. Whether the document had
+    /// asked for `url`: any other URL, and a font face, is ignored.
+    pub fn resource_changed(&mut self, url: &str) -> bool {
+        self.engine.resource_changed(url)
+    }
+
     /// The topmost node at `x`, `y` (CSS pixels) in the last frame, as a
     /// click there would find it (p1-contract §8.1, `erk_inspect_at`).
     pub fn inspect_at(&self, x: f32, y: f32) -> Option<Node> {

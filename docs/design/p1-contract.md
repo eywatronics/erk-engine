@@ -275,6 +275,32 @@ parçacığında host'un `ErkResourceFn`'i çağrılır. İstek ve yanıt yapıl
     istenir, sayfanın URL'sine göre çözülmez: Erk hiçbir URL'yi çözmez,
     host göreli URL'yi belgeye göre çözer. Chrome sayfaya göre çözer; fark
     M7 planının yürütme notlarında açık soru.
+- **Değişen kaynak** (M7.5, hot reload): host bir kaynağın içeriğinin
+  değiştiğini `Context::resource_changed(url)` ile söyler (C-ABI'de
+  `erk_resource_changed`, M7.6, ABI 22). Dosyayı izleyen host'tur
+  (M7 planı, karar 5): çekirdek G/Ç yapmaz ve kaynağın nereden geldiğini
+  yalnızca host bilir.
+  - Erk URL'yi host'tan yeniden ister: yeni bir istek kimliği, aynı URL ve
+    tür, sağlayıcının sıradan bir isteği. Cevap gelene kadar eski içerik
+    durur; kare boş bir sayfa ya da kayıp bir görüntü göstermez. Aynı
+    URL'nin cevabı gelmemiş eski isteği unutulur: geç gelen cevabı
+    değişiklikten önceki içeriği taşır ve yenisinin üstüne yazmaz.
+  - **Stil sayfası:** yeni metin eskisinin yerine geçer ve artımlı
+    yeniden stillenir: yalnızca eski ya da yeni kurallarının
+    eşleşebileceği elemanlar yeniden stillenir (Stylo'nun sayfa
+    geçersizleştirmesi, bir `<style>`'ın metni değişmiş gibi). Belge,
+    odak, seçim, alanların değerleri, kaydırma ve sayfanın öteki durumu
+    olduğu gibi kalır.
+  - **Görüntü:** yeniden çözülür; onu gösteren kutular yeniden yerleşir
+    (boyutu değişmiş olabilir).
+  - Yeni cevap gelmezse ya da reddedilirse kaynak ilk yüklemedeki gibi
+    yok sayılır: sayfa boş kalır ve log'a uyarı gider, görüntü kayıp
+    çizilir.
+  - Belgenin istemediği bir URL (hiç adlandırılmamış ya da yeni bir
+    belgeyle unutulmuş) yok sayılır; çağrı `false` döner. Font yüzleri
+    yenilenmez: belgeler arasında saklanırlar (§6.2).
+  - Belgenin kendisi değişince host `load_html` ile belgeyi yeniden
+    yükler ve düğümlerini yeniden bulur; Erk'e yeni bir şey girmez.
 
 ### 6.1 Erişilebilirlik bilgisi
 

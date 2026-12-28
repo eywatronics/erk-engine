@@ -71,6 +71,7 @@ enum State {
 }
 
 /// What a request id was for.
+#[derive(PartialEq)]
 enum Requested {
     Image(String),
     Font(String),
@@ -83,10 +84,12 @@ enum Requested {
 pub(crate) struct Resources {
     by_url: HashMap<String, State>,
     by_id: HashMap<u64, Requested>,
-    /// The linked sheets asked for, and whether each is still awaited.
-    sheets_asked: HashMap<String, bool>,
+    /// The linked sheets asked for.
+    sheets_asked: HashSet<String>,
     /// The text of those that arrived.
     sheets: LinkedSheets,
+    /// The URLs the host said changed, to ask for again (M7.5).
+    renewing: Vec<(String, ResourceKind)>,
     next_id: u64,
     fonts: HostFonts,
     /// The number the next decoded image gets.
@@ -224,11 +227,11 @@ impl Resources {
     pub(crate) fn requests(&mut self, doc: &Document, styles: &Styles) -> Vec<ResourceRequest> {
         let mut requests = Vec::new();
         for url in erk_style::linked_sheet_urls(doc) {
-            if self.sheets_asked.contains_key(&url) {
+            if self.sheets_asked.contains(&url) {
                 continue;
             }
             let id = self.next_id();
-            self.sheets_asked.insert(url.clone(), true);
+            self.sheets_asked.insert(url.clone());
             self.by_id.insert(id, Requested::Sheet(url.clone()));
             requests.push(ResourceRequest {
                 id,
@@ -299,6 +302,7 @@ impl Resources {
         self.by_url.clear();
         self.sheets_asked.clear();
         self.sheets.clear();
+        self.renewing.clear();
         self.by_id
             .retain(|_, requested| matches!(requested, Requested::Font(_)));
     }
@@ -310,7 +314,6 @@ impl Resources {
     pub(crate) fn complete(&mut self, response: &ResourceResponse) {
         let requested = self.by_id.remove(&response.id);
         if let Some(Requested::Sheet(url)) = requested {
-            self.sheets_asked.insert(url.clone(), false);
             match sheet_text(&response.mime, &response.data) {
                 Ok(css) => self.sheets.set(&url, &css),
                 Err(reason) => {
@@ -360,7 +363,6 @@ impl Resources {
             // A page without its sheet is a page the host should hear of.
             self.warnings
                 .push(format!("the style sheet {url} did not load"));
-            self.sheets_asked.insert(url.clone(), false);
             self.sheets.remove(&url);
             return;
         }
@@ -374,14 +376,57 @@ impl Resources {
         }
     }
 
-    /// Whether any request is still unanswered.
+    /// Whether any request is still unanswered: a font's, or a request
+    /// for a sheet or an image, asked for the first time or again.
     pub(crate) fn pending(&self) -> bool {
         self.fonts.pending()
-            || self.sheets_asked.values().any(|awaited| *awaited)
             || self
-                .by_url
+                .by_id
                 .values()
-                .any(|state| matches!(state, State::Pending))
+                .any(|requested| !matches!(requested, Requested::Font(_)))
+    }
+
+    /// The host says resource `url` changed (p1-contract §6, M7.5): the
+    /// next frame asks for it again, and what it holds now stays until
+    /// the answer. Whether the document had asked for it: a linked sheet
+    /// or an image. Font faces are not asked for again.
+    pub(crate) fn renew(&mut self, url: &str) -> bool {
+        let kind = if self.sheets_asked.contains(url) {
+            ResourceKind::Stylesheet
+        } else if self.by_url.contains_key(url) {
+            ResourceKind::Image
+        } else {
+            return false;
+        };
+        if !self
+            .renewing
+            .iter()
+            .any(|(known, was)| known == url && *was == kind)
+        {
+            self.renewing.push((url.to_owned(), kind));
+        }
+        true
+    }
+
+    /// A request for each URL [`Self::renew`] was told of since the last
+    /// call, under a new id. An older request for the same URL still
+    /// unanswered is forgotten: its answer, late, holds the content from
+    /// before the change, and would replace the newer one.
+    pub(crate) fn renewed(&mut self) -> Vec<ResourceRequest> {
+        let renewing = std::mem::take(&mut self.renewing);
+        renewing
+            .into_iter()
+            .map(|(url, kind)| {
+                let id = self.next_id();
+                let requested = match kind {
+                    ResourceKind::Stylesheet => Requested::Sheet(url.clone()),
+                    _ => Requested::Image(url.clone()),
+                };
+                self.by_id.retain(|_, older| *older != requested);
+                self.by_id.insert(id, requested);
+                ResourceRequest { id, url, kind }
+            })
+            .collect()
     }
 }
 

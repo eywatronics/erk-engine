@@ -223,6 +223,14 @@ impl Engine {
         self.changed = true;
     }
 
+    /// Resource `url` changed (p1-contract §6, M7.5): the next frame asks
+    /// the host for it again. Whether the document had asked for it.
+    pub fn resource_changed(&mut self, url: &str) -> bool {
+        let known = self.resources.renew(url);
+        self.changed |= known;
+        known
+    }
+
     /// Pointer input over the page; what happened that the host may answer.
     pub fn pointer(&mut self, input: &PointerInput) -> Vec<Event> {
         let events = self.restyled_by(|page| page.pointer(input));
@@ -696,10 +704,13 @@ impl Engine {
             .as_ref()
             .filter(|_| self.verifying)
             .map(|seen| self.page.difference(seen));
-        let Output::List(list, requests) = self.on_frame_thread(width, height, Task::Frame, mark)
+        let Output::List(list, mut requests) =
+            self.on_frame_thread(width, height, Task::Frame, mark)
         else {
             unreachable!("a frame makes a list")
         };
+        // What the host said changed is asked for again (M7.5).
+        requests.extend(self.resources.renewed());
         if self.verifying {
             self.last = Some((list.clone(), width, height));
             let found = self.page.changes();
