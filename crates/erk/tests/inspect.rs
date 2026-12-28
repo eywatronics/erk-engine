@@ -55,6 +55,11 @@ fn the_tree_reads_as_the_document_is() {
     assert_eq!(app.tag(text).unwrap(), None);
     assert!(app.attributes(text).unwrap().is_empty());
     assert_eq!(app.parent(text).unwrap(), Some(a));
+    // A comment's text is its data, as `textContent` reads it; an element
+    // holding one leaves it out (M7.2: DevTools shows comments).
+    let comment = app.child_at(a, 1).unwrap().unwrap();
+    assert_eq!(app.text(comment).unwrap(), " not ");
+    assert_eq!(app.text(a).unwrap(), "biriki");
 }
 
 #[test]

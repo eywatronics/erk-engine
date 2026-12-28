@@ -530,6 +530,17 @@ impl Context {
         Ok(child.and_then(|id| self.outward(id)))
     }
 
+    /// `node`'s children, in document order (M7.2): one call, where
+    /// walking them with [`Context::child_at`] counts from the first child
+    /// each time.
+    pub fn children(&self, node: Node) -> Result<Vec<Node>, Status> {
+        let children = self.engine.children(self.inward(node))?;
+        Ok(children
+            .into_iter()
+            .filter_map(|id| self.outward(id))
+            .collect())
+    }
+
     /// How many children `node` has.
     pub fn child_count(&self, node: Node) -> Result<usize, Status> {
         Ok(self.engine.child_count(self.inward(node))?)

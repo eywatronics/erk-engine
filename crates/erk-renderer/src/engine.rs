@@ -596,6 +596,13 @@ impl Engine {
         Ok(self.page.child_at(node, index)?.map(NodeId::to_bits))
     }
 
+    /// `node`'s children, in document order: one walk, where `child_at`
+    /// counts from the first child each time.
+    pub fn children(&self, node: u64) -> Result<Vec<u64>, Status> {
+        let children = self.page.children(node)?;
+        Ok(children.into_iter().map(NodeId::to_bits).collect())
+    }
+
     /// How many children `node` has.
     pub fn child_count(&self, node: u64) -> Result<usize, Status> {
         self.page.child_count(node)
