@@ -229,12 +229,35 @@ fn a_devtools_closed_by_its_window_takes_back_what_it_left_at_the_next_turn() {
 }
 
 #[test]
-fn devtools_frame_has_the_pick_button_and_the_elements_tab() {
+fn devtools_frame_has_the_pick_button_and_a_tab_for_each_panel() {
     let fixture = Fixture::open("<p>Hello</p>");
     let tool = fixture.tool();
     let tabs = tool.query_all(None, ".tab").unwrap();
     let titles: Vec<String> = tabs.iter().map(|tab| tool.text(*tab).unwrap()).collect();
-    assert_eq!(titles, ["Elements"]);
+    assert_eq!(titles, ["Elements", "Styles", "Computed", "Layout"]);
     assert!(tool.has_class(tabs[0], "active").unwrap());
     assert!(tool.node_box(fixture.pick_button()).is_ok());
+}
+
+/// A tab's click shows its panel and only it (M7.3).
+#[test]
+fn a_tab_clicked_shows_its_panel() {
+    let mut fixture = Fixture::open("<p>Hello</p>");
+    let tree = fixture.tool().query(None, ".tree").unwrap().unwrap();
+    for (title, list) in [
+        ("Styles", ".rules"),
+        ("Computed", ".computed"),
+        ("Layout", ".layout"),
+    ] {
+        let tab = fixture.tab(title);
+        fixture.click_tool(tab);
+        let tool = fixture.tool();
+        assert!(tool.has_class(tab, "active").unwrap(), "{title}");
+        let shown = tool.query(None, list).unwrap().unwrap();
+        assert!(tool.node_box(shown).is_ok(), "{title} shows");
+        assert!(tool.node_box(tree).is_err(), "Elements hides for {title}");
+    }
+    let tab = fixture.tab("Elements");
+    fixture.click_tool(tab);
+    assert!(fixture.tool().node_box(tree).is_ok());
 }

@@ -160,6 +160,88 @@ impl Fixture {
         self.tool().query(None, "#pick").unwrap().unwrap()
     }
 
+    /// The tab titled `title`.
+    pub fn tab(&self, title: &str) -> Node {
+        let tool = self.tool();
+        tool.query_all(None, ".tab")
+            .unwrap()
+            .into_iter()
+            .find(|tab| tool.text(*tab).unwrap() == title)
+            .unwrap_or_else(|| panic!("no tab {title}"))
+    }
+
+    /// Show the panel titled `title`, as a click on its tab does.
+    pub fn show_panel(&mut self, title: &str) {
+        let tab = self.tab(title);
+        self.click_tool(tab);
+    }
+
+    /// Select the page's node `selector` as the pick mode does.
+    pub fn select(&mut self, selector: &str) -> Node {
+        let pick = self.pick_button();
+        self.click_tool(pick);
+        let target = node(&self.app, selector);
+        self.click_page(target);
+        assert_eq!(self.devtools.selected(), Some(target));
+        target
+    }
+
+    /// The lines of the list `list` (`.rules`, `.computed`) in DevTools.
+    pub fn list_rows(&self, list: &str) -> Vec<Node> {
+        let tool = self.tool();
+        let list = tool.query(None, list).unwrap().unwrap();
+        tool.query_all(Some(list), ".line").unwrap()
+    }
+
+    /// What each line of `list` says.
+    pub fn list_lines(&self, list: &str) -> Vec<String> {
+        self.list_rows(list)
+            .into_iter()
+            .map(|row| self.tool().text(row).unwrap())
+            .collect()
+    }
+
+    /// The line of `list` that says `text`.
+    pub fn list_row(&self, list: &str, text: &str) -> Node {
+        let lines = self.list_lines(list);
+        let at = lines
+            .iter()
+            .position(|line| line == text)
+            .unwrap_or_else(|| panic!("no line {text:?} in {lines:#?}"));
+        self.list_rows(list)[at]
+    }
+
+    /// The part of class `class` in DevTools' `row`.
+    pub fn part(&self, row: Node, class: &str) -> Node {
+        self.tool()
+            .query(Some(row), &format!(".{class}"))
+            .unwrap()
+            .unwrap_or_else(|| panic!("no .{class} in the row"))
+    }
+
+    /// Type `text` into DevTools' focused field over what it holds, and
+    /// press `key` there.
+    pub fn type_over(&mut self, text: &str, key: Key) {
+        let all = Input::Key(KeyInput {
+            key: Key::Character("a".to_owned()),
+            state: KeyState::Down,
+            modifiers: Modifiers {
+                control: true,
+                ..Modifiers::default()
+            },
+        });
+        self.tool_input(all);
+        if !text.is_empty() {
+            self.tool_input(Input::Commit(text.to_owned()));
+        } else {
+            self.tool_input(key_input(Key::Backspace, KeyState::Down));
+        }
+        for state in [KeyState::Down, KeyState::Up] {
+            self.tool_input(key_input(key.clone(), state));
+        }
+        self.tick();
+    }
+
     pub fn png(app: &App) -> Vec<u8> {
         app.frame().expect("a frame").to_png().expect("pixels")
     }

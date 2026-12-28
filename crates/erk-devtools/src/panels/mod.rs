@@ -3,9 +3,14 @@
 //! (M7.3), and Events, Performance, Console, Resources and Accessibility
 //! (M7.4) come as modules of their own beside it.
 
-use erk::{App, Context, Node, Status};
+use erk::{App, Context, ForcedState, Node, Status};
 
+pub(crate) mod computed;
 pub(crate) mod elements;
+pub(crate) mod layout;
+pub(crate) mod lines;
+mod source;
+pub(crate) mod styles;
 
 /// What every panel does, turn after turn: follow the page, then show it.
 pub(crate) trait Panel {
@@ -40,4 +45,15 @@ pub(crate) struct Shared {
     pub(crate) picking: bool,
     /// DevTools highlighted a node on the page.
     pub(crate) highlighted: bool,
+    /// The title of the panel shown.
+    pub(crate) active: &'static str,
+    /// The page recorded a change of any kind since the last turn, or it
+    /// keeps no records: what a panel read of it may be out of date.
+    pub(crate) page_changed: bool,
+    /// The states DevTools forced on the page's elements, to let go of
+    /// when it closes.
+    pub(crate) forced: Vec<(Node, ForcedState)>,
+    /// A property whose declaration Styles shows next: Computed jumps to
+    /// the rule that gives its value.
+    pub(crate) reveal: Option<String>,
 }
