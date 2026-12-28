@@ -749,8 +749,9 @@ impl Context {
     }
 
     /// Move the causes the frame recorded to their ring, as the host's
-    /// nodes. A record of a node gone by now is not kept.
-    pub(crate) fn take_causes(&mut self) {
+    /// nodes, for frame number `frame`, the next sent to the raster. A
+    /// record of a node gone by now is not kept.
+    pub(crate) fn take_causes(&mut self, frame: u64) {
         if self.records.is_none() {
             return;
         }
@@ -766,7 +767,7 @@ impl Context {
             .collect();
         if let Some(records) = &mut self.records {
             for (node, cause) in taken {
-                records.cause(node, cause);
+                records.cause(node, cause, frame);
             }
         }
     }
@@ -985,6 +986,7 @@ impl Context {
                 kind: event.kind,
                 target,
                 prevented: self.prevented,
+                time_ns: None,
             });
         }
         self.prevented

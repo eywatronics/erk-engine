@@ -256,8 +256,12 @@ pub enum Input {
 /// this crate around the engine's stages: the core reads no clock.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FrameTimings {
-    /// The frame's number, from 1.
+    /// The frame's number, from 1, given when it goes to the raster: a
+    /// window's frame replaced before it was painted keeps its number and
+    /// has no timings.
     pub frame: u64,
+    /// The host's clock (`now_ns`) at the turn that prepared it.
+    pub time_ns: u64,
     pub style_ns: u64,
     pub layout_ns: u64,
     pub display_list_ns: u64,
@@ -300,6 +304,7 @@ pub struct App {
     painting: Option<(FrameTimings, Instant)>,
     /// The last frame painted.
     timings: Option<FrameTimings>,
+    /// How many frames went to the raster: the last one's number.
     frames: u64,
     /// How many frames were prepared: a window's screen reader is told
     /// again only after one.
@@ -785,17 +790,24 @@ impl App {
 
     fn tick_own(&mut self, now_ns: u64) {
         self.cx.engine.set_time(now_ns);
+        // The events since the last turn are this one's: its frame shows
+        // what they did.
+        if let Some(records) = &mut self.cx.records {
+            records.stamp(now_ns);
+        }
         // A window not yet open has no raster to paint with.
         if matches!(self.output, Output::Window(None)) {
             self.cx.drain();
             self.flush_log();
             return;
         }
-        let prepared = self.turn();
+        let prepared = self.turn(now_ns);
         self.flush_log();
-        let Some((prepared, timings)) = prepared else {
+        let Some((prepared, mut timings)) = prepared else {
             return;
         };
+        self.frames += 1;
+        timings.frame = self.frames;
         self.painting = Some((timings, Instant::now()));
         match &mut self.output {
             Output::Headless {
@@ -828,7 +840,7 @@ impl App {
     /// host's provider; when answers arrive at once the frame is prepared
     /// again with them, and the one prepared without them only brings the
     /// raster's tables up to date.
-    fn turn(&mut self) -> Option<(Prepared, FrameTimings)> {
+    fn turn(&mut self, now_ns: u64) -> Option<(Prepared, FrameTimings)> {
         for round in 1..=ROUNDS {
             self.cx.drain();
             self.flush_log();
@@ -842,10 +854,12 @@ impl App {
                 };
                 ends[at] = start.elapsed();
             });
-            self.cx.take_causes();
+            // This round's frame, or the one the turn sends after it.
+            self.cx.take_causes(self.frames + 1);
             let nanos = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
             let timings = FrameTimings {
                 frame: 0,
+                time_ns: now_ns,
                 style_ns: nanos(ends[0]),
                 layout_ns: nanos(ends[1].saturating_sub(ends[0])),
                 display_list_ns: nanos(ends[2].saturating_sub(ends[1])),
@@ -925,8 +939,6 @@ impl App {
     /// complete.
     pub(crate) fn painted(&mut self) {
         if let Some((mut timings, sent)) = self.painting.take() {
-            self.frames += 1;
-            timings.frame = self.frames;
             timings.raster_ns = u64::try_from(sent.elapsed().as_nanos()).unwrap_or(u64::MAX);
             self.timings = Some(timings);
             if let Some(records) = &mut self.cx.records {

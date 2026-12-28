@@ -74,6 +74,9 @@ fn the_frames_ring_keeps_the_last_frames_timings() {
     assert_eq!(frames.dropped(), 2);
     let numbers: Vec<u64> = frames.iter().map(|timings| timings.frame).collect();
     assert_eq!(numbers, [4, 5, 6], "the first frame was painted before");
+    // Each at the host's clock of the turn that prepared it.
+    let times: Vec<u64> = frames.iter().map(|timings| timings.time_ns).collect();
+    assert_eq!(times, [3, 4, 5]);
     assert_eq!(frames.iter().last().copied(), app.last_frame_timings());
     // A tick that paints nothing records nothing.
     app.tick(6);
@@ -121,20 +124,30 @@ fn the_events_ring_keeps_what_was_sent_and_whether_it_was_prevented() {
     app.observe(Capacities::default());
     app.click(5.0, 5.0);
     app.click(5.0, 25.0);
-    let events: Vec<EventRecord> = app.records().unwrap().events.iter().copied().collect();
+    let events =
+        |app: &App| -> Vec<EventRecord> { app.records().unwrap().events.iter().copied().collect() };
+    let click = |target, prevented, time_ns| EventRecord {
+        kind: EventKind::Click,
+        target,
+        prevented,
+        time_ns,
+    };
+    // No turn has handled them yet: no time.
+    assert_eq!(events(&app), [click(a, false, None), click(b, true, None)]);
+    // The next turn's clock is theirs, and a later one leaves it.
+    app.tick(7);
     assert_eq!(
-        events,
+        events(&app),
+        [click(a, false, Some(7)), click(b, true, Some(7))]
+    );
+    app.click(5.0, 5.0);
+    app.tick(9);
+    assert_eq!(
+        events(&app),
         [
-            EventRecord {
-                kind: EventKind::Click,
-                target: a,
-                prevented: false
-            },
-            EventRecord {
-                kind: EventKind::Click,
-                target: b,
-                prevented: true
-            },
+            click(a, false, Some(7)),
+            click(b, true, Some(7)),
+            click(a, false, Some(9))
         ]
     );
 }
@@ -235,27 +248,33 @@ fn the_causes_ring_reads_back_from_a_node_to_its_change() {
         [
             CauseRecord {
                 node: text,
-                cause: Cause::Text
+                cause: Cause::Text,
+                frame: 2
             },
             CauseRecord {
                 node: a,
-                cause: Cause::ChildLayout(text)
+                cause: Cause::ChildLayout(text),
+                frame: 2
             },
             CauseRecord {
                 node: list,
-                cause: Cause::ChildLayout(a)
+                cause: Cause::ChildLayout(a),
+                frame: 2
             },
             CauseRecord {
                 node: body,
-                cause: Cause::ChildLayout(list)
+                cause: Cause::ChildLayout(list),
+                frame: 2
             },
             CauseRecord {
                 node: html,
-                cause: Cause::ChildLayout(body)
+                cause: Cause::ChildLayout(body),
+                frame: 2
             },
             CauseRecord {
                 node: root,
-                cause: Cause::ChildLayout(html)
+                cause: Cause::ChildLayout(html),
+                frame: 2
             },
         ]
     );
@@ -284,7 +303,8 @@ fn an_ancestor_is_explained_once_a_frame() {
     );
     assert!(found.contains(&CauseRecord {
         node: b,
-        cause: Cause::ChildLayout(text_b)
+        cause: Cause::ChildLayout(text_b),
+        frame: 2
     }));
 }
 
@@ -316,11 +336,13 @@ fn each_change_has_its_cause() {
         [
             CauseRecord {
                 node: a,
-                cause: Cause::Class
+                cause: Cause::Class,
+                frame: 2
             },
             CauseRecord {
                 node: a,
-                cause: Cause::Style
+                cause: Cause::Style,
+                frame: 2
             },
         ]
     );
@@ -328,7 +350,8 @@ fn each_change_has_its_cause() {
     assert!(
         painted.contains(&CauseRecord {
             node: list,
-            cause: Cause::ChildLayout(a)
+            cause: Cause::ChildLayout(a),
+            frame: 2
         }),
         "{painted:?}"
     );
@@ -340,12 +363,14 @@ fn each_change_has_its_cause() {
         inline[0],
         CauseRecord {
             node: b,
-            cause: Cause::InlineStyle
+            cause: Cause::InlineStyle,
+            frame: 3
         }
     );
     assert!(inline.contains(&CauseRecord {
         node: b,
-        cause: Cause::Style
+        cause: Cause::Style,
+        frame: 3
     }));
 
     let other = seen(&mut app, &|app| app.set_attr(b, "data-x", "1").unwrap());
@@ -353,7 +378,8 @@ fn each_change_has_its_cause() {
         other[0],
         CauseRecord {
             node: b,
-            cause: Cause::Attribute
+            cause: Cause::Attribute,
+            frame: 4
         }
     );
 
@@ -362,7 +388,8 @@ fn each_change_has_its_cause() {
         removed[0],
         CauseRecord {
             node: list,
-            cause: Cause::Children
+            cause: Cause::Children,
+            frame: 5
         }
     );
 
@@ -371,7 +398,8 @@ fn each_change_has_its_cause() {
         resized[0],
         CauseRecord {
             node: app.root(),
-            cause: Cause::Viewport
+            cause: Cause::Viewport,
+            frame: 6
         }
     );
 }
@@ -403,6 +431,57 @@ fn observing_again_starts_empty_and_a_new_document_is_observed() {
     app.tick(6);
     assert!(causes(&app).contains(&CauseRecord {
         node: a,
-        cause: Cause::Class
+        cause: Cause::Class,
+        frame: 5
     }));
+}
+
+#[test]
+fn each_cause_names_the_frame_that_shows_it() {
+    let mut app = app(PAGE);
+    let (a, b) = (node(&app, "#a"), node(&app, "#b"));
+    app.set_resource_provider(|_, _, responder| responder.respond("image/png", png()));
+    app.observe(Capacities::default());
+    app.set_attr(a, "class", "y").unwrap();
+    app.tick(1);
+    app.set_attr(b, "class", "y").unwrap();
+    app.tick(2);
+    let frames: Vec<u64> = app
+        .records()
+        .unwrap()
+        .frames
+        .iter()
+        .map(|timings| timings.frame)
+        .collect();
+    assert_eq!(frames, [2, 3]);
+    let frame_of = |node| {
+        causes(&app)
+            .iter()
+            .find(|record| record.node == node && record.cause == Cause::Class)
+            .map(|record| record.frame)
+    };
+    assert_eq!((frame_of(a), frame_of(b)), (Some(2), Some(3)));
+
+    // An image answered at once: the turn prepares a frame without it,
+    // which never goes to the raster, then the one it sends. Every cause
+    // of the turn is that frame's.
+    let before = causes(&app).len();
+    app.load_html(r#"<!DOCTYPE html><body><p id="c">c</p><img src="one.png"></body>"#);
+    let c = node(&app, "#c");
+    app.tick(3);
+    app.set_attr(c, "class", "y").unwrap();
+    app.tick(4);
+    let records = app.records().unwrap();
+    let numbers: Vec<u64> = records.frames.iter().map(|timings| timings.frame).collect();
+    assert_eq!(numbers, [2, 3, 4, 5], "one frame for the load");
+    let turn: Vec<u64> = causes(&app)[before..]
+        .iter()
+        .map(|record| record.frame)
+        .collect();
+    assert!(turn.contains(&4) && turn.contains(&5), "{turn:?}");
+    assert!(
+        turn.iter().all(|frame| [4, 5].contains(frame)),
+        "a cause of a frame never sent: {turn:?}"
+    );
+    assert!(turn.windows(2).all(|pair| pair[0] <= pair[1]), "{turn:?}");
 }
