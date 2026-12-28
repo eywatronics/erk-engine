@@ -314,6 +314,8 @@ struct Kept {
     frame: u64,
     /// What the user was doing in that frame.
     interaction: Interaction,
+    /// The revision of the linked sheets it styled with.
+    sheets: u64,
     /// The viewport (CSS pixels) and scale it styles for.
     viewport: (f32, f32, f32),
     restyler: Restyler,
@@ -459,7 +461,7 @@ impl Page {
     ) -> (DisplayList, Vec<ResourceRequest>) {
         let (changes, recorded) = self.journal.take(&self.doc);
         let viewport = viewport(width, height, scale);
-        let styles = self.restyle(viewport, &changes);
+        let styles = self.restyle(viewport, &changes, resources.sheets());
         self.touch(&changes, &styles);
         let (w, h, _) = viewport;
         let revision = resources.revision();
@@ -600,8 +602,14 @@ impl Page {
     }
 
     /// Style the document for `viewport` with what styling kept from the
-    /// last frame, `changes` being what changed since.
-    fn restyle(&mut self, viewport: (f32, f32, f32), changes: &Changes) -> Styles {
+    /// last frame, `changes` being what changed since, and the linked
+    /// sheets `linked` has.
+    fn restyle(
+        &mut self,
+        viewport: (f32, f32, f32),
+        changes: &Changes,
+        linked: &erk_style::LinkedSheets,
+    ) -> Styles {
         self.frames += 1;
         let interaction = self.interaction();
         RESTYLERS.with_borrow_mut(|kept| {
@@ -631,6 +639,7 @@ impl Page {
                             page: Arc::downgrade(&self.style_key),
                             frame: 0,
                             interaction: interaction.clone(),
+                            sheets: linked.revision(),
                             viewport,
                             restyler,
                             tree: None,
@@ -643,11 +652,13 @@ impl Page {
             entry.restyler.set_time(self.now);
             // Nothing styles depend on changed: neither the document nor
             // what the user is doing (a scroll, a frame the host asked
-            // for), nor the clock for a transition. The last frame's styles
-            // hold, and the restyler, which saw this frame, stays in step.
+            // for), nor a linked sheet, nor the clock for a transition. The
+            // last frame's styles hold, and the restyler, which saw this
+            // frame, stays in step.
             let styles = if continues
                 && changes.count() == 0
                 && entry.interaction == interaction
+                && entry.sheets == linked.revision()
                 && !self.styles.animating()
             {
                 std::mem::take(&mut self.styles).unchanged()
@@ -655,9 +666,12 @@ impl Page {
                 // The restyler changes the styles it shares with the last
                 // frame's in place once they are let go (M5.14).
                 drop(std::mem::take(&mut self.styles));
-                entry.restyler.restyle(&self.doc, &interaction, changes)
+                entry
+                    .restyler
+                    .restyle(&self.doc, &interaction, changes, linked)
             };
             entry.interaction = interaction;
+            entry.sheets = linked.revision();
             kept.push(entry);
             styles
         })
@@ -788,7 +802,12 @@ impl Page {
                 .map(|entry| entry.restyler.transitions())
                 .unwrap_or_default()
         });
-        let styles = style_engine(viewport).style_at(&self.doc, &self.interaction(), &transitions);
+        let styles = style_engine(viewport).style_at(
+            &self.doc,
+            &self.interaction(),
+            &transitions,
+            resources.sheets(),
+        );
         self.build(
             (viewport.0, viewport.1),
             styles,
@@ -2935,6 +2954,17 @@ fn matched_rule(rule: erk_style::MatchedRule) -> MatchedRule {
                 column,
             } => RuleOrigin::Style {
                 element: element.to_bits(),
+                line,
+                column,
+            },
+            From::Linked {
+                element,
+                href,
+                line,
+                column,
+            } => RuleOrigin::Linked {
+                element: element.to_bits(),
+                href,
                 line,
                 column,
             },

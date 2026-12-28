@@ -4,7 +4,8 @@
 use erk_dom::{Document, NodeId, local_name};
 use erk_invalidation::journal::{Journal, connected};
 use erk_style::{
-    ForcedState, Interaction, Invalidation, Restyler, StyleEngine, Styles, same_style,
+    ForcedState, Interaction, Invalidation, LinkedSheets, Restyler, StyleEngine, Styles,
+    Transitions, same_style,
 };
 
 /// A document changed the way the engine's page changes it, recording each
@@ -14,6 +15,8 @@ struct Session {
     journal: Journal,
     restyler: Restyler,
     interaction: Interaction,
+    /// The linked sheets the host has given.
+    linked: LinkedSheets,
 }
 
 impl Session {
@@ -23,6 +26,7 @@ impl Session {
             journal: Journal::new_document(),
             restyler: Restyler::new(StyleEngine::new(800.0, 600.0)),
             interaction: Interaction::default(),
+            linked: LinkedSheets::default(),
         };
         session.frame();
         session
@@ -110,8 +114,13 @@ impl Session {
         let (changes, _) = self.journal.take(&self.doc);
         let styles = self
             .restyler
-            .restyle(&self.doc, &self.interaction, &changes);
-        let full = StyleEngine::new(800.0, 600.0).style_with(&self.doc, &self.interaction);
+            .restyle(&self.doc, &self.interaction, &changes, &self.linked);
+        let full = StyleEngine::new(800.0, 600.0).style_at(
+            &self.doc,
+            &self.interaction,
+            &Transitions::default(),
+            &self.linked,
+        );
         let mut stack = vec![self.doc.root()];
         while let Some(id) = stack.pop() {
             stack.extend(self.doc.children(id));

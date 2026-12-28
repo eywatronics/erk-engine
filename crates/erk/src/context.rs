@@ -86,13 +86,21 @@ pub struct MatchedRule {
 
 /// Where a matched rule came from. Lines count from 1, columns from 1 in
 /// UTF-16 code units, both in the sheet's own text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RuleOrigin {
     /// Erk's user agent sheet.
     UserAgent { line: u32, column: u32 },
     /// The sheet of `<style>` element `element`.
     Style {
         element: Node,
+        line: u32,
+        column: u32,
+    },
+    /// The linked sheet of `<link rel=stylesheet>` element `element`,
+    /// asked for as `href` (p1-contract §6).
+    Linked {
+        element: Node,
+        href: String,
         line: u32,
         column: u32,
     },
@@ -596,6 +604,17 @@ impl Context {
                         column,
                     } => RuleOrigin::Style {
                         element: self.outward(element).expect("a sheet's element has an id"),
+                        line,
+                        column,
+                    },
+                    From::Linked {
+                        element,
+                        href,
+                        line,
+                        column,
+                    } => RuleOrigin::Linked {
+                        element: self.outward(element).expect("a sheet's element has an id"),
+                        href,
                         line,
                         column,
                     },

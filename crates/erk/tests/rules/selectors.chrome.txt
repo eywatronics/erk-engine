@@ -1,7 +1,9 @@
 # Google Chrome 159.0.8154.113, page 543c0fe8c1d434d4
 0 body 0 *
+0 body = rgb(0, 0, 0)
 1 div 0 *
 1 div 0 #main
+1 div = rgb(0, 0, 0)
 2 p 0 *
 2 p 0 p
 2 p 0 .a
@@ -10,7 +12,9 @@
 2 p 0 p:first-child
 2 p 0 .a
 2 p 0 b, i, #main .a
+2 p = rgb(0, 128, 0)
 3 h2 0 *
+3 h2 = rgb(0, 0, 0)
 4 p 0 *
 4 p 0 p
 4 p 0 div > p
@@ -18,8 +22,10 @@
 4 p 0 h2 + p
 4 p 0 h2 ~ p
 4 p 1 .b
+4 p = rgb(128, 0, 128)
 5 span 0 *
 5 span 0 :where(.a, .b) span
+5 span = rgb(128, 128, 128)
 6 p 0 *
 6 p 0 p
 6 p 0 .a
@@ -31,32 +37,44 @@
 6 p 0 b, i, #main .a
 6 p 1 .b
 6 p 1 p.a.b
+6 p = rgb(0, 128, 128)
 7 b 0 *
 7 b 0 b, i, #main .a
+7 b = rgb(0, 128, 128)
 8 i 0 *
 8 i 0 b, i, #main .a
+8 i = rgb(0, 128, 128)
 9 ul 0 *
+9 ul = rgb(0, 0, 0)
 10 li 0 *
 10 li 0 li:nth-child(2n+1)
 10 li 0 li:not(.skip)
 10 li 0 :is(ul, ol) > li
+10 li = rgb(0, 0, 255)
 11 li 0 *
 11 li 0 :is(ul, ol) > li
+11 li = rgb(0, 0, 0)
 12 li 0 *
 12 li 0 li:nth-child(2n+1)
 12 li 0 li:not(.skip)
 12 li 0 :is(ul, ol) > li
 12 li 1 li:last-child
+12 li = rgb(0, 0, 255)
 13 ol 0 *
+13 ol = rgb(0, 0, 0)
 14 li 0 *
 14 li 0 li:nth-child(2n+1)
 14 li 0 li:not(.skip)
 14 li 0 :is(ul, ol) > li
 14 li 1 li:last-child
+14 li = rgb(0, 0, 255)
 15 div 0 *
 15 div 0 .grid
+15 div = rgb(0, 0, 0)
 16 input 0 *
 16 input 0 input[type="text"]
 16 input 0 body > div:last-child input
+16 input = rgb(0, 0, 0)
 17 a 0 *
 17 a 0 a[href^="https"]
+17 a = rgb(0, 0, 128)

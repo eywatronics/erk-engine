@@ -248,6 +248,33 @@ parçacığında host'un `ErkResourceFn`'i çağrılır. İstek ve yanıt yapıl
 - Demo kabuğun sağlayıcısı yalnızca açılan dosyanın dizinini ve `memory://`
   şemasını kabul eder; `file:///etc/passwd` ve kök dışına çıkan yollar
   reddedilir.
+- **Bağlı stil sayfaları** (M7.5 öncesi): `rel`'i `stylesheet` sözcüğünü
+  taşıyan (ASCII büyük-küçük harf farksız) ama `alternate`'i taşımayan,
+  `href`'i boş olmayan her `<link>` elemanının sayfası
+  `ERK_RESOURCE_STYLESHEET` ile, URL yazıldığı gibi (baştaki ve sondaki
+  boşluk atılarak) istenir. Elemanın yeri fark etmez: `<head>`'de,
+  `<body>`'de ya da gösterilmeyen bir elemanın içinde de istenir (Chrome
+  gibi).
+  - **Sıra:** sayfalar `<style>` elemanlarıyla birlikte elemanlarının
+    belge sırasıyla kaskada girer; özgüllüğü eşit iki kuraldan sonraki
+    sayfanınki kazanır.
+  - **Gelene kadar** sayfa boştur. Cevap callback'in içinden gelirse
+    kare sayfasız boyanmaz: Erk'in turu cevaplanan istekler için kareyi
+    yeniden hazırlar (§7), sayfa ilk boyanan karede vardır. Sonra gelen
+    cevap, bir `<style>`'ın metni değişmiş gibi artımlı yeniden
+    stillenir.
+  - **Yanıt:** MIME `text/css` ya da boş olmalı; başka bir tür reddedilir
+    (Chrome da standart kipte reddeder). Metin UTF-8 okunur: baştaki BOM
+    atılır, geçersiz baytlar U+FFFD olur.
+  - **Yüklenemeyen sayfa** (yanıt yok, `ERK_ERR_NOT_FOUND` ya da
+    reddedilen yanıt) boş kalır ve log'a bir uyarı gider (`ErkLogFn`,
+    `ERK_LOG_WARN`); sayfanın geri kalanı çizilir.
+  - **Bugün yok:** sayfanın içindeki `@import` (yok sayılır), `<link>`'in
+    `media` ve `disabled` öznitelikleri (`<style>`'ın `media`'sı da bugün
+    okunmuyor). Bağlı sayfadaki göreli bir `url()` host'tan yazıldığı gibi
+    istenir, sayfanın URL'sine göre çözülmez: Erk hiçbir URL'yi çözmez,
+    host göreli URL'yi belgeye göre çözer. Chrome sayfaya göre çözer; fark
+    M7 planının yürütme notlarında açık soru.
 
 ### 6.1 Erişilebilirlik bilgisi
 
@@ -408,8 +435,10 @@ okunur sorgularıyla bakar; aynı API'yi host da kullanabilir.
   `erk_node_attributes`) M3.5'te, taslağa ekleme olarak gelir.
 - **Eşleşen kurallar** (M7.1): bir elemanın son karedeki stilini veren
   kurallar, kaskadın en güçlüsünden en zayıfına: her birinin kaynağı (UA,
-  bir `<style>` elemanı, `style` özniteliği, sunum ipucu, animasyon),
-  kaynak konumu (satır 1'den, sütun 1'den UTF-16 birimiyle), seçicisi ve
+  bir `<style>` elemanı, bağlı bir stil sayfası: `<link>` elemanı ve
+  `href`'i, `style` özniteliği, sunum ipucu, animasyon), kaynak konumu
+  (sayfanın kendi metninde satır 1'den, sütun 1'den UTF-16 birimiyle),
+  seçicisi ve
   eşleşen seçicilerinin en yüksek özgüllüğü, bildirimleri (ad, değer,
   `!important`) ve her bildirimin daha güçlü bir bildirimce geçersiz
   kılınıp kılınmadığı. Mantıksal bir özellik eşlendiği fiziksel kenar
@@ -417,9 +446,8 @@ okunur sorgularıyla bakar; aynı API'yi host da kullanabilir.
   geçersiz kılar. `!important` bildirimler kendi kuralının içinde
   durur, ayrı bir giriş olmaz. Kutu ve hesaplanmış stil gibi son karenindir:
   ilk kareden önce, metinde ve gösterilmeyen elemanda `ERK_ERR_NOT_FOUND`,
-  eski id'de `ERK_ERR_STALE_NODE`. Bağlı stil sayfaları
-  (`<link rel=stylesheet>`) bugün yüklenmiyor; kaynak türü onlara yer
-  bırakıyor (M7 planı, M7.5'ten önce).
+  eski id'de `ERK_ERR_STALE_NODE`. Bağlı bir sayfa (§6) yüklenmeden
+  önce de boştur, eşleşen kuralı olmaz.
 - **Zorlanmış durumlar** (M7.1): bir elemana `:hover`, `:active`,
   `:focus`, `:focus-within` ya da `:focus-visible` kullanıcı koymuş gibi
   zorlanır ve bırakılır; birden çok eleman ve durum birlikte. Belge

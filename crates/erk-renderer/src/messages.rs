@@ -491,7 +491,7 @@ pub struct MatchedRule {
 
 /// Where a matched rule came from. Lines count from 1; columns from 1, in
 /// UTF-16 code units.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RuleOrigin {
     UserAgent {
         line: u32,
@@ -500,6 +500,14 @@ pub enum RuleOrigin {
     /// The sheet of `<style>` element `element`.
     Style {
         element: u64,
+        line: u32,
+        column: u32,
+    },
+    /// The linked sheet of `<link>` element `element`, which names it
+    /// `href` (p1-contract §6).
+    Linked {
+        element: u64,
+        href: String,
         line: u32,
         column: u32,
     },
