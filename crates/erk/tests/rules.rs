@@ -235,6 +235,46 @@ fn a_node_without_a_style_has_no_rules() {
     assert_eq!(app.matched_rules(p), Err(Status::StaleNode));
 }
 
+/// A written declaration maps to the longhands a matched rule lists for it
+/// (M7.3): DevTools strikes `padding: 2px` through by them.
+/// Siblings whose style attributes say the same share one style (Stylo's
+/// style sharing): each still has its attribute's rule, and a page rule
+/// that says the same stays the page's.
+#[test]
+fn siblings_with_the_same_style_attribute_each_have_its_rule() {
+    let mut app = app("<style>i { color: red }</style>\
+         <p><i style=\"color: red\">a</i><i style=\"color: red\">b</i></p>");
+    let both = app.query_all(None, "i").unwrap();
+    for at in both {
+        let rules = app.matched_rules(at).unwrap();
+        let origins: Vec<_> = rules.iter().map(|rule| &rule.origin).take(2).collect();
+        assert!(
+            matches!(
+                origins[..],
+                [&RuleOrigin::StyleAttribute, &RuleOrigin::Style { .. }]
+            ),
+            "{origins:?}"
+        );
+    }
+}
+
+#[test]
+fn a_property_sets_the_longhands_a_matched_rule_lists_for_it() {
+    let mut app = app(CASCADE);
+    let p = node(&app, "#t");
+    let rules = app.matched_rules(p).unwrap();
+    let listed: Vec<&str> = rules[0].declarations[1..]
+        .iter()
+        .map(|d| d.name.as_str())
+        .collect();
+    assert_eq!(app.longhands("padding").unwrap(), listed);
+    assert_eq!(app.longhands("color").unwrap(), ["color"]);
+    assert_eq!(app.longhands("--accent").unwrap(), ["--accent"]);
+    // An alias is the property it stands for.
+    assert_eq!(app.longhands("word-wrap").unwrap(), ["overflow-wrap"]);
+    assert_eq!(app.longhands("colour"), Err(Status::InvalidArgument));
+}
+
 // Chrome as the oracle for the page's rules (M7 plan, M7.1): which author
 // rules match each element, in their sheets' order. The user agent's rules
 // are Erk's own and left out; so is the order of the cascade, which Chrome

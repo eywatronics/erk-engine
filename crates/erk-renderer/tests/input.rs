@@ -355,7 +355,18 @@ fn the_highlight_is_drawn_over_the_page_and_not_into_it() {
         .display_list()
         .lines()
         .partition(|line| line.starts_with("highlight"));
-    assert_eq!(overlay, ["highlight 70 10 30x30"]);
+    // Its margin as a ring of four strips, then its content (no border,
+    // no padding): the zones of p1-contract §8.1.
+    assert_eq!(
+        overlay,
+        [
+            "highlight 60 0 50x10",
+            "highlight 60 40 50x10",
+            "highlight 60 10 10x30",
+            "highlight 100 10 10x30",
+            "highlight 70 10 30x30",
+        ]
+    );
     assert_eq!(rest, plain.display_list().lines().collect::<Vec<_>>());
     // Pixels outside the highlighted box do not change.
     let pixel = |frame: &Frame, x: usize, y: usize| {

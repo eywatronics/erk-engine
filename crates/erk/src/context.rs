@@ -471,6 +471,17 @@ impl Context {
         Ok(self.engine.style_property(self.inward(node), name)?)
     }
 
+    /// The longhands property `name` sets, in the engine's order
+    /// (p1-contract §8.1, M7.3): a shorthand's longhands, a longhand or a
+    /// custom property (`--name`) itself, an alias (`word-wrap`) as the
+    /// property it stands for. A matched rule lists a shorthand as these
+    /// ([`Context::matched_rules`]); a tool that shows the declaration as
+    /// it was written maps one to the other with it. It reads no document.
+    /// `InvalidArgument` for a name Erk does not know.
+    pub fn longhands(&self, name: &str) -> Result<Vec<String>, Status> {
+        Ok(Engine::longhands(name)?)
+    }
+
     /// Whether element `node`'s `class` holds `class`, as DOM's `classList`
     /// reads it: classes are separated by ASCII white space.
     pub fn has_class(&self, node: Node, class: &str) -> Result<bool, Status> {

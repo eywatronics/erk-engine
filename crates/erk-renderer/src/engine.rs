@@ -581,6 +581,12 @@ impl Engine {
         self.page.style_property(node, name)
     }
 
+    /// The longhands property `name` sets (M7.3): a shorthand's, or the
+    /// property itself; `InvalidArgument` for a name Erk does not know.
+    pub fn longhands(name: &str) -> Result<Vec<String>, Status> {
+        erk_style::longhands(name).map_err(|_| Status::InvalidArgument)
+    }
+
     /// `node`'s text as `textContent` reads it.
     pub fn text(&self, node: u64) -> Result<String, Status> {
         self.page.text(node)
