@@ -68,6 +68,13 @@ function settle(app: App): void {
   }
 }
 
+// Fewer turns than this in 1.5 s, the mean turn at least 1.5 ms: what a
+// turn that waits keeps to. On CI a burst of Xvfb events once ended 399
+// turns; a turn that does not wait took 110,000 to 340,000, and turns of
+// 200 ms passed as 200 us took 6,400 on Linux and 2,700 on Windows, where
+// winit's timer stretches such a wait to about 0.55 ms.
+const TURNS = 1000;
+
 function drain(app: App): void {
   app.close();
   const deadline = performance.now() + 15_000;
@@ -109,9 +116,10 @@ const CASES: Record<string, () => void | Promise<void>> = {
   },
 
   // The timeout crosses as nanoseconds: turns of 200 ms for 1.5 s are a
-  // handful. Counted, not timed one by one: under Xvfb a settled window
-  // still gets bursts of events, each ending a turn at once. A turn that
-  // did not wait would spin tens of thousands of times.
+  // handful (8 to 13 on CI). Counted, not timed one by one: under Xvfb a
+  // settled window still gets bursts of events, each ending a turn at once
+  // (399 turns once). TURNS is 2.5 times the largest burst seen and below
+  // the count of a turn that waits microseconds or not at all.
   a_turn_waits_as_long_as_it_is_told() {
     using app = window();
     settle(app);
@@ -121,7 +129,7 @@ const CASES: Record<string, () => void | Promise<void>> = {
       assert.equal(app.pump(200), true);
       turns += 1;
     }
-    assert.ok(turns < 300, `${turns} turns`);
+    assert.ok(turns < TURNS, `${turns} turns`);
     // Posted work ends a turn without a limit.
     let ran = false;
     app.post(() => {

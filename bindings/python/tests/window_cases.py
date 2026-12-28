@@ -75,6 +75,14 @@ def settle(app: erk.App) -> None:
         quiet = quiet + 1 if time.monotonic() - start >= 0.04 else 0
 
 
+# Fewer turns than this in 1.5 s, the mean turn at least 1.5 ms: what a
+# turn that waits keeps to. On CI a burst of Xvfb events once ended 399
+# turns; a turn that does not wait took 110,000 to 340,000, and turns of
+# 0.2 s passed as 200 us took 6,400 on Linux and 2,700 on Windows, where
+# winit's timer stretches such a wait to about 0.55 ms.
+TURNS = 1000
+
+
 def run_returns_when_closed() -> None:
     """`run` pumps until the window closes, here from another thread's
     posted work."""
@@ -109,11 +117,12 @@ def ctrl_c_closes_the_window() -> None:
 
 def a_turn_waits_as_long_as_it_is_told() -> None:
     """The timeout crosses as nanoseconds: turns of 0.2 s for 1.5 s are a
-    handful, and turns without a limit are few while waiting for posted
-    work. Counted, not timed one by one: under Xvfb a settled window
-    still gets bursts of events, each ending a turn at once (five turns
-    once took 0.8 ms). A turn that did not wait would spin tens of
-    thousands of times."""
+    handful (8 to 13 on CI), and turns without a limit are few while
+    waiting for posted work. Counted, not timed one by one: under Xvfb a
+    settled window still gets bursts of events, each ending a turn at once
+    (five turns once took 0.8 ms, 399 turns once came in 1.5 s). TURNS is
+    2.5 times the largest burst seen and below the count of a turn that
+    waits microseconds or not at all."""
     with window() as app:
         settle(app)
         start = time.monotonic()
@@ -121,7 +130,7 @@ def a_turn_waits_as_long_as_it_is_told() -> None:
         while time.monotonic() - start < 1.5:
             assert app.pump(0.2)
             turns += 1
-        assert turns < 300, turns
+        assert turns < TURNS, turns
 
         woken = threading.Event()
         threading.Timer(0.3, app.post, args=(woken.set,)).start()
@@ -131,7 +140,7 @@ def a_turn_waits_as_long_as_it_is_told() -> None:
             assert app.pump(None)
             turns += 1
         waited = time.monotonic() - start
-        assert turns < 300, turns
+        assert turns < TURNS, turns
         assert 0.25 <= waited < 30, waited
 
         app.close()
