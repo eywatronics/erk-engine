@@ -234,7 +234,17 @@ fn devtools_frame_has_the_pick_button_and_the_elements_tab() {
     let tool = fixture.tool();
     let tabs = tool.query_all(None, ".tab").unwrap();
     let titles: Vec<String> = tabs.iter().map(|tab| tool.text(*tab).unwrap()).collect();
-    assert_eq!(titles, ["Elements"]);
+    assert_eq!(
+        titles,
+        [
+            "Elements",
+            "Events",
+            "Performance",
+            "Console",
+            "Resources",
+            "Accessibility"
+        ]
+    );
     assert!(tool.has_class(tabs[0], "active").unwrap());
     assert!(tool.node_box(fixture.pick_button()).is_ok());
 }

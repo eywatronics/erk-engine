@@ -12,9 +12,10 @@ use crate::Tool;
 const PAGE: &str = include_str!("ui/devtools.html");
 
 /// The frame's style, then each panel's.
-const STYLES: [&str; 2] = [
+const STYLES: [&str; 3] = [
     include_str!("ui/devtools.css"),
     include_str!("ui/elements.css"),
+    include_str!("ui/monitors.css"),
 ];
 
 /// DevTools' document as its app loads it.

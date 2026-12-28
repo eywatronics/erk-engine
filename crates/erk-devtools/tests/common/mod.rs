@@ -156,6 +156,94 @@ impl Fixture {
         Some(tool.text(row).unwrap())
     }
 
+    /// Show the panel titled `title`, then a turn.
+    pub fn show(&mut self, title: &str) {
+        assert!(
+            self.devtools.show_panel(&mut self.app, title),
+            "no panel {title}"
+        );
+        self.tick();
+    }
+
+    /// The panel on screen.
+    pub fn active_panel(&self) -> Node {
+        self.tool().query(None, ".panel.active").unwrap().unwrap()
+    }
+
+    /// The entries of the panel on screen that show a line, top to bottom.
+    pub fn entries(&self) -> Vec<Node> {
+        let tool = self.tool();
+        tool.query_all(Some(self.active_panel()), ".entry")
+            .unwrap()
+            .into_iter()
+            .filter(|entry| !tool.has_class(*entry, "gone").unwrap())
+            .collect()
+    }
+
+    /// Each entry on screen as its runs of text.
+    pub fn cells(&self) -> Vec<Vec<String>> {
+        let tool = self.tool();
+        self.entries()
+            .into_iter()
+            .map(|entry| {
+                tool.children(entry)
+                    .unwrap()
+                    .into_iter()
+                    .map(|span| tool.text(span).unwrap())
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Each entry on screen as one line of text.
+    pub fn texts(&self) -> Vec<String> {
+        let tool = self.tool();
+        self.entries()
+            .into_iter()
+            .map(|entry| tool.text(entry).unwrap())
+            .collect()
+    }
+
+    /// The first entry on screen whose text is `text`.
+    pub fn entry(&self, text: &str) -> Node {
+        let at = self
+            .texts()
+            .iter()
+            .position(|line| line == text)
+            .unwrap_or_else(|| panic!("no entry {text:?} in {:#?}", self.texts()));
+        self.entries()[at]
+    }
+
+    /// The run of entry `entry` whose text is `text`.
+    pub fn run(&self, entry: Node, text: &str) -> Node {
+        let tool = self.tool();
+        tool.children(entry)
+            .unwrap()
+            .into_iter()
+            .find(|span| tool.text(*span).unwrap() == text)
+            .unwrap_or_else(|| panic!("no run {text:?} in {:?}", tool.text(entry)))
+    }
+
+    /// The class of `node` in DevTools' document.
+    pub fn class(&self, node: Node) -> String {
+        self.tool().attr(node, "class").unwrap().unwrap_or_default()
+    }
+
+    /// The page's `node`, picked on the page with DevTools' pick mode.
+    pub fn pick(&mut self, node: Node) {
+        let pick = self.pick_button();
+        self.click_tool(pick);
+        self.click_page(node);
+    }
+
+    /// The wheel turned by `dy` over DevTools' `node`, then a turn.
+    pub fn wheel_over(&mut self, node: Node, dy: f32) {
+        let found = self.tool().node_box(node).expect("on screen");
+        let (x, y) = (found.x + found.width / 2.0, found.y + found.height / 2.0);
+        self.tool_input(wheel(dy, x, y));
+        self.tick();
+    }
+
     pub fn pick_button(&self) -> Node {
         self.tool().query(None, "#pick").unwrap().unwrap()
     }

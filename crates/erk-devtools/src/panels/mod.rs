@@ -5,7 +5,14 @@
 
 use erk::{App, Context, Node, Status};
 
+pub(crate) mod accessibility;
+pub(crate) mod console;
 pub(crate) mod elements;
+pub(crate) mod events;
+pub(crate) mod list;
+pub(crate) mod monitors;
+pub(crate) mod performance;
+pub(crate) mod resources;
 
 /// What every panel does, turn after turn: follow the page, then show it.
 pub(crate) trait Panel {
@@ -34,10 +41,14 @@ pub(crate) trait Panel {
 pub(crate) struct Shared {
     /// The node selected: in the tree, or picked on the page.
     pub(crate) selected: Option<Node>,
-    /// Picked on the page since the last turn: Elements goes to it.
+    /// Picked on the page, or selected in another panel, since the last
+    /// turn: Elements goes to it.
     pub(crate) picked: Option<Node>,
     /// DevTools started the pick mode, and it has not ended.
     pub(crate) picking: bool,
     /// DevTools highlighted a node on the page.
     pub(crate) highlighted: bool,
+    /// A panel asks for the panel of this title to show (Events sends the
+    /// user to Elements).
+    pub(crate) show: Option<&'static str>,
 }

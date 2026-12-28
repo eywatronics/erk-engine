@@ -38,6 +38,7 @@ use erk::{
 };
 
 use crate::panels::elements::Elements;
+use crate::panels::monitors::Monitors;
 use crate::panels::{Panel, Shared};
 
 /// How DevTools opens, and what its own app is.
@@ -186,6 +187,19 @@ impl DevTools {
         self.0.borrow().open.as_ref().map(|open| open.attachment)
     }
 
+    /// Show the panel whose tab is titled `title` (`"Console"`): whether
+    /// DevTools is open and has it.
+    pub fn show_panel(&self, app: &mut App, title: &str) -> bool {
+        let mut tool = self.0.borrow_mut();
+        let Some(open) = tool.open.as_mut() else {
+            return false;
+        };
+        let Some(own) = app.attached_mut(open.attachment) else {
+            return false;
+        };
+        open.session.activate(own, title)
+    }
+
     /// The node selected in Elements: in the tree, or picked on the page.
     pub fn selected(&self) -> Option<Node> {
         let tool = self.0.borrow();
@@ -250,6 +264,9 @@ pub(crate) struct Session {
     frame: ui::Frame,
     pub(crate) shared: Shared,
     pub(crate) elements: Elements,
+    pub(crate) monitors: Monitors,
+    /// The tabs' titles, in order.
+    titles: Vec<&'static str>,
     /// The document node's children at the last turn. A new document
     /// keeps the document node's id but none of its children's: when
     /// every one of them is gone, the page shows another document.
@@ -272,13 +289,21 @@ impl Session {
         page: &mut Context,
     ) -> Result<Self, Status> {
         let mut elements = Elements::default();
-        let frame = ui::Frame::mount(own, &[elements.title()])?;
+        let window = (options.config.width, options.config.height);
+        let mut monitors = Monitors::new(window);
+        let mut titles = vec![elements.title()];
+        let monitors_at = titles.len();
+        titles.extend(monitors.titles());
+        let frame = ui::Frame::mount(own, &titles)?;
         elements.mount(own, frame.panels[0])?;
         elements.guess_viewport(options.config.height);
+        monitors.mount(own, &frame.panels[monitors_at..])?;
         let mut session = Self {
             frame,
             shared: Shared::default(),
             elements,
+            monitors,
+            titles,
             top: page.children(page.root()).unwrap_or_default(),
             seen: 0,
             observing: false,
@@ -302,8 +327,10 @@ impl Session {
     ) -> Result<(), Status> {
         ui::listen(own, &self.frame, tool)?;
         panels::elements::listen(own, &self.elements, tool)?;
+        panels::monitors::listen(own, &self.monitors, tool)?;
         // The key closes DevTools from its own window too; the wheel over
-        // the tree scrolls it (Erk has no scroll offset to read, M7.2).
+        // the tree or a list scrolls it (Erk has no scroll offset to read,
+        // M7.2).
         let tool = Rc::clone(tool);
         own.intercept_input(move |own, input| {
             if let Some(key) = &key
@@ -317,10 +344,12 @@ impl Session {
                 return true;
             }
             match input {
-                Input::Wheel { dy, x, y, .. } => tool
-                    .borrow_mut()
-                    .session()
-                    .is_some_and(|session| session.elements.wheel(own, *x, *y, *dy)),
+                Input::Wheel { dy, x, y, .. } => {
+                    tool.borrow_mut().session().is_some_and(|session| {
+                        session.elements.wheel(own, *x, *y, *dy)
+                            || session.monitors.wheel(own, *x, *y, *dy)
+                    })
+                }
                 _ => false,
             }
         });
@@ -346,6 +375,8 @@ impl Session {
             self.shared.picking = false;
         }
         self.elements.follow(page, &mut self.shared, changed);
+        // After Elements: what it selected, they show.
+        self.monitors.follow(page, &mut self.shared, changed);
     }
 
     /// Whether the page recorded a change DevTools shows since the last
@@ -374,7 +405,19 @@ impl Session {
     /// Show what was followed in DevTools' document.
     fn show(&mut self, own: &mut App) {
         self.frame.show_picking(own, self.shared.picking);
+        if let Some(title) = self.shared.show.take() {
+            self.activate(own, title);
+        }
         self.elements.show(own);
+        self.monitors.show(own);
+    }
+
+    /// Show the panel titled `title`; whether there is one.
+    fn activate(&mut self, own: &mut Context, title: &str) -> bool {
+        let Some(at) = self.titles.iter().position(|of| *of == title) else {
+            return false;
+        };
+        self.frame.activate(own, at).is_ok()
     }
 
     /// Take back what DevTools left on the page.
