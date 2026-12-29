@@ -1,8 +1,8 @@
 //! The demo host's resource provider (p1-contract §6).
 //!
 //! Erk reads no file; the host does, and decides what content may reach.
-//! This one serves a relative URL from the opened page's directory and
-//! nothing outside it: an absolute path, a `file:` or any other scheme, and
+//! This one serves images and style sheets by relative URL from the opened
+//! page's directory and nothing outside it: an absolute path, a `file:` or any other scheme, and
 //! a `..` that climbs out of the directory are refused, so a page cannot
 //! read `file:///etc/passwd`. `memory://` is the scheme for assets an
 //! application embeds; the demo embeds none yet, so it finds nothing.
@@ -13,9 +13,13 @@ use std::path::{Path, PathBuf};
 
 use erk::{ResourceKind, ResourceRequest, Responder};
 
+use crate::watch::Served;
+
 pub(crate) struct Provider {
     /// The opened page's directory, resolved; `None` if it cannot be.
     root: Option<PathBuf>,
+    /// Where each served URL and its file go, for `--watch`.
+    served: Option<Served>,
 }
 
 impl Provider {
@@ -28,6 +32,15 @@ impl Provider {
         };
         Self {
             root: directory.canonicalize().ok(),
+            served: None,
+        }
+    }
+
+    /// Note each URL served from a file, and the file, in `served`.
+    pub(crate) fn recording(self, served: Served) -> Self {
+        Self {
+            served: Some(served),
+            ..self
         }
     }
 
@@ -41,7 +54,7 @@ impl Provider {
 
     /// The MIME type and bytes the page's directory has for `request`.
     fn find(&self, request: &ResourceRequest) -> Option<(&'static str, Vec<u8>)> {
-        if request.kind != ResourceKind::Image {
+        if request.kind == ResourceKind::Font {
             return None;
         }
         let url = request.url.trim();
@@ -65,8 +78,12 @@ impl Provider {
         {
             Some("png") => "image/png",
             Some("jpg" | "jpeg") => "image/jpeg",
+            Some("css") => "text/css",
             _ => "",
         };
+        if let Some(served) = &self.served {
+            served.borrow_mut().push((request.url.clone(), resolved));
+        }
         Some((mime, data))
     }
 }
@@ -90,6 +107,7 @@ mod tests {
         let site = base.join("site");
         std::fs::create_dir_all(site.join("img")).unwrap();
         std::fs::write(site.join("img/logo.png"), b"\x89PNG\r\n\x1a\nrest").unwrap();
+        std::fs::write(site.join("app.css"), b"p { color: red }").unwrap();
         std::fs::write(base.join("secret.png"), b"secret").unwrap();
         let page = site.join("page.html");
         std::fs::write(&page, "<p>x</p>").unwrap();
@@ -132,14 +150,46 @@ mod tests {
     }
 
     #[test]
-    fn only_images_come_from_the_page_directory() {
+    fn style_sheets_come_from_the_page_directory_too() {
         let (_base, provider) = site();
-        for kind in [ResourceKind::Font, ResourceKind::Stylesheet] {
-            let asked = ResourceRequest {
-                kind,
-                ..request("img/logo.png")
-            };
-            assert!(provider.find(&asked).is_none(), "{kind:?}");
+        let asked = ResourceRequest {
+            kind: ResourceKind::Stylesheet,
+            ..request("app.css")
+        };
+        let (mime, data) = provider.find(&asked).expect("the sheet is served");
+        assert_eq!((mime, &data[..]), ("text/css", &b"p { color: red }"[..]));
+    }
+
+    #[test]
+    fn fonts_do_not_come_from_the_page_directory() {
+        let (_base, provider) = site();
+        let asked = ResourceRequest {
+            kind: ResourceKind::Font,
+            ..request("img/logo.png")
+        };
+        assert!(provider.find(&asked).is_none());
+    }
+
+    #[test]
+    fn a_recording_provider_notes_each_served_url_and_its_file() {
+        let (base, provider) = site();
+        let served = Served::default();
+        let provider = provider.recording(served.clone());
+        for url in [
+            "img/logo.png",
+            "img/../app.css",
+            "missing.png",
+            "../secret.png",
+        ] {
+            let _ = provider.find(&request(url));
         }
+        let site = base.join("site").canonicalize().unwrap();
+        assert_eq!(
+            *served.borrow(),
+            [
+                ("img/logo.png".to_owned(), site.join("img").join("logo.png")),
+                ("img/../app.css".to_owned(), site.join("app.css")),
+            ]
+        );
     }
 }

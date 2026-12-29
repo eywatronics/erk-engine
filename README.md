@@ -348,6 +348,21 @@ on the GPU through OpenGL rather than the platform's own API (DX12 on
 Windows): less memory, slower painting. Screenshots, golden images and the
 reference tests always use vello_cpu.
 
+The page's images and style sheets come from its directory, and nothing
+outside it. `--watch` shows the page's files as they are saved (hot
+reload):
+
+```sh
+cargo run -p erk-shell -- --watch examples/merhaba.html
+```
+
+A changed style sheet or image keeps the page's state: the text typed in
+a field, the focus and the selection stay, and only what the sheet's rules
+match is styled again. A changed HTML file loads the page again. The shell
+polls the files four times a second from its own loop, with the watcher in
+`erk-devtools` (`erk_devtools::watch`), which any host serving files can
+use. F12 opens DevTools; `--help` lists the flags.
+
 ## Project layout
 
 ```

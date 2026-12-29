@@ -66,3 +66,13 @@ fn bad_arguments_print_usage() {
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("usage:"));
 }
+
+#[test]
+fn help_names_every_flag_and_succeeds() {
+    let output = erk().arg("--help").output().expect("erk runs");
+    assert_eq!(output.status.code(), Some(0));
+    let help = String::from_utf8_lossy(&output.stdout);
+    for flag in ["--cpu", "--gl", "--watch", "--screenshot"] {
+        assert!(help.contains(flag), "{flag} in {help}");
+    }
+}
