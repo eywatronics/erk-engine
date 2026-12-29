@@ -100,7 +100,7 @@ def test_the_library_stays_loaded_until_the_process_ends():
 
 
 def test_the_abi_version_is_the_one_the_binding_was_written_for():
-    assert ll.ABI_VERSION == (0 << 16) | 21
+    assert ll.ABI_VERSION == (0 << 16) | 22
     assert ll.abi_version() == ll.ABI_VERSION
     assert ll.lib.ERK_ABI_VERSION == ll.ABI_VERSION
 
