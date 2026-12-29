@@ -41,7 +41,10 @@ use erk::{
     Status,
 };
 
+use crate::panels::computed::Computed;
 use crate::panels::elements::Elements;
+use crate::panels::layout::Layout;
+use crate::panels::styles::Styles;
 use crate::panels::{Panel, Shared};
 
 /// How DevTools opens, and what its own app is.
@@ -254,6 +257,9 @@ pub(crate) struct Session {
     frame: ui::Frame,
     pub(crate) shared: Shared,
     pub(crate) elements: Elements,
+    pub(crate) styles: Styles,
+    pub(crate) computed: Computed,
+    pub(crate) layout: Layout,
     /// The document node's children at the last turn. A new document
     /// keeps the document node's id but none of its children's: when
     /// every one of them is gone, the page shows another document.
@@ -276,13 +282,31 @@ impl Session {
         page: &mut Context,
     ) -> Result<Self, Status> {
         let mut elements = Elements::default();
-        let frame = ui::Frame::mount(own, &[elements.title()])?;
+        let mut styles = Styles::new(options.config.height);
+        let mut computed = Computed::default();
+        let mut layout = Layout::default();
+        let titles = [
+            elements.title(),
+            styles.title(),
+            computed.title(),
+            layout.title(),
+        ];
+        let frame = ui::Frame::mount(own, &titles)?;
         elements.mount(own, frame.panels[0])?;
         elements.guess_viewport(options.config.height);
+        styles.mount(own, frame.panels[1])?;
+        computed.mount(own, frame.panels[2])?;
+        layout.mount(own, frame.panels[3])?;
         let mut session = Self {
             frame,
-            shared: Shared::default(),
+            shared: Shared {
+                active: titles[0],
+                ..Shared::default()
+            },
             elements,
+            styles,
+            computed,
+            layout,
             top: page.children(page.root()).unwrap_or_default(),
             seen: 0,
             observing: false,
@@ -306,8 +330,10 @@ impl Session {
     ) -> Result<(), Status> {
         ui::listen(own, &self.frame, tool)?;
         panels::elements::listen(own, &self.elements, tool)?;
+        panels::styles::listen(own, self.frame.panels[1], tool)?;
+        panels::computed::listen(own, self.frame.panels[2], tool)?;
         // The key closes DevTools from its own window too; the wheel over
-        // the tree scrolls it (Erk has no scroll offset to read, M7.2).
+        // a list scrolls it (Erk has no scroll offset to read, M7.2).
         let tool = Rc::clone(tool);
         own.intercept_input(move |own, input| {
             if let Some(key) = &key
@@ -321,10 +347,13 @@ impl Session {
                 return true;
             }
             match input {
-                Input::Wheel { dy, x, y, .. } => tool
-                    .borrow_mut()
-                    .session()
-                    .is_some_and(|session| session.elements.wheel(own, *x, *y, *dy)),
+                Input::Wheel { dy, x, y, .. } => {
+                    tool.borrow_mut().session().is_some_and(|session| {
+                        session.elements.wheel(own, *x, *y, *dy)
+                            || session.styles.wheel(own, *x, *y, *dy)
+                            || session.computed.wheel(own, *x, *y, *dy)
+                    })
+                }
                 _ => false,
             }
         });
@@ -341,37 +370,49 @@ impl Session {
                 // A new document: nothing of the old one is left to show.
                 self.shared.selected = None;
                 self.elements.reset();
+                self.styles.reset();
+                self.computed.reset();
+                self.layout.reset();
             }
             self.top = top;
             changed = true;
         }
-        changed |= self.changed(page);
+        let (shows, any) = self.changed(page);
+        changed |= shows;
+        self.shared.page_changed = changed || any;
         if !page.picking() {
             self.shared.picking = false;
         }
         self.elements.follow(page, &mut self.shared, changed);
+        self.styles.follow(page, &mut self.shared, changed);
+        self.computed.follow(page, &mut self.shared, changed);
+        self.layout.follow(page, &mut self.shared, changed);
     }
 
-    /// Whether the page recorded a change DevTools shows since the last
-    /// turn: the tree's shape, a text, an attribute. Without records (the
-    /// host stopped observing) every turn may have changed it.
-    fn changed(&mut self, page: &Context) -> bool {
+    /// Whether the page recorded a change since the last turn: one the
+    /// tree shows (its shape, a text, an attribute), and one of any kind.
+    /// Without records (the host stopped observing) every turn may have
+    /// changed anything.
+    fn changed(&mut self, page: &Context) -> (bool, bool) {
         let Some(records) = page.records() else {
-            return true;
+            return (true, true);
         };
         let causes = &records.causes;
         let total = causes.dropped() + causes.len() as u64;
         let new = total.checked_sub(self.seen);
         self.seen = total;
         match new.map(usize::try_from) {
-            Some(Ok(0)) => false,
+            Some(Ok(0)) => (false, false),
             // More than the ring kept, or rings started anew: all of it.
-            Some(Ok(new)) if new <= causes.len() => causes
-                .iter()
-                .rev()
-                .take(new)
-                .any(|record| panels::elements::shows(record.cause)),
-            _ => true,
+            Some(Ok(new)) if new <= causes.len() => {
+                let shows = causes
+                    .iter()
+                    .rev()
+                    .take(new)
+                    .any(|record| panels::elements::shows(record.cause));
+                (shows, true)
+            }
+            _ => (true, true),
         }
     }
 
@@ -379,6 +420,18 @@ impl Session {
     fn show(&mut self, own: &mut App) {
         self.frame.show_picking(own, self.shared.picking);
         self.elements.show(own);
+        self.styles.show(own);
+        self.computed.show(own);
+        self.layout.show(own);
+    }
+
+    /// Show the panel titled `title` and mark its tab.
+    pub(crate) fn activate(&mut self, own: &mut Context, title: &'static str) {
+        if let Some(index) = self.frame.titles.iter().position(|t| *t == title)
+            && self.frame.activate(own, index).is_ok()
+        {
+            self.shared.active = title;
+        }
     }
 
     /// Take back what DevTools left on the page.
@@ -388,6 +441,9 @@ impl Session {
         }
         if self.shared.highlighted {
             let _ = page.highlight(None);
+        }
+        for (node, state) in self.shared.forced {
+            let _ = page.force_state(node, state, false);
         }
         if self.observing {
             page.stop_observing();

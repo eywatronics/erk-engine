@@ -215,6 +215,78 @@ fn the_highlight_changes_the_frame_and_nothing_in_the_document() {
     assert_eq!(app.frame().unwrap().rgba(), plain.as_slice());
 }
 
+/// A box's highlight tints its margin, border, padding and content, each in
+/// Chrome's colour and none over another (M7.3, p1-contract §8.1); an
+/// inline element split over two lines tints each line in the content's.
+#[test]
+fn the_highlight_tints_each_zone_of_the_box_model() {
+    let mut app = app("<body style=\"margin: 0; background: white\">\
+         <div id=\"box\" style=\"margin: 10px; border: 6px solid white; padding: 8px; \
+         width: 20px; height: 20px\"></div>\
+         <p style=\"width: 60px; margin: 0\"><span id=\"words\">aa bb cc dd ee</span></p>\
+         <div id=\"pulled\" style=\"position: absolute; left: 100px; top: 70px; \
+         margin: 10px -10px 0 0; width: 30px; height: 10px\"></div></body>");
+    let target = node(&app, "#box");
+    app.highlight(Some(target)).unwrap();
+    app.tick(1);
+    let frame = app.frame().unwrap();
+    let pixel = |x: usize, y: usize| {
+        let at = (y * 200 + x) * 4;
+        frame.rgba()[at..at + 4].to_vec()
+    };
+    // A colour of alpha `a` over white.
+    let over_white = |[r, g, b, a]: [u8; 4]| {
+        [r, g, b].map(|c| (c as u32 * a as u32 + 255 * (255 - a as u32)) / 255)
+    };
+    let near = |got: Vec<u8>, color: [u8; 4], zone: &str| {
+        let want = over_white(color);
+        let close = (0..3).all(|c| (got[c] as i32 - want[c] as i32).abs() <= 1);
+        assert!(close, "{zone}: {got:?}, not {want:?}");
+    };
+    // The box: margin 0–10, border 10–16, padding 16–24, content 24–44,
+    // then back out on the far side.
+    let zones = [
+        (5, [246, 178, 107, 166], "margin"),
+        (13, [255, 229, 153, 166], "border"),
+        (20, [147, 196, 125, 140], "padding"),
+        (34, [111, 168, 220, 166], "content"),
+        (48, [147, 196, 125, 140], "padding, far side"),
+        (55, [255, 229, 153, 166], "border, far side"),
+        (63, [246, 178, 107, 166], "margin, far side"),
+    ];
+    for (at, color, zone) in zones {
+        near(pixel(at, 34), color, zone);
+        near(pixel(34, at), color, zone);
+    }
+    // Beyond the margin, nothing.
+    assert_eq!(pixel(70, 34), [255, 255, 255, 255]);
+
+    let words = node(&app, "#words");
+    app.highlight(Some(words)).unwrap();
+    app.tick(2);
+    let frame = app.frame().unwrap();
+    let lit = |x: usize, y: usize| frame.rgba()[(y * 200 + x) * 4] != 255;
+    // Two lines of the span (about 22 rows each), both tinted, and nothing
+    // of the box any more.
+    let lines = (68..120).filter(|y| lit(5, *y)).count();
+    assert!(lines > 30, "{lines} rows of the span tinted");
+    assert!(!lit(5, 34));
+
+    // A negative margin is none: the margin above spans the border box
+    // (100–130), not the box less the negative side.
+    let pulled = node(&app, "#pulled");
+    app.highlight(Some(pulled)).unwrap();
+    app.tick(3);
+    let frame = app.frame().unwrap();
+    let pixel = |x: usize, y: usize| frame.rgba()[(y * 200 + x) * 4..][..4].to_vec();
+    near(pixel(125, 75), [246, 178, 107, 166], "margin above");
+    assert_eq!(
+        pixel(135, 85),
+        [255, 255, 255, 255],
+        "no margin to the right"
+    );
+}
+
 #[test]
 fn each_painted_frame_has_its_stage_timings() {
     let mut app = App::headless(Config {

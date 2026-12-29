@@ -172,6 +172,15 @@ pub(crate) fn matched_rules(
     );
     let matches_now = tree.node(id).id().is_some();
 
+    // Stylo shares a sibling's style when their style attributes say the
+    // same (`have_same_style_attribute`): the cascade then holds the
+    // sibling's block, equal to the element's own but not it.
+    let own_attribute = |block: &Arc<Locked<PropertyDeclarationBlock>>| {
+        style_attribute.is_some_and(|own| {
+            Arc::ptr_eq(own, block) || *own.read_with(&read) == *block.read_with(&read)
+        })
+    };
+
     // One rule per block, where its normal declarations stand.
     path.iter()
         .filter(|(_, level)| !level.is_important())
@@ -204,6 +213,10 @@ pub(crate) fn matched_rules(
                         Some(rule.selectors.to_css_string()),
                         specificity,
                     )
+                } else if own_attribute(block) {
+                    // After the sheets: a rule that says the same as the
+                    // attribute is the sheet's.
+                    (RuleOrigin::StyleAttribute, None, None)
                 } else {
                     let origin = match level.origin() {
                         CascadeOrigin::PresHints => RuleOrigin::Presentational,

@@ -85,6 +85,23 @@ pub fn remove_style_property(style: &str, name: &str) -> Result<String, InvalidP
     Ok(serialize(&block))
 }
 
+/// The longhands property `name` sets, in Stylo's order: a shorthand's
+/// longhands, a longhand or a custom property itself, an alias as the
+/// property it stands for (M7.3: DevTools maps a written declaration to
+/// the longhands a matched rule lists).
+pub fn longhands(name: &str) -> Result<Vec<String>, InvalidProperty> {
+    Ok(match property(name)? {
+        PropertyId::NonCustom(id) => match id.longhand_or_shorthand() {
+            Ok(longhand) => vec![longhand.name().to_owned()],
+            Err(shorthand) => shorthand
+                .longhands()
+                .map(|longhand| longhand.name().to_owned())
+                .collect(),
+        },
+        PropertyId::Custom(_) => vec![name.to_owned()],
+    })
+}
+
 /// Property `name`'s value in the inline style `style`, serialized; `None`
 /// when it is not set (or, for a shorthand, not all its longhands are).
 pub fn style_property(style: &str, name: &str) -> Result<Option<String>, InvalidProperty> {

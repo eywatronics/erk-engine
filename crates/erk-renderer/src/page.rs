@@ -1054,12 +1054,12 @@ impl Page {
             self::hits(&list.items)
         };
         if let Some(node) = self.highlight {
-            list.items.extend(
-                hits.iter()
-                    .filter(|hit| hit.node == node)
-                    .filter_map(HitRegion::frame)
-                    .map(DisplayItem::Highlight),
-            );
+            let frames: Vec<Rect> = hits
+                .iter()
+                .filter(|hit| hit.node == node)
+                .filter_map(HitRegion::frame)
+                .collect();
+            list.items.extend(highlight(&frames, layouts.get(node)));
         }
         let (laid_out, shaped) = if reused { (0, 0) } else { layouts.counts() };
         // Waking a sleeping paragraph shapes it again (M5.13).
@@ -2995,6 +2995,83 @@ fn matched_rule(rule: erk_style::MatchedRule) -> MatchedRule {
             })
             .collect(),
     }
+}
+
+/// The highlight over a node whose border boxes on the page are `frames`
+/// (p1-contract §8.1): one box with a layout shows its four zones, each in
+/// its colour and none over another, margins below zero left out; the
+/// fragments of an inline element, which have no box model, the content's
+/// colour each.
+fn highlight(frames: &[Rect], layout: Option<&taffy::Layout>) -> Vec<DisplayItem> {
+    use crate::display::{
+        HIGHLIGHT_BORDER, HIGHLIGHT_CONTENT, HIGHLIGHT_MARGIN, HIGHLIGHT_PADDING,
+    };
+    let ([border_box], Some(layout)) = (frames, layout) else {
+        return frames
+            .iter()
+            .map(|frame| DisplayItem::Highlight(*frame, HIGHLIGHT_CONTENT))
+            .collect();
+    };
+    let sides = |rect: &taffy::Rect<f32>| [rect.top, rect.right, rect.bottom, rect.left];
+    // Grown by `by` (top, right, bottom, left), or shrunk where it is
+    // negative, never below nothing.
+    let grow = |frame: Rect, [top, right, bottom, left]: [f32; 4]| Rect {
+        x: frame.x - left,
+        y: frame.y - top,
+        width: (frame.width + left + right).max(0.0),
+        height: (frame.height + top + bottom).max(0.0),
+    };
+    let margin_box = grow(*border_box, sides(&layout.margin).map(|side| side.max(0.0)));
+    let padding_box = grow(*border_box, sides(&layout.border).map(|side| -side));
+    let content_box = grow(padding_box, sides(&layout.padding).map(|side| -side));
+    let mut items = Vec::new();
+    for (outer, inner, color) in [
+        (margin_box, *border_box, HIGHLIGHT_MARGIN),
+        (*border_box, padding_box, HIGHLIGHT_BORDER),
+        (padding_box, content_box, HIGHLIGHT_PADDING),
+    ] {
+        // The ring between the two: the strips above and below, then the
+        // ones to the left and right of the inner box.
+        let (top, bottom) = (
+            inner.y - outer.y,
+            outer.y + outer.height - inner.y - inner.height,
+        );
+        let (left, right) = (
+            inner.x - outer.x,
+            outer.x + outer.width - inner.x - inner.width,
+        );
+        for strip in [
+            Rect {
+                height: top,
+                ..outer
+            },
+            Rect {
+                y: inner.y + inner.height,
+                height: bottom,
+                ..outer
+            },
+            Rect {
+                y: inner.y,
+                width: left,
+                height: inner.height,
+                ..outer
+            },
+            Rect {
+                x: inner.x + inner.width,
+                y: inner.y,
+                width: right,
+                height: inner.height,
+            },
+        ] {
+            if strip.width > 0.0 && strip.height > 0.0 {
+                items.push(DisplayItem::Highlight(strip, color));
+            }
+        }
+    }
+    if content_box.width > 0.0 && content_box.height > 0.0 {
+        items.push(DisplayItem::Highlight(content_box, HIGHLIGHT_CONTENT));
+    }
+    items
 }
 
 fn box_model(layouts: &layout::Layouts, scrolling: &Scrolling, id: NodeId) -> Option<BoxModel> {

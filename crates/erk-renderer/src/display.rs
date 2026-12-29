@@ -58,9 +58,14 @@ pub(crate) struct TextFragment {
     pub(crate) height: f32,
 }
 
-/// The colour of the highlight overlay, as browsers' developer tools tint a
-/// selected element's box.
-pub(crate) const HIGHLIGHT: Rgba = [111, 168, 220, 166];
+/// The colours of the highlight overlay's zones, as Chrome's developer
+/// tools tint a selected element's box model (p1-contract §8.1): its
+/// margin, border, padding and content. DevTools' Layout panel shows the
+/// box model in the same colours.
+pub(crate) const HIGHLIGHT_MARGIN: Rgba = [246, 178, 107, 166];
+pub(crate) const HIGHLIGHT_BORDER: Rgba = [255, 229, 153, 166];
+pub(crate) const HIGHLIGHT_PADDING: Rgba = [147, 196, 125, 140];
+pub(crate) const HIGHLIGHT_CONTENT: Rgba = [111, 168, 220, 166];
 
 /// An overlay scroll bar's thumb, shown while the pointer is over its
 /// scroll container: its thickness, its gap to the edge, its shortest length.
@@ -719,7 +724,7 @@ fn shift(item: &mut DisplayItem, (dx, dy): (f32, f32)) {
         | DisplayItem::Border { frame: f, .. }
         | DisplayItem::PushClip { frame: f, .. }
         | DisplayItem::Hit { frame: f, .. }
-        | DisplayItem::Highlight(f) => frame(f),
+        | DisplayItem::Highlight(f, _) => frame(f),
         DisplayItem::Shadow { frame: f, clip, .. } => {
             frame(f);
             frame(clip);
@@ -963,7 +968,7 @@ impl DisplayList {
                     let _ = writeln!(out, "end clip");
                 }
                 DisplayItem::Hit { .. } => {}
-                DisplayItem::Highlight(frame) => {
+                DisplayItem::Highlight(frame, _) => {
                     let _ = writeln!(
                         out,
                         "highlight {} {} {}x{}",
