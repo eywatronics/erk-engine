@@ -317,7 +317,7 @@ Yeni bir dış bağımlılık beklenmiyor; gelirse karar olarak buraya yazılır
 
 ### M7.5 öncesi: Bağlı stil sayfaları
 
-- [ ] `<link rel=stylesheet href>` host'un kaynak callback'inden yükleniyor
+- [x] `<link rel=stylesheet href>` host'un kaynak callback'inden yükleniyor
   (p1-contract §6), sayfalar belge sırasında kaskada giriyor; eşleşen
   kurallarda kaynağı bağlı sayfa (`href`, satır, sütun). Test: `<style>`
   ile sırası karışık bağlı sayfalar Chrome'la aynı sırada; yüklenemeyen
@@ -325,13 +325,15 @@ Yeni bir dış bağımlılık beklenmiyor; gelirse karar olarak buraya yazılır
 
 ### M7.5: Hot reload
 
-- [ ] p1-contract §6: `resource_changed(url)`. Stil sayfası artımlı yeniden
+- [x] p1-contract §6: `resource_changed(url)`. Stil sayfası artımlı yeniden
   stilleniyor, görüntü yeniden çözülüyor.
-- [ ] Test: bir alana yazılmış metin, odak ve seçim, bir CSS kaynağı
+- [x] Test: bir alana yazılmış metin, odak ve seçim, bir CSS kaynağı
   değişince duruyor; değişen sayfanın kuralları uygulanıyor; başka sayfanın
   eşleşebileceği elemanlar yeniden stillenmiyor.
 - [ ] Dosya izleme yardımcısı (`erk-devtools`, yoklama) ve
   `erk-shell --watch`: CSS durum korunarak, HTML belge yeniden yüklenerek.
+  M7.2'yi bekliyor: `erk-devtools` crate'i orada kuruluyor (yürütme
+  notları, M7.5).
 
 ### M7.6: C-ABI ve bağlamalar
 
@@ -469,3 +471,32 @@ notlarına yazılır (M5'in yöntemi).
 | Öteki muhafızlar | `check-binding-deps.sh`: `erk`'e bağımlı olabilenler `erk-devtools`, `erk-ffi`, `erk-shell` (karar 1: DevTools bir Rust host'u). CI'daki kabuk adımı: `erk-shell` projeden `erk` ve `erk-devtools`'a. İkisi proje kurallarının tablosunda güncellendi |
 | Boyut | `erk-shell` ikilisi artık DevTools'u taşıyor (arayüz HTML/CSS'i ve Elements). Linux yayın ikilisinin bütçesi (`size` job'ı) yalnızca CI'da ölçülüyor; bu makinede Linux derlemesi yok. Aşarsa gerekçeyle yükseltilir |
 | Açık kalan | Kapanınca DevTools'un uygulaması bırakılıyor; yeniden açmak belgesini yeniden kuruyor (ölçülmedi, m2-demo'da ekransız testte fark edilir bir gecikme yok). `enable` iki kez çağrılırsa aynı tuşa iki DevTools bağlanıyor (belgelendi). Seçili satırın klavyeyle gezilmesi (ok tuşları) yok: plan istemiyor, M7.3'te Styles'la birlikte değerlendirilir. M7 kabulündeki iki muhafız maddesi ("yalnızca `erk`'in herkese açık API'si", "hiçbir port") bu adımın muhafızlarıyla karşılanıyor; işaretlemesi M7.7'nin |
+
+### M7.5 öncesi
+
+| Konu | Not |
+|---|---|
+| İnceleme raporları | Başlarken `docs/reviews/`'ta izlenmeyen rapor yoktu |
+| Sözleşme | p1-contract §6'ya "Bağlı stil sayfaları": hangi `<link>` istenir, URL, sıra, gelene kadar boş sayfa, MIME, yüklenemeyen sayfa, bugün olmayanlar. §8.1: eşleşen kuralın kaynağı bağlı bir sayfa olabilir (`RuleOrigin::Linked { element, href, line, column }`) |
+| Yol | Sayfaların metni `Resources`'ta (`erk_style::LinkedSheets`, URL'den metne); stil onu her karede okur: `Restyler::restyle` de kâhin `StyleEngine::style_at` de aynı `LinkedSheets`'i alır. Her bağlı `<link>`, metni gelmemişse boş bir sayfa olarak kaskadda yerini tutar: metnin gelmesi, değişmesi ya da yüklenememesi sayfa sayısını değiştirmez, sayfa `<style>`'ın metni değişmiş gibi Stylo'nun sayfa geçersizleştirmesiyle değiştirilir (M5.3). Sayfa eklenip çıksaydı her geliş her şeyi baştan stillerdi. Reddedilen: metni belgeye (`erk-dom`) koymak; kaynak belgenin değil host'un verisi, ve belgeyi değiştirmeyen bir yükleme değişiklik günlüğüne sahte bir değişiklik yazardı |
+| Revizyon | Bir sayfanın gelişi `Resources`'un revizyonunu (layout'u ve şekillendirme önbelleğini geçersiz kılan; görüntüler ve fontlar) artırmıyor; `LinkedSheets`'in kendi revizyonu var, yeniden stilleyici ve sayfanın "hiçbir şey değişmedi" kısa yolu ona bakıyor. Sayfa yalnızca stilleri değiştirir; neyin yeniden yerleşeceğini stillerin hasarı söyler. Görüntü gibi revizyonu artırmak her gelişte bütün layout'u atardı |
+| Sıra ve Chrome kâhini | `crates/erk/tests/rules/linked.html` ve üç sayfası (`linked-a.css`, `-b`, `-c`): `<head>`'de ve `<body>`'de `<style>`'larla karışık bağlantılar, aynı sayfaya iki bağlantı, büyük harfli `rel`, bir `<div>`'in içinde bağlantı, sayfanın içinde `@media`. M7.1'in kâhini yalnızca hangi kuralların eşleştiğini söylüyordu; kaskadın sırasını Chrome vermiyor. Yakalama artık her elemanın hesaplanmış `color`'unu da yazıyor (hangi sayfanın kazandığı); `selectors.chrome.txt` aynı Chrome'la (159.0.8154.113) yeniden yakalandı, eşleşen kurallar aynı kaldı, yalnızca renk satırları eklendi. İlk karşılaştırmada iki sayfada da fark çıkmadı. Başsız Chrome `--allow-file-access-from-files` ile `file://` bağlı sayfaların `cssRules`'ını okuyabiliyor; yakalama sayfaları kopyanın yanına koyuyor |
+| Yüklenemeyen sayfa | Yanıtsız, `missing` ya da reddedilen (MIME `text/css` ya da boş değil) sayfa boş kalır ve Erk'in öteki uyarıları gibi `App::log`'a Warning gider. Eksik bir görüntü bugün log'a gitmiyor, eksik bir sayfa gidiyor: sayfası olmadan çizilen bir uygulama host'un bilmesi gereken bir şey |
+| Planda olmayan kararlar | (1) `RuleOrigin` artık `Copy` değil: `Linked` bir `String` (`href`) taşıyor, üç katmanda da (`erk-style`, `erk-renderer`, `erk`). Reddedilen: `href`'i kaynağa koymayıp host'a elemanın özniteliğini okutmak; öznitelik karenin ardından değişmiş olabilir, kural ise karedeki sayfanın. (2) `alternate` sayfalar istenmiyor (Chrome'da varsayılan olarak kapalı). `media` ve `disabled` öznitelikleri bugün okunmuyor; `<style>`'ın `media`'sı da okunmuyordu. (3) BOM atılıyor, geçersiz UTF-8 U+FFFD oluyor; `@charset` ve başka kodlamalar yok |
+| Açık sorular | (1) Bağlı sayfadaki göreli `url()`: Chrome sayfanın URL'sine göre çözer, Erk yazıldığı gibi ister (host belgeye göre çözer). Sayfanın URL'sini Stylo'ya taban vermek mutlak bir URL ister, `href`'ler ise çoğunlukla göreli. (2) `@import`: Stylo'ya yükleyici verilmiyor, yok sayılıyor. (3) WPT koşucusu (`erk-wpt`) yalnızca görüntü sunuyor; stil sayfası da sunarsa sonuçlar değişir ve beklentiler yeniden yazılır: ayrı bir iş |
+| Testler | `crates/erk/tests/linked.rs` (7): eşzamanlı cevaplanan sayfa ilk karede, kare kâhine eşit; hangi `<link>`'ler isteniyor (büyük harf, `alternate`, `icon`, boş `href`, boşluklar, iki kez aynı URL, gösterilmeyen bir elemanın içinde); yüklenemeyen ve yanlış MIME'li sayfa log'a gidiyor, kalan çiziliyor; sonra (başka iş parçacığından) cevaplanan sayfa yeniden stilliyor, beklerken kare "kaynak bekleniyor" diyor, sonra kâhine eşit; BOM; eşleşen kurallarda `Linked` kaynağı, kırpılmış `href`, satır ve sütun, `<style>` ile karışık sırada; host'un eklediği, `href`'ini değiştirdiği, `rel`'ini bozduğu bağlantı ve yeni belgenin sayfaları yeniden istemesi. `crates/erk/tests/rules.rs`: Chrome kâhini iki sayfada |
+| Mutasyonlar | 17 mutasyonun 16'sı yakalandı: bağlı sayfaların kaskada girmemesi; `<style>`'lardan sonraya konması (Chrome kâhini tek başına da yakaladı); `alternate`'in kabulü; `rel`'in büyük-küçük harfe duyarlı okunması; `href`'in kırpılmaması; eksik sayfanın log'a gitmemesi; her MIME'nin kabulü; MIME parametresinin (`; charset=utf-8`) reddi; BOM'un kalması; yeniden stilleyicinin sayfaların revizyonuna bakmaması; bağlantının özniteliklerinin sayfaları yeniden okutmaması; sayfanın kısa yolunun gelen sayfayı görmemesi; kaynağın `Style` diye verilmesi; yeni belgenin sayfaları tutması; bekleyen isteklerde sayfaların sayılmaması; kâhinin bağlı sayfalar olmadan stillemesi. Kalan biri eşdeğerdi: URL listesinde tekrarı elemek (`Resources` istenen URL'yi zaten bir kez istiyor); eleme kaldırıldı |
+
+### M7.5
+
+| Konu | Not |
+|---|---|
+| İnceleme raporları | Başlarken `docs/reviews/`'ta izlenmeyen rapor yoktu |
+| Kapsam | Bu adımda motorun payı: ilk iki madde. Üçüncü madde (dosya izleme yardımcısı ve `erk-shell --watch`) M7.2'yi bekliyor: yardımcı `erk-devtools`'ta duracak ve crate M7.2'de kuruluyor. C-ABI (`erk_resource_changed`, ABI 22) M7.6'da |
+| Sözleşme | p1-contract §6'ya "Değişen kaynak": `Context::resource_changed(url) -> bool`, yeni istek kimliğiyle yeniden istek, cevap gelene kadar eski içerik, stil sayfasının artımlı yeniden stillenmesi ve korunan durum, görüntünün yeniden çözülmesi, gelmeyen cevap, bilinmeyen URL ve font yüzleri, HTML'in `load_html` ile yeniden yüklenmesi |
+| Yol | `Resources::renew(url)` URL'yi belgenin istediği bir bağlı sayfa ya da görüntü olarak tanır ve bir sonraki karede (`Engine::prepare_marked`) yeni bir istekle sorar; aynı karede birkaç kez söylenen değişiklik bir istek olur (bir izleyici tek kaydetmeyi çoğu zaman birkaç olay olarak görür). Sayfanın yeni metni M7.5 öncesinin yolundan geçer: `LinkedSheets`'te yerini değiştirir ve Stylo'nun sayfa geçersizleştirmesiyle yalnızca eski ve yeni kurallarının eşleşebileceği elemanlar yeniden stillenir. Belgeye dokunulmadığı için odak, seçim, değerler ve kaydırma zaten durur. Görüntünün cevabı ilk yüklemedeki gibi `Resources`'un revizyonunu artırır, layout yeniden yapılır. Reddedilen: değişen sayfayı çıkarıp yeniden eklemek; sayfa sayısı değişir ve her şey baştan stillenirdi |
+| Bekleyen istekler | `pending` artık bekleyen isteklerin kendisinden (`by_id`) hesaplanıyor: yeniden istenen bir sayfa da kare "kaynak bekleniyor" desin diye. Bağlı sayfaların "bekleniyor" bayrağı bu yüzden gereksizleşti, `sheets_asked` bir kümeye döndü |
+| Planda olmayan kararlar | (1) Aynı URL'nin cevabı gelmemiş eski isteği yenisiyle unutuluyor: geç gelirse değişiklikten önceki içeriği taşır ve yenisinin üstüne yazardı. İlk mutasyon turundan sonra fark edildi ve test edildi; sözleşmeye de yazıldı. (2) Font yüzleri yenilenmiyor: belgeler arasında saklanıyorlar (§6.2), ve değişen bir yüz şekillendirme önbelleğini ve bütün metni geçersiz kılar; hot reload'un ihtiyacı değil. (3) Bilinmeyen URL için `false`: host'un izleyicisi belgenin istemediği dosyaları da görebilir, hata değil |
+| Lane A'ya | `RuleOrigin` M7.5 öncesinde `Copy` olmaktan çıktı (`Linked` bir `href` taşıyor); onu kopyalayan kod `clone` ister |
+| Testler | `crates/erk/tests/reload.rs` (6): bir alana yazılan metin, odak (odak ve bulanıklaşma olayları sayılıyor), seçim (Ctrl+C'nin kopyaladığı ve sonraki tuşun seçimi değiştirmesi) sayfa değişince duruyor, değişen sayfanın kuralları uygulanıyor, kare kâhine eşit, art arda iki bildirim tek istek; 100 paragraflık sayfada değişen sayfanın kurallarının eşleştiği 3 paragraf stilleniyor, öteki sayfanınkiler ve geri kalanı değil, aynı metin yeniden 0; değişen görüntü yeniden çözülüyor ve yeni boyutuyla yerleşiyor; yeni metin gelene kadar eski sayfa duruyor ve kare bekliyor, iki bekleyen yenilemenin eskisi geç gelince yenisi kalıyor; artık yüklenemeyen sayfa düşüyor ve log'a gidiyor; istenmemiş URL, font ve yeni belgeden önceki değişiklik istenmiyor. `crates/erk-style/tests/restyle.rs`: değişen bağlı sayfa yalnızca kurallarının eşleşebileceğini stilliyor (stillenen 6, okunan 11), aynı metin 0, sayfa gidince 6 |
+| Mutasyonlar | 14 mutasyonun 14'ü yakalandı: `renew`'in sayfaları, görüntüleri yok sayması; her URL'yi görüntü sayması; her bildirim için yeniden istemesi; yeni isteğin hatırlanmaması; sayfanın görüntü olarak istenmesi; yeni belgenin eski yenilemeleri tutması; yenilemenin bekleyen sayılmaması; motorun değişikliği işaretlememesi; karenin yeniden istememesi; sayfanın kısa yolunun değişen sayfayı görmemesi; her sayfanın, değişsin değişmesin, değiştirilmesi; değişen sayfanın her şeyi baştan stilletmesi; eski yenilemenin geç cevabının hâlâ cevap sayılması. İlk turdan önce iki test eksiği bulundu ve kapatıldı: aynı karede iki bildirim ve yeni belgeden önceki bildirim |

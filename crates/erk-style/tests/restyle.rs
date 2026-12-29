@@ -4,7 +4,8 @@
 use erk_dom::{Document, NodeId, local_name};
 use erk_invalidation::journal::{Journal, connected};
 use erk_style::{
-    ForcedState, Interaction, Invalidation, Restyler, StyleEngine, Styles, same_style,
+    ForcedState, Interaction, Invalidation, LinkedSheets, Restyler, StyleEngine, Styles,
+    Transitions, same_style,
 };
 
 /// A document changed the way the engine's page changes it, recording each
@@ -14,6 +15,8 @@ struct Session {
     journal: Journal,
     restyler: Restyler,
     interaction: Interaction,
+    /// The linked sheets the host has given.
+    linked: LinkedSheets,
 }
 
 impl Session {
@@ -23,6 +26,7 @@ impl Session {
             journal: Journal::new_document(),
             restyler: Restyler::new(StyleEngine::new(800.0, 600.0)),
             interaction: Interaction::default(),
+            linked: LinkedSheets::default(),
         };
         session.frame();
         session
@@ -110,8 +114,13 @@ impl Session {
         let (changes, _) = self.journal.take(&self.doc);
         let styles = self
             .restyler
-            .restyle(&self.doc, &self.interaction, &changes);
-        let full = StyleEngine::new(800.0, 600.0).style_with(&self.doc, &self.interaction);
+            .restyle(&self.doc, &self.interaction, &changes, &self.linked);
+        let full = StyleEngine::new(800.0, 600.0).style_at(
+            &self.doc,
+            &self.interaction,
+            &Transitions::default(),
+            &self.linked,
+        );
         let mut stack = vec![self.doc.root()];
         while let Some(id) = stack.pop() {
             stack.extend(self.doc.children(id));
@@ -592,6 +601,48 @@ fn a_sheets_text_changed_in_place_replaces_the_sheet() {
     assert_eq!(s.frame().styled(), 0);
     s.set_text(css, "p { color: green }");
     assert_eq!(s.frame().styled(), 1);
+}
+
+#[test]
+fn a_changed_linked_sheet_restyles_only_what_its_rules_can_match() {
+    // Hot reload (M7.5): a linked sheet's new text replaces the sheet as a
+    // `<style>`'s does, and only what its old and new rules can match is
+    // styled again; what only the other sheet's rules match is not.
+    let html = format!(
+        "<link rel=stylesheet href=a.css><link rel=stylesheet href=b.css><div>{}</div>",
+        items("p", 100)
+    );
+    let mut s = Session::new(&html);
+    s.linked.set("a.css", ".a { color: red }");
+    s.linked.set("b.css", ".b { color: blue }");
+    for i in [3, 50, 97] {
+        let p = s.find(&format!("i{i}"));
+        s.set_attr(p, "class", "a");
+    }
+    for i in [10, 60] {
+        let p = s.find(&format!("i{i}"));
+        s.set_attr(p, "class", "b");
+    }
+    s.frame();
+    s.linked.set("a.css", ".a { color: green }");
+    let styles = s.frame();
+    assert_eq!(
+        (styles.styled(), styles.read()),
+        (6, 11),
+        "the three paragraphs and their spans styled; read, they and the \
+         div, body and html the traversal passed on its way down, \
+         some twice"
+    );
+    for i in [10, 60] {
+        let p = s.find(&format!("i{i}"));
+        assert_eq!(damage_of(&styles, p), Invalidation::NONE);
+    }
+    // The same text again replaces nothing.
+    s.linked.set("a.css", ".a { color: green }");
+    assert_eq!(s.frame().styled(), 0);
+    // The sheet gone: what it matched goes back to the rest's style.
+    s.linked.remove("a.css");
+    assert_eq!(s.frame().styled(), 6);
 }
 
 #[test]

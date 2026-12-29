@@ -22,7 +22,8 @@
 //! found on the way up from a change, each ancestor and the siblings
 //! before it.
 //!
-//! A `<style>` element whose text changed has its sheet replaced, and
+//! A `<style>` element whose text changed, or a linked sheet whose text
+//! arrived or changed (p1-contract §6), has its sheet replaced, and
 //! Stylo's stylesheet invalidation restyles what the rules it lost and
 //! gained can match. Sheets added or removed, another viewport or a new
 //! document style everything from nothing. The style each element ends up with must equal
@@ -50,8 +51,8 @@ use crate::rules::{self, MatchedRule};
 use crate::side::Slot;
 use crate::transition::Transitions;
 use crate::{
-    Interaction, StyleEngine, Styles, author_styles, in_style, marks, own_state, primary, reacts,
-    states,
+    Interaction, LinkedSheets, StyleEngine, Styles, author_styles, in_style, is_link, marks,
+    own_state, primary, reacts, states,
 };
 
 /// Styles one document frame after frame, keeping what Stylo computed and
@@ -59,11 +60,13 @@ use crate::{
 pub struct Restyler {
     engine: StyleEngine,
     stylist: Option<Stylist>,
-    /// The author sheets the stylist holds, their text and the `<style>`
-    /// element each was read from.
+    /// The author sheets the stylist holds, their text, and the `<style>`
+    /// or `<link>` element each was read from with the URL a link names.
     sheets: Vec<DocumentStyleSheet>,
-    author: Vec<String>,
-    owners: Vec<NodeId>,
+    author: Vec<StdArc<str>>,
+    owners: Vec<(NodeId, Option<String>)>,
+    /// The revision of the linked sheets the stylist holds.
+    linked: u64,
     slots: Vec<Slot>,
     /// Each slot's style at the last frame, shared with the frame's
     /// [`Styles`]. Copying it for them took B20's keystroke 0.1 ms
@@ -97,6 +100,7 @@ impl Restyler {
             sheets: Vec::new(),
             author: Vec::new(),
             owners: Vec::new(),
+            linked: 0,
             slots: Vec::new(),
             computed: StdArc::default(),
             transitions: Transitions::default(),
@@ -152,24 +156,29 @@ impl Restyler {
     }
 
     /// Style `doc` as it is now, `changes` being what changed in it since
-    /// the last call and `interaction` what the user is doing. The last
-    /// call's [`Styles`] should be let go first: while they are held, the
-    /// styles they share are copied to change.
+    /// the last call, `interaction` what the user is doing and `linked`
+    /// the linked sheets' text. The last call's [`Styles`] should be let
+    /// go first: while they are held, the styles they share are copied to
+    /// change.
     pub fn restyle(
         &mut self,
         doc: &Document,
         interaction: &Interaction,
         changes: &Changes,
+        linked: &LinkedSheets,
     ) -> Styles {
-        // The author sheets are the text of the `<style>` elements, read
-        // from the whole tree: only a node added, removed or moved, or a
-        // style's text, changes them. B20's keystroke, which changes a
-        // field's value, read every node for them (M5.14).
+        // The author sheets are the text of the `<style>` elements and of
+        // the linked sheets, read from the whole tree: only a node added,
+        // removed or moved, a style's text, a link's attributes or a
+        // linked sheet's text changes them. B20's keystroke, which changes
+        // a field's value, read every node for them (M5.14).
         let sheets_may_change = self.stylist.is_none()
             || changes.everything
             || !changes.children.is_empty()
-            || changes.text.iter().any(|text| in_style(doc, *text));
-        let made_again = sheets_may_change && self.read_sheets(doc, changes);
+            || changes.text.iter().any(|text| in_style(doc, *text))
+            || changes.attrs.iter().any(|change| is_link(doc, change.node))
+            || linked.revision() != self.linked;
+        let made_again = sheets_may_change && self.read_sheets(doc, changes, linked);
         let size = doc.capacity_hint();
         if self.slots.len() < size {
             self.slots.resize_with(size, Slot::default);
@@ -321,9 +330,13 @@ impl Restyler {
     /// Read the author sheets again: a sheet whose text changed is
     /// replaced in the stylist; sheets added or removed, or a new
     /// document, make everything again. Returns whether it did.
-    fn read_sheets(&mut self, doc: &Document, changes: &Changes) -> bool {
-        let (owners, author): (Vec<_>, Vec<_>) = author_styles(doc).into_iter().unzip();
+    fn read_sheets(&mut self, doc: &Document, changes: &Changes, linked: &LinkedSheets) -> bool {
+        let (owners, author): (Vec<_>, Vec<_>) = author_styles(doc, linked)
+            .into_iter()
+            .map(|source| ((source.owner, source.href), source.css))
+            .unzip();
         self.owners = owners;
+        self.linked = linked.revision();
         match &mut self.stylist {
             Some(stylist) if !changes.everything && author.len() == self.author.len() => {
                 // A sheet whose text changed is replaced in the stylist,
@@ -719,7 +732,7 @@ mod tests {
             everything: true,
             ..Changes::default()
         };
-        let styles = restyler.restyle(&doc, &interaction, &changes);
+        let styles = restyler.restyle(&doc, &interaction, &changes, &Default::default());
         let engine = &restyler.engine;
         let fresh = fresh_slots(
             &doc,
