@@ -1,0 +1,27 @@
+/* Styles and Computed: lines of one height under a bar, scrolled by
+   moving .holder (lines.rs). Overridden declarations are struck through by
+   a line of their own: Erk draws no text-decoration (css-support.md). */
+.states { position: absolute; left: 0; top: 0; right: 0; height: 24px; display: flex; align-items: center; padding-left: 6px; background: #f8f9fa; border-bottom: 1px solid #cbcdd1; }
+.state { display: flex; align-items: center; height: 18px; padding: 0 6px; margin-right: 4px; color: #5f6368; border: 1px solid #dadce0; border-radius: 3px; background: #ffffff; }
+.state.on { color: #ffffff; background: #1a73e8; border-color: #1a73e8; }
+.rules { position: absolute; left: 0; top: 25px; right: 0; bottom: 0; overflow: hidden; font-family: monospace; font-size: 12px; }
+.computed { position: absolute; left: 0; top: 0; right: 0; bottom: 0; overflow: hidden; font-family: monospace; font-size: 12px; }
+.holder { position: absolute; left: 0; top: 0; right: 0; }
+.line { position: relative; height: 17px; padding-top: 1px; padding-left: 6px; white-space: pre; overflow: hidden; color: #1f1f1f; }
+.line.message { color: #5f6368; font-family: system-ui, sans-serif; }
+.line.header { border-top: 1px solid #e0e0e0; height: 16px; }
+.line.declaration { padding-left: 14px; }
+.line.target { background: #fff3c4; }
+.selector { color: #1f1f1f; }
+.source { position: absolute; right: 6px; top: 1px; color: #5f6368; }
+.check { display: inline-block; width: 8px; height: 8px; margin: 3px 6px 0 0; border: 1px solid #9aa0a6; border-radius: 2px; vertical-align: top; }
+.check.on { background: #1a73e8; border-color: #1a73e8; }
+.nocheck { display: inline-block; width: 16px; height: 8px; vertical-align: top; }
+.body { display: inline-block; position: relative; vertical-align: top; }
+.body.disabled { color: #9aa0a6; }
+.body.invalid .name, .body.invalid .value { color: #c5221f; }
+.strike { position: absolute; left: 0; right: 0; top: 8px; height: 1px; background: #5f6368; }
+.name { color: #c80000; }
+.value { display: inline-block; color: #1f1f1f; }
+.property .name { color: #881280; }
+.edit { position: fixed; left: -10000px; top: 0; width: 180px; height: 14px; margin: 0; padding: 0 2px; border: 1px solid #1a73e8; background: #ffffff; font-family: monospace; font-size: 12px; }

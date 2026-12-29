@@ -1,0 +1,16 @@
+/* Layout: the box model nested as Chrome draws it. Each zone's colour is
+   the page highlight's colour for it over white (p1-contract §8.1), so
+   that a zone here and on the page look the same; a test compares them. */
+.layout { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; padding-top: 16px; font-size: 11px; }
+.layout .message { color: #5f6368; }
+.diagram { display: flex; }
+.zone { position: relative; display: flex; flex-direction: column; align-items: center; padding: 0 6px; border: 1px solid #808080; }
+.zone.margin { background: #f9cd9f; border-color: #b0b0b0; }
+.zone.border { background: #ffeebd; border-color: #000000; }
+.zone.padding { background: #c4dfb8; border-color: #808080; }
+.zone.content { display: flex; align-items: center; justify-content: center; width: 96px; height: 22px; padding: 0; background: #a1c6e8; }
+.label { position: absolute; left: 4px; top: 2px; color: #1f1f1f; }
+.edge { display: flex; align-items: center; height: 18px; }
+.middle { display: flex; align-items: center; }
+.side { display: flex; justify-content: center; width: 30px; }
+.gone { display: none; }

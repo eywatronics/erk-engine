@@ -461,8 +461,8 @@ pub(crate) fn paint_list(
                 ctx.push_clip_layer(&rounded_rect(*frame, radii));
             }
             DisplayItem::Hit { .. } => {}
-            DisplayItem::Highlight(frame) => {
-                ctx.set_color(crate::display::HIGHLIGHT);
+            DisplayItem::Highlight(frame, color) => {
+                ctx.set_color(*color);
                 ctx.fill_rect(&rect(*frame));
             }
             DisplayItem::Glyphs(run) => {

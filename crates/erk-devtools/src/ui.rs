@@ -12,9 +12,12 @@ use crate::Tool;
 const PAGE: &str = include_str!("ui/devtools.html");
 
 /// The frame's style, then each panel's.
-const STYLES: [&str; 2] = [
+const STYLES: [&str; 5] = [
     include_str!("ui/devtools.css"),
     include_str!("ui/elements.css"),
+    include_str!("ui/styles.css"),
+    include_str!("ui/computed.css"),
+    include_str!("ui/layout.css"),
 ];
 
 /// DevTools' document as its app loads it.
@@ -27,6 +30,7 @@ pub(crate) struct Frame {
     /// The pick button.
     pub(crate) pick: Node,
     /// A tab, and a panel under it, for each panel; the active one shows.
+    pub(crate) titles: Vec<&'static str>,
     pub(crate) tabs: Vec<Node>,
     pub(crate) panels: Vec<Node>,
     /// Whether the pick button shows the pick mode on.
@@ -36,7 +40,7 @@ pub(crate) struct Frame {
 impl Frame {
     /// Load DevTools' document into `own`, with a tab and a panel for each
     /// of `titles`; the first is active.
-    pub(crate) fn mount(own: &mut Context, titles: &[&str]) -> Result<Self, Status> {
+    pub(crate) fn mount(own: &mut Context, titles: &[&'static str]) -> Result<Self, Status> {
         own.load_html(&document());
         let find = |own: &Context, selector| own.query(None, selector)?.ok_or(Status::NotFound);
         let pick = find(own, "#pick")?;
@@ -56,6 +60,7 @@ impl Frame {
         }
         let mut frame = Self {
             pick,
+            titles: titles.to_vec(),
             tabs,
             panels,
             shown_picking: false,
@@ -109,9 +114,16 @@ pub(crate) fn listen(own: &mut App, frame: &Frame, tool: &Rc<RefCell<Tool>>) -> 
         });
         session.shared.picking = true;
     })?;
-    // A tab's click shows its panel once there is a second one (M7.3),
-    // with the test that can see it switch: with Elements alone it would
-    // change nothing.
+    // A tab's click shows its panel.
+    for (tab, title) in frame.tabs.iter().zip(&frame.titles) {
+        let switched = Rc::clone(tool);
+        let title = *title;
+        own.on_with_owner(*tab, EventKind::Click, move |own, _, _| {
+            if let Some(session) = switched.borrow_mut().session() {
+                session.activate(own, title);
+            }
+        })?;
+    }
     Ok(())
 }
 
