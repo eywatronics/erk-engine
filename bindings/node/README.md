@@ -167,6 +167,26 @@ subscription.off();
 - **The end:** `destroy()` (or `using`) ends the app and every
   subscription; their functions are released.
 
+## DevTools and hot reload
+
+```js
+app.enableDevTools(); // F12 opens and closes DevTools, as in Chrome
+```
+
+DevTools comes with the library and stays off until you enable it: then
+F12 opens it in a window of its own (with `headless: true`, a headless
+app), and the page never gets the key. `enableDevTools(KEY_F1)` binds
+another key, `enableDevTools(KEY_OTHER)` none; `toggleDevTools()` opens
+and closes it from a button of yours, even inside its callback. Once an
+app, not from inside a callback. DevTools listens on no port: it is
+reached only from the app's own window.
+
+When your file watcher sees a file of the page change, call
+`app.resourceChanged("style.css")`: Erk asks your `resource` function for
+it again and applies it in place, a style sheet without losing what was
+typed, the focus or the selection. It returns whether the page had asked
+for that URL.
+
 ## Licence
 
 MIT or Apache-2.0, at your option.
