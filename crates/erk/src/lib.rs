@@ -73,6 +73,7 @@ mod window;
 
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -266,6 +267,10 @@ pub struct FrameTimings {
 
 type ResourceProvider = Box<dyn FnMut(&mut Context, &ResourceRequest, Responder)>;
 type Log = Box<dyn FnMut(LogLevel, &str)>;
+/// What sees input before the page ([`App::intercept_input`]).
+type Interceptor = Box<dyn FnMut(&mut App, &Input) -> bool>;
+/// What runs after each of the app's turns ([`App::on_turn`]).
+type TurnHook = Box<dyn FnMut(&mut App)>;
 
 /// Where an app's frames go.
 enum Output {
@@ -312,6 +317,10 @@ pub struct App {
     /// ([`App::pump`]). After `output`: the raster stops before the window
     /// goes.
     pumped: Option<Box<window::Pumped>>,
+    /// The host's hooks in the loop (M7.2, p1-contract §7): before the
+    /// page gets input, and after each turn.
+    interceptors: Vec<Interceptor>,
+    turn_hooks: Vec<TurnHook>,
     /// Not `Send`, not `Sync`: the UI thread's alone.
     _ui_thread: PhantomData<*const ()>,
 }
@@ -391,6 +400,8 @@ impl App {
             next_attachment: 0,
             has_owner: false,
             pumped: None,
+            interceptors: Vec::new(),
+            turn_hooks: Vec::new(),
             _ui_thread: PhantomData,
         }
     }
@@ -572,8 +583,77 @@ impl App {
         self.input_from(input, None);
     }
 
+    /// Let `hook` see every input this app gets before its page does
+    /// (M7.2, p1-contract §7): from its window, from [`App::input`], or
+    /// through its owner's [`App::input_attached`]. Hooks are asked in the
+    /// order they were added, before DevTools' pick mode; one that returns
+    /// `true` takes the input, and neither the page nor a later hook gets
+    /// it. For a shortcut of the whole app (DevTools' F12), or a list that
+    /// scrolls itself. A hook gets the whole app, so it may attach an app
+    /// to it or detach one. Hooks stay as long as the app; a panic in one
+    /// comes out where the input went in.
+    pub fn intercept_input(&mut self, hook: impl FnMut(&mut App, &Input) -> bool + 'static) {
+        self.interceptors.push(Box::new(hook));
+    }
+
+    /// Run `hook` after each of this app's turns (M7.2, p1-contract §7):
+    /// once its own frame is prepared, before the turns of the apps
+    /// attached to it. Without a window [`App::tick`] is a turn; with one,
+    /// each turn of its loop. A tool's window follows its page there in
+    /// the same turn: what changed on the page this turn is known
+    /// ([`Context::records`]), and its attached app is not painted yet.
+    /// What a hook changes in this app shows in the same turn: when hooks
+    /// ran, the app takes its turn once more, which prepares a frame only if
+    /// something changed. Hooks run in the order they were added and stay
+    /// as long as the app; a panic in one comes out of the turn.
+    pub fn on_turn(&mut self, hook: impl FnMut(&mut App) + 'static) {
+        self.turn_hooks.push(Box::new(hook));
+    }
+
+    /// Whether this app was made with [`App::new`] and has a window to
+    /// open, rather than with [`App::headless`]: an app attached to it must
+    /// be of the same kind.
+    pub fn has_window(&self) -> bool {
+        matches!(self.output, Output::Window(_))
+    }
+
+    /// Pass `input` through the interceptors; whether one took it.
+    fn intercepted(&mut self, input: &Input) -> bool {
+        if self.interceptors.is_empty() {
+            return false;
+        }
+        let mut hooks = std::mem::take(&mut self.interceptors);
+        let taken = catch_unwind(AssertUnwindSafe(|| {
+            hooks.iter_mut().any(|hook| hook(self, input))
+        }));
+        // Hooks added while these ran come after them.
+        hooks.append(&mut self.interceptors);
+        self.interceptors = hooks;
+        taken.unwrap_or_else(|panic| resume_unwind(panic))
+    }
+
+    /// Run the turn hooks; whether there were any.
+    fn turned(&mut self) -> bool {
+        if self.turn_hooks.is_empty() {
+            return false;
+        }
+        let mut hooks = std::mem::take(&mut self.turn_hooks);
+        let ran = catch_unwind(AssertUnwindSafe(|| {
+            hooks.iter_mut().for_each(|hook| hook(self));
+        }));
+        hooks.append(&mut self.turn_hooks);
+        self.turn_hooks = hooks;
+        if let Err(panic) = ran {
+            resume_unwind(panic);
+        }
+        true
+    }
+
     /// [`App::input`], from the owner `owner` when it came through one.
     pub(crate) fn input_from(&mut self, input: Input, mut owner: Option<&mut Context>) {
+        if self.intercepted(&input) {
+            return;
+        }
         // DevTools' pick mode takes the pointer from the page (M7.1).
         if let Input::Pointer(pointer) = &input
             && self.cx.pick_input(pointer)
@@ -689,10 +769,15 @@ impl App {
     /// first; then, if something that shows has changed, the frame is
     /// prepared and painted, and a windowless app waits for its pixels.
     /// The caret's blink (M5.8) and transitions (M5.12) go by this clock;
-    /// [`App::next_tick`] says when the next turn is due for them. The apps
-    /// attached to this one ([`App::attach`]) get a turn after it.
+    /// [`App::next_tick`] says when the next turn is due for them. The
+    /// hooks of [`App::on_turn`] run after it, and the apps attached to
+    /// this one ([`App::attach`]) get a turn after them.
     pub fn tick(&mut self, now_ns: u64) {
         self.tick_own(now_ns);
+        if self.turned() {
+            // What the hooks changed shows in this turn.
+            self.tick_own(now_ns);
+        }
         for slot in &mut self.attached {
             slot.app.tick(now_ns);
         }

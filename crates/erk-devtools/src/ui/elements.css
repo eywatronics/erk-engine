@@ -1,0 +1,18 @@
+/* Elements: the page's tree, one line a row. Only the rows on screen exist
+   (M7 plan, decision 9): .rows moves by what is scrolled past the first
+   of them, and the thumb says where the view is. */
+.tree { position: absolute; left: 0; top: 0; right: 0; bottom: 0; overflow: hidden; font-family: monospace; font-size: 12px; }
+.rows { position: absolute; left: 0; top: 0; right: 12px; }
+.row { height: 17px; padding-top: 1px; white-space: pre; overflow: hidden; color: #1f1f1f; }
+.row.selected { background: #cfe8fc; }
+.row.gone { display: none; }
+.toggle { display: inline-block; position: relative; width: 12px; height: 16px; vertical-align: top; }
+.tri { position: absolute; left: 3px; top: 4px; width: 0; height: 0; border-left: 5px solid #727272; border-top: 4px solid transparent; border-bottom: 4px solid transparent; }
+.tri.open { transform: rotate(90deg); }
+.tag { color: #881280; }
+.attr { color: #994500; }
+.value { color: #1a1aa6; }
+.comment { color: #236e25; }
+.doctype { color: #5f6368; }
+.thumb { position: absolute; right: 2px; top: 0; width: 7px; height: 0; border-radius: 4px; background: #c1c1c1; }
+.thumb.gone { display: none; }

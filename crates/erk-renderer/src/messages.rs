@@ -191,6 +191,9 @@ pub enum Key {
     End,
     /// A key that types `text`.
     Character(String),
+    /// Function key F`n`, 1 to 24: the page does nothing with it; a host
+    /// binds it (DevTools' F12, M7.2).
+    Function(u8),
     Other,
 }
 

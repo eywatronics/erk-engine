@@ -526,6 +526,14 @@ jobs:
       - name: No JavaScript engine in Erk
         run: bash .github/scripts/check-no-js-engine.sh
 
+      # Erk listens on no port and sends nothing over a network, DevTools
+      # included (M7 plan, decision 10): no socket API in the workspace's
+      # Rust code or in the bindings, no server, socket or network crate in
+      # either lock file. The exceptions are reasoned in the script and
+      # checked, not trusted.
+      - name: Erk opens no socket
+        run: bash .github/scripts/check-no-listening.sh
+
       # The cargo tree checks resolve every target and every feature, so a
       # dependency declared only for Windows or behind an optional feature
       # is seen from this Linux runner too. The tree is read into a variable
@@ -559,12 +567,20 @@ jobs:
       - name: erk-invalidation depends only on erk-dom
         run: bash .github/scripts/check-invalidation-deps.sh
 
+      # DevTools is a host of the Rust API like any other (M7 plan,
+      # decision 1): erk is its one project dependency, so what it shows
+      # is what any host can read. Normal and build dependencies, every
+      # target and feature; a rename shows by its package's name, a path
+      # dependency whatever its name.
+      - name: erk-devtools depends only on erk
+        run: bash .github/scripts/check-devtools-deps.sh
+
       # The shell is the first host of the Rust API (M3.3): it reaches the
       # engine through erk and nothing else, and erk reaches the document and
       # the styles through the engine (p1-contract §1.1). --depth 1 on
       # purpose: the crates behind are always there indirectly; a direct
       # dependency is the breach.
-      - name: erk-shell depends only on erk, erk only on erk-renderer
+      - name: erk-shell depends only on erk and erk-devtools, erk only on erk-renderer
         run: |
           direct() {
             cargo tree -p "$1" -e normal --target all --all-features --locked --depth 1 --prefix none \
@@ -572,8 +588,9 @@ jobs:
           }
           shell=$(direct erk-shell)
           erk=$(direct erk)
-          if [ "$shell" != "erk" ]; then
-            echo "erk-shell's project dependencies must be erk alone, not:"
+          # erk-devtools is itself a host of erk alone (its own step).
+          if [ "$shell" != $'erk\nerk-devtools' ]; then
+            echo "erk-shell's project dependencies must be erk and erk-devtools, not:"
             echo "$shell"
             exit 1
           fi
@@ -584,11 +601,11 @@ jobs:
           fi
 
       # The language bindings go through the C ABI (M6): in the workspace
-      # only erk-ffi and the shell depend on erk; nothing under bindings/
-      # is Rust, and the one project header a binding includes is erk.h;
+      # only erk-ffi, the shell and DevTools (a Rust host the shell opens)
+      # depend on erk; nothing under bindings/ is Rust, and the one project header a binding includes is erk.h;
       # every function of erk.h is wrapped by each binding or left out in
       # its unwrapped.txt with a reason, checked both ways.
-      - name: Only erk-ffi and erk-shell depend on erk
+      - name: Only erk-ffi, erk-shell and erk-devtools depend on erk
         run: bash .github/scripts/check-binding-deps.sh
       - name: The bindings hold no Rust and include only erk.h
         run: bash .github/scripts/check-bindings-no-rust.sh

@@ -2507,6 +2507,11 @@ impl Page {
         Ok(self.doc.children(self.node(node)?).nth(index))
     }
 
+    /// `node`'s children, in document order.
+    pub(crate) fn children(&self, node: u64) -> Result<Vec<NodeId>, Status> {
+        Ok(self.doc.children(self.node(node)?).collect())
+    }
+
     /// How many children `node` has.
     pub(crate) fn child_count(&self, node: u64) -> Result<usize, Status> {
         Ok(self.doc.children(self.node(node)?).count())
@@ -2646,6 +2651,11 @@ impl Page {
         let node = self.node(node)?;
         if node == self.doc.root() {
             return Ok(String::new());
+        }
+        if let Some(NodeData::Comment(data)) = self.doc.node(node).map(|node| &node.data) {
+            // A comment's own `textContent` is its data; inside an element
+            // it adds nothing, as the walk below leaves it out.
+            return Ok(data.clone());
         }
         let mut text = String::new();
         let mut stack = vec![node];

@@ -1,0 +1,43 @@
+//! DevTools' panels, one module each, a tab each (M7 plan, decision 8:
+//! Chrome's names). M7.2 brings Elements; Styles, Computed and Layout
+//! (M7.3), and Events, Performance, Console, Resources and Accessibility
+//! (M7.4) come as modules of their own beside it.
+
+use erk::{App, Context, Node, Status};
+
+pub(crate) mod elements;
+
+/// What every panel does, turn after turn: follow the page, then show it.
+pub(crate) trait Panel {
+    /// Its tab's title.
+    fn title(&self) -> &'static str;
+
+    /// Build its part of DevTools' document inside `root`, its panel.
+    fn mount(&mut self, own: &mut Context, root: Node) -> Result<(), Status>;
+
+    /// After the page's turn, read what it shows of the page. `changed`:
+    /// the page changed what DevTools shows of it (its tree, a text, an
+    /// attribute) since the last turn, or it is a new document.
+    fn follow(&mut self, page: &mut Context, shared: &mut Shared, changed: bool);
+
+    /// Show what it followed in DevTools' document, before DevTools' turn
+    /// paints it.
+    fn show(&mut self, own: &mut App);
+
+    /// The page has a new document: nothing it showed is left.
+    fn reset(&mut self);
+}
+
+/// What the panels share: the selection, and what DevTools did to the
+/// page, so that closing takes it back.
+#[derive(Debug, Default)]
+pub(crate) struct Shared {
+    /// The node selected: in the tree, or picked on the page.
+    pub(crate) selected: Option<Node>,
+    /// Picked on the page since the last turn: Elements goes to it.
+    pub(crate) picked: Option<Node>,
+    /// DevTools started the pick mode, and it has not ended.
+    pub(crate) picking: bool,
+    /// DevTools highlighted a node on the page.
+    pub(crate) highlighted: bool,
+}

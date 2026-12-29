@@ -2065,7 +2065,9 @@ fn subscribe(
                     _ => lent(""),
                 },
                 key: match &event.key {
-                    None | Some(Key::Other) => ERK_KEY_OTHER,
+                    // Function keys get values of their own with
+                    // erk_devtools_* in ABI 22 (M7.6, p1-contract §7).
+                    None | Some(Key::Other | Key::Function(_)) => ERK_KEY_OTHER,
                     Some(Key::Tab) => ERK_KEY_TAB,
                     Some(Key::Enter) => ERK_KEY_ENTER,
                     Some(Key::Space) => ERK_KEY_SPACE,

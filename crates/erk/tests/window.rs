@@ -5,7 +5,8 @@
 //! the windows of apps attached to the one that runs the loop (M7.0):
 //! opened and painted with the owner's, clicked each on its own, one closed
 //! while the owner goes on, all closed with the owner, by `run` and by
-//! `pump`.
+//! `pump`. And a turn hook (M7.2) that attaches an app as DevTools' F12
+//! does: its window opens and paints under `run`.
 //!
 //! Its own binary without the test harness: the platform wants the event
 //! loop on the main thread, and a process gets one event loop. Each case
@@ -66,7 +67,7 @@ fn main() {
         eprintln!("window tests skipped: set ERK_WINDOW_TESTS=1 where there is a display");
         return;
     }
-    let cases: [(&str, fn(), &str); 6] = [
+    let cases: [(&str, fn(), &str); 7] = [
         (
             "--panicking",
             a_panic_in_a_callback_comes_out_of_the_pump,
@@ -96,6 +97,11 @@ fn main() {
             "--attached-panicking",
             a_panic_in_an_attached_apps_callback_comes_out_of_the_pump,
             "the attached app's panic came out of the pump",
+        ),
+        (
+            "--hooked",
+            a_turn_hook_attaches_a_window_that_runs_with_its_owner,
+            "the hook's window ran",
         ),
     ];
     if let Some(case) = std::env::args().nth(1) {
@@ -674,4 +680,32 @@ fn a_panic_posted_to_a_running_window_ends_it() {
         Some(&"posted to the window")
     );
     assert!(waited < Duration::from_secs(1), "ended {waited:?} after");
+}
+
+/// A turn hook attaches an app at the first turn of a running window, as
+/// DevTools opens on F12 (M7.2): its window opens and both paint, under
+/// `run`, which waits for events between turns. The hook ends the run once
+/// both have painted; a run where that never happens is ended from
+/// another thread, and fails.
+fn a_turn_hook_attaches_a_window_that_runs_with_its_owner() {
+    let mut owner = titled(OWNER);
+    let attached: Rc<Cell<Option<Attachment>>> = Rc::new(Cell::new(None));
+    let painted = Rc::new(Cell::new(false));
+    let (hooked, seen) = (Rc::clone(&attached), Rc::clone(&painted));
+    owner.on_turn(move |app| match hooked.get() {
+        None => hooked.set(Some(app.attach(titled(ATTACHED)).unwrap())),
+        Some(id) if !seen.get() && both_painted(app, id) => {
+            seen.set(true);
+            app.handle().post(|cx| cx.close()).unwrap();
+        }
+        Some(_) => {}
+    });
+    let handle = owner.handle();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(20));
+        let _ = handle.post(|cx| cx.close());
+    });
+    assert!(matches!(owner.run(), Ok(())));
+    assert!(attached.get().is_some(), "the hook ran");
+    assert!(painted.get(), "both windows painted before the run ended");
 }
