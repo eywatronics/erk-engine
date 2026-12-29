@@ -1170,6 +1170,39 @@ static napi_value load_html(napi_env env, napi_callback_info info) {
   return undefined(env);
 }
 
+/* resourceChanged(app, url): whether the document had asked for it. */
+static napi_value resource_changed(napi_env env, napi_callback_info info) {
+  napi_value argv[MAX_ARGS];
+  Host *host = NULL;
+  Text url;
+  if (!get_args(env, info, 2, argv, NULL) || !host_of(env, argv[0], &host) ||
+      !text_of(env, argv[1], &url)) {
+    return NULL;
+  }
+  uint32_t asked = 0;
+  ErkStatus status = erk_resource_changed(host->app, str_of(&url), &asked);
+  text_free(&url);
+  if (!done(env, host, status, "erk_resource_changed")) {
+    return NULL;
+  }
+  return boolean(env, asked);
+}
+
+/* devtoolsEnable(app, key). */
+static napi_value devtools_enable(napi_env env, napi_callback_info info) {
+  napi_value argv[MAX_ARGS];
+  Host *host = NULL;
+  uint32_t key = 0;
+  if (!get_args(env, info, 2, argv, NULL) || !host_of(env, argv[0], &host) ||
+      !u32_of(env, argv[1], &key)) {
+    return NULL;
+  }
+  if (!done(env, host, erk_devtools_enable(host->app, key), "erk_devtools_enable")) {
+    return NULL;
+  }
+  return undefined(env);
+}
+
 static napi_value document_root(napi_env env, napi_callback_info info) {
   napi_value argv[MAX_ARGS];
   Host *host = NULL;
@@ -1752,6 +1785,7 @@ static const AppSpec stop_propagation_spec = {erk_event_stop_propagation,
                                               "erk_event_stop_propagation", 0};
 static const AppSpec prevent_default_spec = {erk_event_prevent_default,
                                              "erk_event_prevent_default", 0};
+static const AppSpec devtools_toggle_spec = {erk_devtools_toggle, "erk_devtools_toggle", 0};
 
 #define NODE(fn, texts, read) {(const void *)(fn), #fn, texts, read}
 static const NodeSpec node_focus_spec = NODE(erk_node_focus, 0, 0);
@@ -1869,6 +1903,9 @@ static const Export exports_table[] = {
     {"accessTree", access_tree, NULL},
     {"accessNode", access_node, NULL},
     {"accessChild", access_child, NULL},
+    {"resourceChanged", resource_changed, NULL},
+    {"devtoolsEnable", devtools_enable, NULL},
+    {"devtoolsToggle", call_app, &devtools_toggle_spec},
 };
 
 NAPI_MODULE_INIT() {

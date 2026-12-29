@@ -216,6 +216,27 @@ class App:
         call any thread may make; how work done elsewhere gets back."""
         _ll.app_post(self.handle, lambda _app: function())
 
+    # DevTools and hot reload.
+
+    def enable_devtools(self, key: int = _ll.KEY_F12) -> None:
+        """Bind Erk's DevTools to the app: `key` (F12, as in Chrome) opens
+        and closes it in a window of its own and never reaches the page;
+        `KEY_OTHER` binds no key, for `toggle_devtools` alone. Once per
+        app, not from a callback."""
+        _ll.devtools_enable(self.handle, key)
+
+    def toggle_devtools(self) -> None:
+        """Open DevTools if it is closed, close it if it is open. From a
+        callback too (a button of your own), at the end of the turn."""
+        _ll.devtools_toggle(self.handle)
+
+    def resource_changed(self, url: str) -> bool:
+        """Resource `url`'s content changed (your file watcher saw it): Erk
+        asks `resource` for it again and applies it in place, a style
+        sheet without losing the page's state. Whether the page had asked
+        for `url`; any other URL is ignored."""
+        return _ll.resource_changed(self.handle, url)
+
     # Headless.
 
     def tick(self, now_ns: int = 0) -> None:

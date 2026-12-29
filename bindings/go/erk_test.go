@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -108,7 +109,7 @@ func TestTheLibraryIsOfTheBindingsABI(t *testing.T) {
 
 func TestAnotherABIIsRefusedBeforeAnyOtherCall(t *testing.T) {
 	refused := &AbiMismatchError{Library: 20, Binding: bindingABI}
-	if refused.Error() != "erk: the library is ABI 0.20, this binding ABI 0.21" {
+	if refused.Error() != "erk: the library is ABI 0.20, this binding ABI 0.22" {
 		t.Fatal(refused.Error())
 	}
 	saved := loadErr
@@ -816,5 +817,77 @@ func TestTypeSendsASpaceAsTheSpaceKey(t *testing.T) {
 	must(t, app.Tick(2))
 	if !get[bool](t)(app.Checked(box)) {
 		t.Fatal("not checked")
+	}
+}
+
+// DevTools and hot reload.
+
+func TestDevToolsTakesItsKeyFromThePage(t *testing.T) {
+	app := withPage(t)
+	var keys []uint32
+	get[Subscription](t)(app.On(find(t, app, "body"), EventKeyDown, func(event Event) {
+		keys = append(keys, event.Key)
+	}))
+	fails(t, app.DevToolsToggle(), ErrNotFound)
+	must(t, app.Press(KeyF12, "", 0))
+	fails(t, app.DevToolsEnable(KeyCharacter), ErrInvalidArgument)
+	must(t, app.EnableDevTools())
+	fails(t, app.EnableDevTools(), ErrInvalidArgument)
+	must(t, app.Press(KeyF12, "", 0))
+	must(t, app.Press(KeyF11, "", 0))
+	if len(keys) != 2 || keys[0] != KeyF12 || keys[1] != KeyF11 {
+		t.Fatal(keys)
+	}
+	must(t, app.DevToolsToggle())
+	must(t, app.DevToolsToggle())
+}
+
+func TestAHostsButtonTogglesDevToolsFromItsCallback(t *testing.T) {
+	app := withPage(t)
+	must(t, app.DevToolsEnable(KeyOther))
+	var toggled []error
+	get[Subscription](t)(app.On(find(t, app, "#b"), EventClick, func(Event) {
+		toggled = append(toggled, app.DevToolsToggle())
+	}))
+	clickNode(t, app, find(t, app, "#b"))
+	must(t, app.Tick(2))
+	if len(toggled) != 1 || toggled[0] != nil {
+		t.Fatal(toggled)
+	}
+}
+
+func TestAChangedStyleSheetIsAskedForAgainAndApplied(t *testing.T) {
+	var requests []uint64
+	app := headless(t, Config{Resource: func(request uint64, kind uint32, url string) {
+		if kind != ResourceStylesheet || url != "sayfa.css" {
+			t.Errorf("%d %q", kind, url)
+		}
+		requests = append(requests, request)
+	}})
+	must(t, app.LoadHTML(`<link rel="stylesheet" href="sayfa.css"><input id="f">`))
+	must(t, app.Tick(0))
+	must(t, app.ResourceComplete(requests[0], "text/css", []byte("input { color: rgb(255, 0, 0) }")))
+	must(t, app.Tick(1))
+	field := find(t, app, "#f")
+	must(t, app.Focus(field))
+	must(t, app.Type("abc"))
+	if !get[bool](t)(app.ResourceChanged("sayfa.css")) {
+		t.Fatal("sayfa.css not asked for")
+	}
+	if get[bool](t)(app.ResourceChanged("başka.css")) {
+		t.Fatal("başka.css asked for")
+	}
+	must(t, app.Tick(2))
+	if len(requests) != 2 {
+		t.Fatal(requests)
+	}
+	must(t, app.ResourceComplete(requests[1], "text/css", []byte("input { color: rgb(0, 0, 255) }")))
+	must(t, app.Tick(3))
+	if value := get[string](t)(app.Value(field)); value != "abc" {
+		t.Fatal(value)
+	}
+	style := get[string](t)(app.ComputedStyle(field))
+	if !slices.Contains(strings.Split(style, "\n"), "color: rgb(0, 0, 255);") {
+		t.Fatal(style)
 	}
 }

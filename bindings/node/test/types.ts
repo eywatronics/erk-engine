@@ -92,7 +92,7 @@ export function program(): void {
     void target;
   });
   const created: BigUint64Array = ll.apply(handle, new Uint32Array(0), new BigUint64Array(0), new Int32Array(0), "");
-  const abi: 21 = ll.ABI_VERSION;
+  const abi: 22 = ll.ABI_VERSION;
   // @ts-expect-error: an app handle is not any object.
   ll.loadHtml({}, "x");
   // @ts-expect-error: the kinds are a Uint32Array.

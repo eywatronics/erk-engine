@@ -33,7 +33,7 @@ from ._erk_cffi import ffi
 # The ABI this module was written for: `(major << 16) | minor`. Until 1.0
 # every minor version may break (p1-contract §9), so the library's must be
 # exactly this (decision 9).
-ABI_VERSION = (0 << 16) | 21
+ABI_VERSION = (0 << 16) | 22
 
 Text = Union[str, bytes, bytearray, memoryview]
 
@@ -602,6 +602,15 @@ def load_html(app, html: Text) -> None:
     _check(lib.erk_load_html(app, html_in.value), "erk_load_html")
 
 
+def resource_changed(app, url: Text) -> bool:
+    """Resource `url`'s content changed (hot reload): Erk asks for it again.
+    Whether the document had asked for it; any other URL is ignored."""
+    url_in = _In(url)
+    asked = ffi.new("uint32_t *")
+    _check(lib.erk_resource_changed(app, url_in.value, asked), "erk_resource_changed")
+    return asked[0] != 0
+
+
 def _node_out(call, *args) -> int:
     out = ffi.new("ErkNodeId *")
     _check(call(*args, out), _FUNCTION_NAMES[call])
@@ -987,3 +996,19 @@ def access_child(app, index: int, at: int) -> int:
     out = ffi.new("size_t *")
     _check(lib.erk_access_child(app, index, at, out), "erk_access_child")
     return out[0]
+
+
+# DevTools.
+
+
+def devtools_enable(app, key: int) -> None:
+    """Bind DevTools to the app: `key` (`KEY_F12`; `KEY_OTHER`: none) opens
+    and closes it and never reaches the page. Once per app; not from a
+    callback."""
+    _check(lib.erk_devtools_enable(app, key), "erk_devtools_enable")
+
+
+def devtools_toggle(app) -> None:
+    """Open DevTools if it is closed, close it if it is open; from a
+    callback, at the end of the turn. NotFoundError before devtools_enable."""
+    _check(lib.erk_devtools_toggle(app), "erk_devtools_toggle")

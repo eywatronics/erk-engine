@@ -76,7 +76,7 @@ import (
 // The ABI this package was written for: (major << 16) | minor. Until 1.0
 // every minor version may break (p1-contract §9), so the library's must
 // be exactly this (M6 plan, decision 9).
-const bindingABI uint32 = 0<<16 | 21
+const bindingABI uint32 = 0<<16 | 22
 
 // loadErr is the library's ABI, refused before any other call.
 var loadErr error
@@ -1095,5 +1095,35 @@ func (a *App) AccessNode(index int) (AccessNode, error) {
 func (a *App) AccessChild(index, at int) (int, error) {
 	return a.size("erk_access_child", func(c *C.ErkApp, out *C.size_t) C.ErkStatus {
 		return C.erk_access_child(c, C.size_t(index), C.size_t(at), out)
+	})
+}
+
+// DevTools and hot reload (ABI 22).
+
+// DevToolsEnable binds Erk's DevTools to the app: key (KeyF12, as in
+// Chrome; KeyOther: none) opens and closes it in a window of its own and
+// never reaches the page. Once per app; not from a callback.
+func (a *App) DevToolsEnable(key uint32) error {
+	return a.call("erk_devtools_enable", func(c *C.ErkApp) C.ErkStatus {
+		return C.erk_devtools_enable(c, C.uint32_t(key))
+	})
+}
+
+// DevToolsToggle opens DevTools if it is closed and closes it if it is
+// open; from a callback, at the end of the turn. ErrNotFound before
+// DevToolsEnable.
+func (a *App) DevToolsToggle() error {
+	return a.call("erk_devtools_toggle", func(c *C.ErkApp) C.ErkStatus { return C.erk_devtools_toggle(c) })
+}
+
+// ResourceChanged says resource url's content changed (hot reload): Erk
+// asks the Resource callback for it again and applies it in place, a
+// style sheet without losing the page's state. Whether the document had
+// asked for url; any other URL is ignored.
+func (a *App) ResourceChanged(url string) (bool, error) {
+	s := str(url)
+	defer free(s)
+	return a.flag("erk_resource_changed", func(c *C.ErkApp, out *C.uint32_t) C.ErkStatus {
+		return C.erk_resource_changed(c, s, out)
 	})
 }
