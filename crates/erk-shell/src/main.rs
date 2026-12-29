@@ -116,7 +116,7 @@ fn window(page: &Path, html: &str, gpu: bool, gl: bool) -> Result<(), String> {
         )
     );
     let mut app = App::new(Config {
-        title,
+        title: title.clone(),
         gpu,
         gl,
         log_level: LogLevel::Info,
@@ -124,7 +124,23 @@ fn window(page: &Path, html: &str, gpu: bool, gl: bool) -> Result<(), String> {
     })
     .map_err(|status| format!("cannot make the app: {status:?}"))?;
     open(&mut app, page, html);
+    // F12 opens DevTools in a second window (M7 plan, decision 7).
+    erk_devtools::enable(&mut app, devtools_options(&title, gpu, gl));
     app.run().map_err(|error| error.to_string())
+}
+
+/// DevTools for the window titled `title`, drawn as the window is.
+fn devtools_options(title: &str, gpu: bool, gl: bool) -> erk_devtools::Options {
+    let defaults = erk_devtools::Options::default();
+    erk_devtools::Options {
+        config: Config {
+            title: format!("DevTools — {title}"),
+            gpu,
+            gl,
+            ..defaults.config
+        },
+        ..defaults
+    }
 }
 
 /// Paint `html` without a window, as the window would, and write the frame
@@ -220,5 +236,21 @@ mod tests {
         ] {
             assert!(parse(args).is_err(), "{args:?}");
         }
+    }
+
+    #[test]
+    fn devtools_opens_on_f12_drawn_as_the_window_is() {
+        let options = devtools_options("Erk — sayfa.html", true, true);
+        assert_eq!(options.key, Some(erk::Key::Function(12)));
+        assert_eq!(options.config.title, "DevTools — Erk — sayfa.html");
+        assert!(options.config.gpu && options.config.gl);
+        let options = devtools_options("t", false, false);
+        assert!(!options.config.gpu && !options.config.gl);
+        // The rest is DevTools' own: its size, not the page's.
+        let defaults = erk_devtools::Options::default();
+        assert_eq!(
+            (options.config.width, options.config.height),
+            (defaults.config.width, defaults.config.height)
+        );
     }
 }

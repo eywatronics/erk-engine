@@ -1,0 +1,21 @@
+/* DevTools' frame: the toolbar with the pick button and the tabs, and the
+   panels under it. Only what docs/css-support.md calls Supported (M7 plan,
+   decision 8). */
+html, body { margin: 0; }
+body { background: #ffffff; color: #1f1f1f; font-family: system-ui, sans-serif; font-size: 12px; }
+#devtools { position: fixed; left: 0; top: 0; right: 0; bottom: 0; display: flex; flex-direction: column; }
+
+#toolbar { display: flex; flex: 0 0 26px; height: 26px; background: #f1f3f4; border-bottom: 1px solid #cbcdd1; }
+.pick { display: flex; align-items: center; justify-content: center; width: 30px; border-right: 1px solid #cbcdd1; }
+.pick-icon { position: relative; width: 10px; height: 10px; border: 2px solid #5f6368; border-radius: 2px; }
+.pick-arrow { position: absolute; left: 6px; top: 6px; width: 6px; height: 6px; background: #5f6368; }
+.pick.on { background: #d2e3fc; }
+.pick.on .pick-icon { border-color: #1a73e8; }
+.pick.on .pick-arrow { background: #1a73e8; }
+#tabs { display: flex; }
+.tab { display: flex; align-items: center; padding: 0 12px; color: #5f6368; border-bottom: 2px solid #f1f3f4; }
+.tab.active { color: #1f1f1f; border-bottom-color: #1a73e8; }
+
+#panels { position: relative; flex: 1 1 0; }
+.panel { display: none; position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+.panel.active { display: block; }

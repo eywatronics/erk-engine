@@ -80,6 +80,10 @@ fazla pencere birden fazla `ErkApp` ile" cümlesi bu yüzden hiç tutmadı.
   uygulama bağlanır, karışık olmaz; ekransızda sahibin `tick`'i ikisini de
   boyar. Penceresi açılmış bir uygulama bağlanmaz.
 - **C-ABI:** genel çoklu pencere bu taşta yok (M7 planı, açık soru 2).
+- **Turda açılış** (M7.2): bir turun içinde bağlanan uygulamanın penceresi
+  (bir callback'ten ya da bir kancadan, §7) o turun sonunda, uygulamalar
+  boyanmadan önce açılır; bir sonraki girdiyi beklemez. F12'ye basınca
+  DevTools'un penceresi böyle açılır.
 
 Hepsi aynı (UI) iş parçacığındadır. Ayrı süreç modu planlanmıyor.
 
@@ -409,6 +413,34 @@ olurdu ve fontconfig ayarları ile platformun yedek kuralları yok sayılırdı.
   turda açılır. `close` bağlı bir uygulamada yalnızca onun penceresini
   kapatır; `run` ve `pump` sahibin penceresi kapanınca döner ya da 0
   verir.
+- **Döngü kancaları** (M7.2, yalnızca Rust API'si): host döngünün iki
+  yerine kendi kodunu koyar. İkisi de bütün uygulamayı (`&mut App`) alır,
+  callback'lerin `Context`'ini değil: bir uygulama bağlamak ya da bırakmak
+  ancak orada olur.
+  - **Girdiden önce** (`App::intercept_input`): uygulamanın aldığı her
+    girdi (penceresinden, `input`'tan ya da sahibinin `input_attached`'ından)
+    sayfadan ve seçme kipinden (§8.1) önce kancalardan geçer, eklendikleri
+    sırayla. `true` dönen kanca girdiyi alır: girdi sayfaya da sonraki
+    kancalara da gitmez. Uygulama çapında bir kısayol (DevTools'un F12'si)
+    ve kendi kaydırmasını yapan sanal bir liste (DevTools'un ağacı: Erk'te
+    kaydırma konumunu okuyan ya da yazan bir çağrı henüz yok) bunu ister.
+    Bağlı bir pencerenin girdisi yalnızca bağlı uygulamanın kancalarından
+    geçer, sahibininkinden değil.
+  - **Turdan sonra** (`App::on_turn`): uygulamanın her turunda, kendi
+    karesi hazırlandıktan sonra ve bağlı uygulamalarının turlarından önce;
+    ekransızda `tick`, pencerede döngünün her turu. Bir aracın penceresi
+    sayfanın o turdaki değişikliğini aynı turda gösterir (DevTools ağacı
+    kirlenme nedenlerinden, §8.1, günceller). Kancanın uygulamada
+    değiştirdiği (bir vurguyu kaldırmak) aynı turda gösterilir: kanca
+    çalıştıysa uygulama turunu bir kez daha yapar, değişen bir şey yoksa
+    bu ikinci geçiş kare hazırlamaz.
+  - Kancalar eklenir, kaldırılmaz; uygulamayla giderler. Kancanın içindeki
+    panik callback'inki gibi çağırana (`tick`, `input`, `run`) taşınır.
+  - **C-ABI:** kancalar bu taşta C-ABI'ye açılmaz. Bağlamalar DevTools'u
+    `erk_devtools_enable` ile alır (M7 planı, karar 7; M7.6).
+- **İşlev tuşları** (M7.2): F1–F24, `Key::Function(n)`. C-ABI'de bugün
+  `ERK_KEY_OTHER` olarak gelir; kendi değerleri `erk_devtools_*` ile
+  birlikte ABI 22'de (M7.6).
 - **Host'un döngüsü** (M3 sonrası, burada tanımlanır): host kendi döngüsünü
   çalıştırır. Kendi penceresini raw-window-handle ile verir, girdiyi
   `erk_app_input` ile iletir ve her turda `erk_app_tick(app, now_ns)` çağırır.
@@ -459,6 +491,13 @@ okunur sorgularıyla bakar; aynı API'yi host da kullanabilir.
   kalanlar Erk'in yok saydığı değerler olurdu. C-ABI'deki karşılıkları
   (`erk_node_child_count`, `erk_node_kind`, `erk_node_tag`,
   `erk_node_attributes`) M3.5'te, taslağa ekleme olarak gelir.
+  **M7.2:** Rust'ta `children(node)` bir düğümün bütün çocuklarını tek
+  çağrıda, belge sırasıyla verir: `child_at` her çağrıda çocukları baştan
+  sayar ve on bin çocuklu bir gövdeyi onunla dolaşmak karesel olur
+  (DevTools'un ağacı, B23). C-ABI'ye M7.6'da ya da ihtiyaç doğunca girer.
+  `App::has_window` uygulamanın `App::new` ile mi (pencereli) yoksa
+  `App::headless` ile mi yapıldığını söyler: bir araç bağlayacağı
+  uygulamayı sahibininkiyle aynı türden kurar (§1.2'nin sınırı).
 - **Eşleşen kurallar** (M7.1): bir elemanın son karedeki stilini veren
   kurallar, kaskadın en güçlüsünden en zayıfına: her birinin kaynağı (UA,
   bir `<style>` elemanı, bağlı bir stil sayfası: `<link>` elemanı ve
@@ -518,9 +557,26 @@ okunur sorgularıyla bakar; aynı API'yi host da kullanabilir.
   artımlı yeniden stille görünür: bir kuralın değişmesi yalnızca o stil
   sayfasının kurallarının eşleşebileceği elemanları yeniden stiller (M5.3).
   DevTools'a özel bir yazma yolu yoktur.
+- **DevTools bir host'tur** (M7.2, M7 planı karar 1): `erk-devtools`
+  crate'i projeden yalnızca `erk`'e bağımlıdır (CI) ve yalnızca bu
+  bölümdeki herkese açık yüzeyi kullanır. `enable(&mut app, Options)` tuşu
+  (varsayılan F12) girdiden önceki kancaya, aracı turdan sonraki kancaya
+  bağlar (§7). Tuş aracı açar ve kapatır; açıkken de sayfaya gitmez. Araç
+  bağlı bir uygulamadır (§1.2): sahibi pencereliyse penceresi, ekransızsa
+  ekransız. Açıkken sayfayı gözlemler (Kayıtlar; host zaten gözlemliyorsa
+  onun halkalarını sıfırlamaz) ve ağacını kirlenme nedenlerinden
+  günceller. Kapanınca (tuşla, `toggle` ile ya da kullanıcı penceresini
+  kapatınca) sayfada bıraktığını geri alır: vurgu, seçme kipi, kendi
+  başlattığı gözlem.
+- **Silinen düğüm bir durumdur** (M7.2): bir aracın tuttuğu düğüm
+  silinince ya da belge değişince sorgular `ERK_ERR_STALE_NODE` döner; araç
+  bunu hata değil durum sayar: seçim boşalır, ağaç bir sonraki karede
+  düğümsüz kurulur. Araç bu yüzden hiçbir sorgunun sonucunu `unwrap`
+  etmez.
 - **Taşıma:** DevTools önce aynı süreçte ikinci bir pencere olarak çalışır.
   Ayrı süreçte bir DevTools ancak host açıkça etkinleştirirse ve yerel bir
-  kanal üzerinden bağlanır; motor varsayılan olarak hiçbir portu dinlemez.
+  kanal üzerinden bağlanır; motor varsayılan olarak hiçbir portu dinlemez
+  (CI: `check-no-listening.sh`, M7.2).
 
 ## 8.2 Surface (M10, yalnızca yön)
 
@@ -805,3 +861,5 @@ Bu tablo hangi kuralın ne zaman ve nasıl zorlanacağını söyler.
 | Vurgu kaplaması belgeye girmez (§8.1) | Vurgu açıkken ve kapalıyken DOM dökümü ve hesaplanmış stiller aynı; display list'te yalnızca kaplama öğesi farklı | M2 |
 | Aşama süreleri çekirdeğe saat sokmadan ölçülür (§8.1) | `check-core-io.sh` zaten `Instant::now`'ı çekirdekte yasaklıyor; `erk_last_frame_timings` testi | M3 |
 | Yapılar genişletilebilir, sürüm (§2, §9) | Kısa `ErkConfig` (alanları okunmuyor) ve kısa `ErkBox` (alanları yazılmıyor) testi; `erk_abi_version` testi | M3.5 |
+| DevTools bir host'tur, yalnızca `erk`'e bağımlı (§8.1) | `check-devtools-deps.sh`: `erk-devtools`'un projeden normal ve derleme bağımlılıkları, her hedef ve özellik, derinlik 1'de yalnızca `erk`; `check-binding-deps.sh`: `erk`'e bağımlı olabilenlerin kapalı listesinde | M7.2 |
+| Motor hiçbir portu dinlemez (§8.1) | `check-no-listening.sh`: workspace'in Rust kaynaklarında dinleyen soket ve ağ yolu yok (yorumlar hariç); `Cargo.lock` ve `fuzz/Cargo.lock`'ta sunucu, soket ve HTTP crate'leri yok, gerekçeli istisnalar dışında | M7.2 |

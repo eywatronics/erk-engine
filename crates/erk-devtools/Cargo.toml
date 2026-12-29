@@ -1,0 +1,18 @@
+[package]
+name = "erk-devtools"
+description = "Erk Engine DevTools: an Erk host that inspects the page of another, drawn by Erk in a window attached to it."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# The only project crate DevTools may depend on (M7 plan, decision 1;
+# checked in CI): it is a host of the Rust API, and whatever it needs that
+# the API lacks, another host's tool would lack too.
+erk = { path = "../erk" }
+
+[lints]
+workspace = true

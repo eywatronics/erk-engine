@@ -13,9 +13,11 @@ name = "erk"
 path = "src/main.rs"
 
 [dependencies]
-# The only project crate the shell may depend on (checked in CI): it is the
-# first host of the Rust API, and reaches the engine through nothing else.
+# The only project crates the shell may depend on (checked in CI): it is
+# the first host of the Rust API, and reaches the engine through nothing
+# else; DevTools (F12) is a host of that API too.
 erk = { path = "../erk" }
+erk-devtools = { path = "../erk-devtools" }
 
 [dev-dependencies]
 png = "0.18"

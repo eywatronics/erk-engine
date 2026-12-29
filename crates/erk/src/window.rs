@@ -807,8 +807,18 @@ impl ApplicationHandler<UserEvent> for Host<'_> {
     /// Everything that came in is handled: a turn of the app, and of the
     /// apps attached to it.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // Apps attached during this turn (a key the host's hook took, a
+        // callback) open now and are painted in it; those attached by a
+        // turn hook open once the turn is done (M7.2).
+        let open = self.s.window.is_some();
+        if open {
+            self.open_attached(event_loop);
+        }
         let now = u64::try_from(self.s.started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         self.owner().guarded(event_loop, |app, _| app.tick(now));
+        if open && !event_loop.exiting() {
+            self.open_attached(event_loop);
+        }
         // The host asked for a window to close, in a callback or before:
         // the owner's ends the loop, an attached app's only its own.
         if self.app.cx.closing() {
@@ -873,8 +883,41 @@ fn key(logical: &WinitKey) -> Key {
         // Some platforms report the space bar as the character it types.
         WinitKey::Character(text) if text.as_str() == " " => Key::Space,
         WinitKey::Character(text) => Key::Character(text.to_string()),
+        WinitKey::Named(named) => function_key(*named).map_or(Key::Other, Key::Function),
         _ => Key::Other,
     }
+}
+
+/// The number of function key `named`, F1 to F24.
+fn function_key(named: NamedKey) -> Option<u8> {
+    const KEYS: [NamedKey; 24] = [
+        NamedKey::F1,
+        NamedKey::F2,
+        NamedKey::F3,
+        NamedKey::F4,
+        NamedKey::F5,
+        NamedKey::F6,
+        NamedKey::F7,
+        NamedKey::F8,
+        NamedKey::F9,
+        NamedKey::F10,
+        NamedKey::F11,
+        NamedKey::F12,
+        NamedKey::F13,
+        NamedKey::F14,
+        NamedKey::F15,
+        NamedKey::F16,
+        NamedKey::F17,
+        NamedKey::F18,
+        NamedKey::F19,
+        NamedKey::F20,
+        NamedKey::F21,
+        NamedKey::F22,
+        NamedKey::F23,
+        NamedKey::F24,
+    ];
+    let at = KEYS.iter().position(|key| *key == named)?;
+    u8::try_from(at + 1).ok()
 }
 
 /// What a redraw does with the window's buffer.
@@ -1083,7 +1126,11 @@ mod tests {
                 WinitKey::Character("ş".into()),
                 Key::Character("ş".to_owned()),
             ),
-            (WinitKey::Named(NamedKey::F1), Key::Other),
+            (WinitKey::Named(NamedKey::F1), Key::Function(1)),
+            (WinitKey::Named(NamedKey::F12), Key::Function(12)),
+            (WinitKey::Named(NamedKey::F24), Key::Function(24)),
+            (WinitKey::Named(NamedKey::F25), Key::Other),
+            (WinitKey::Named(NamedKey::PageDown), Key::Other),
         ] {
             assert_eq!(key(&logical), expected, "{logical:?}");
         }

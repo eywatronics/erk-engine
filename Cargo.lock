@@ -1162,6 +1162,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "erk-devtools"
+version = "0.1.0"
+dependencies = [
+ "erk",
+]
+
+[[package]]
 name = "erk-dom"
 version = "0.1.0"
 dependencies = [
@@ -1215,6 +1222,7 @@ name = "erk-shell"
 version = "0.1.0"
 dependencies = [
  "erk",
+ "erk-devtools",
  "png",
 ]
 
