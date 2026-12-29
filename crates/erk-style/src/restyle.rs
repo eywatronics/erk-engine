@@ -46,6 +46,7 @@ use style::values::GenericAtomIdent;
 use style_dom::ElementState;
 
 use crate::node::ErkNode;
+use crate::rules::{self, MatchedRule};
 use crate::side::Slot;
 use crate::transition::Transitions;
 use crate::{
@@ -58,9 +59,11 @@ use crate::{
 pub struct Restyler {
     engine: StyleEngine,
     stylist: Option<Stylist>,
-    /// The author sheets the stylist holds, and their text.
+    /// The author sheets the stylist holds, their text and the `<style>`
+    /// element each was read from.
     sheets: Vec<DocumentStyleSheet>,
     author: Vec<String>,
+    owners: Vec<NodeId>,
     slots: Vec<Slot>,
     /// Each slot's style at the last frame, shared with the frame's
     /// [`Styles`]. Copying it for them took B20's keystroke 0.1 ms
@@ -93,6 +96,7 @@ impl Restyler {
             stylist: None,
             sheets: Vec::new(),
             author: Vec::new(),
+            owners: Vec::new(),
             slots: Vec::new(),
             computed: StdArc::default(),
             transitions: Transitions::default(),
@@ -115,6 +119,29 @@ impl Restyler {
     /// it starts its transitions then.
     pub fn set_time(&mut self, now_ns: u64) {
         self.transitions.set_time(now_ns);
+    }
+
+    /// The rules of element `id`'s cascade in the last frame, the strongest
+    /// first (M7.1); `None` for a node the frame did not style. Selectors
+    /// are matched against `doc` as it is now, with the pseudo-classes
+    /// `interaction` gives, for their specificity.
+    pub fn matched_rules(
+        &self,
+        doc: &Document,
+        id: NodeId,
+        interaction: &Interaction,
+    ) -> Option<Vec<MatchedRule>> {
+        let style = self.computed.get(id.index() as usize)?.as_ref()?;
+        let frame = rules::Frame {
+            guard: &self.engine.guard,
+            url: &self.engine.url,
+            user_agent: &self.engine.user_agent,
+            sheets: &self.sheets,
+            owners: &self.owners,
+            slots: &self.slots,
+            style,
+        };
+        Some(rules::matched_rules(&frame, doc, id, interaction))
     }
 
     /// A copy of the transitions running, at the clock's time: what
@@ -295,7 +322,8 @@ impl Restyler {
     /// replaced in the stylist; sheets added or removed, or a new
     /// document, make everything again. Returns whether it did.
     fn read_sheets(&mut self, doc: &Document, changes: &Changes) -> bool {
-        let author = author_styles(doc);
+        let (owners, author): (Vec<_>, Vec<_>) = author_styles(doc).into_iter().unzip();
+        self.owners = owners;
         match &mut self.stylist {
             Some(stylist) if !changes.everything && author.len() == self.author.len() => {
                 // A sheet whose text changed is replaced in the stylist,

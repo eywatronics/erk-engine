@@ -37,6 +37,51 @@ pub enum Status {
     StaleNode = 2,
 }
 
+/// Why a node became dirty in a frame (p2-incremental §3.3), for the
+/// developer tools' invalidation ring (M7.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InvalidationCause {
+    /// Its text changed: a text node.
+    Text,
+    /// An attribute other than `class` and `style` changed.
+    Attribute,
+    Class,
+    InlineStyle,
+    /// A text field's value changed.
+    Value,
+    /// A control was checked or unchecked, or an option selected.
+    State,
+    /// A child was added, removed or moved.
+    Children,
+    /// Its computed style changed.
+    Style,
+    /// It joined or left the top layer.
+    TopLayer,
+    /// Its layout is done again because its child's (the node) is.
+    ChildLayout(u64),
+    /// The viewport changed: the document node.
+    Viewport,
+    /// A resource arrived: the document node, since any element may use it.
+    Resource,
+}
+
+/// A node and why it became dirty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidationRecord {
+    pub node: u64,
+    pub cause: InvalidationCause,
+}
+
+/// A user action's state the developer tools force on an element (M7.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ForcedState {
+    Hover,
+    Active,
+    Focus,
+    FocusWithin,
+    FocusVisible,
+}
+
 /// The CSS `cursor` keywords (CSS UI 4 §5.1), and `None` for a hidden
 /// pointer. Cursor images are not loaded: their fallback keyword is used.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -429,6 +474,48 @@ pub struct BoxModel {
     pub margin: [f32; 4],
     pub border: [f32; 4],
     pub padding: [f32; 4],
+}
+
+/// A rule of an element's cascade in the last frame (M7.1): where it came
+/// from, its selector and the specificity it matches with, and its
+/// declarations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatchedRule {
+    pub origin: RuleOrigin,
+    /// The selector list; none for the style attribute or an animation.
+    pub selector: Option<String>,
+    /// Ids, classes and types of the most specific selector that matches.
+    pub specificity: Option<[u32; 3]>,
+    pub declarations: Vec<MatchedDeclaration>,
+}
+
+/// Where a matched rule came from. Lines count from 1; columns from 1, in
+/// UTF-16 code units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuleOrigin {
+    UserAgent {
+        line: u32,
+        column: u32,
+    },
+    /// The sheet of `<style>` element `element`.
+    Style {
+        element: u64,
+        line: u32,
+        column: u32,
+    },
+    StyleAttribute,
+    Presentational,
+    Animation,
+}
+
+/// A declaration of a matched rule: a longhand (or custom property), its
+/// value, and whether a stronger declaration sets the same property.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatchedDeclaration {
+    pub name: String,
+    pub value: String,
+    pub important: bool,
+    pub overridden: bool,
 }
 
 /// What a node is.

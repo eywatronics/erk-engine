@@ -1223,6 +1223,7 @@ name = "erk-style"
 version = "0.1.0"
 dependencies = [
  "app_units",
+ "cssparser",
  "erk-dom",
  "erk-invalidation",
  "euclid",

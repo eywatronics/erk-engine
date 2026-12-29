@@ -3,7 +3,9 @@
 
 use erk_dom::{Document, NodeId, local_name};
 use erk_invalidation::journal::{Journal, connected};
-use erk_style::{Interaction, Invalidation, Restyler, StyleEngine, Styles, same_style};
+use erk_style::{
+    ForcedState, Interaction, Invalidation, Restyler, StyleEngine, Styles, same_style,
+};
 
 /// A document changed the way the engine's page changes it, recording each
 /// change in a journal, and restyled once per frame.
@@ -717,6 +719,35 @@ fn random_changes_restyle_as_a_full_style_styles() {
         }
         s.frame();
     }
+}
+
+#[test]
+fn a_forced_state_restyles_as_the_users_does_and_reads_only_what_it_restyles() {
+    // DevTools' forced states (M7.1) take the user's road: the state's
+    // snapshot, not a walk of the tree. Each frame is checked against a
+    // full style by the session.
+    let html = format!(
+        "<style>.on:hover {{ background: red }} .on:focus-visible {{ color: blue }}</style>\
+         <div id=list><p class=on id=on>x</p>{}</div>",
+        items("p", 200)
+    );
+    let mut s = Session::new(&html);
+    let on = s.find("on");
+    s.interaction.forced = vec![(on, ForcedState::Hover)];
+    let styles = s.frame();
+    assert_eq!(
+        (styles.styled(), styles.read()),
+        (1, 4),
+        "the paragraph styled; read, it and the div, body and html"
+    );
+    s.interaction.forced.push((on, ForcedState::FocusVisible));
+    assert_eq!(s.frame().styled(), 1);
+    // Forced on an element no selector asks about: nothing to style.
+    let plain = s.find("i7");
+    s.interaction.forced.push((plain, ForcedState::Hover));
+    assert_eq!(s.frame().styled(), 0);
+    s.interaction.forced.clear();
+    assert_eq!(s.frame().styled(), 1);
 }
 
 /// How many nodes `doc` holds, the document node among them.
