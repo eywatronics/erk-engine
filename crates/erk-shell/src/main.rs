@@ -2,7 +2,7 @@
 //! PNG without one.
 //!
 //! ```text
-//! erk [--cpu] <file.html>
+//! erk [--cpu | --gl] [--watch] <file.html>
 //! erk --screenshot <out.png> <file.html>
 //! ```
 //!
@@ -13,13 +13,34 @@
 
 mod counter;
 mod resources;
+mod watch;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
 
 use erk::{App, Config, LogLevel};
 
 use crate::resources::Provider;
+use crate::watch::{Reload, Served};
+
+const USAGE: &str = "\
+usage: erk [--cpu | --gl] [--watch] <file.html>
+       erk --screenshot <out.png> <file.html>
+       erk --help
+
+Opens <file.html> in a window; images and style sheets come from its
+directory. F12 opens DevTools.
+
+  --cpu         draw with the CPU instead of the GPU
+  --gl          draw on the GPU through OpenGL
+  --watch       show changes to the page's files as they are saved: a style
+                sheet or an image keeps the page's state (typed text, focus,
+                selection), the HTML file loads the page again
+  --screenshot  paint the page without a window, as the window would, to a
+                PNG of 800x600
+  --help        print this
+";
 
 /// Screenshot size, the same as the golden images.
 const SCREENSHOT_WIDTH: u32 = 800;
@@ -30,45 +51,50 @@ const SCREENSHOT_TURNS: u64 = 8;
 
 enum Command {
     /// `gpu`: draw on the GPU when the machine can (`--cpu` turns it
-    /// off); `gl`: through OpenGL (`--gl`).
+    /// off); `gl`: through OpenGL (`--gl`); `watch`: show the page's files
+    /// as they change (`--watch`).
     Window {
         page: PathBuf,
         gpu: bool,
         gl: bool,
+        watch: bool,
     },
     Screenshot {
         out: PathBuf,
         page: PathBuf,
     },
+    Help,
 }
 
-fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
-    match (args.next(), args.next(), args.next(), args.next()) {
-        (Some(flag), Some(out), Some(page), None) if flag == "--screenshot" => {
-            Ok(Command::Screenshot {
+fn parse_args(args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let args: Vec<String> = args.collect();
+    let usage = || USAGE.to_owned();
+    match &args[..] {
+        [help] if help == "--help" => return Ok(Command::Help),
+        [flag, out, page] if flag == "--screenshot" => {
+            return Ok(Command::Screenshot {
                 out: out.into(),
                 page: page.into(),
-            })
+            });
         }
-        (Some(page), None, None, None) if !page.starts_with("--") => Ok(Command::Window {
-            page: page.into(),
-            gpu: true,
-            gl: false,
-        }),
-        (Some(flag), Some(page), None, None)
-            if (flag == "--cpu" || flag == "--gl") && !page.starts_with("--") =>
-        {
-            Ok(Command::Window {
-                page: page.into(),
-                gpu: flag == "--gl",
-                gl: flag == "--gl",
-            })
-        }
-        _ => Err(
-            "usage: erk [--cpu | --gl] <file.html>\n       erk --screenshot <out.png> <file.html>"
-                .to_owned(),
-        ),
+        _ => {}
     }
+    let (mut renderer, mut watch, mut page) = (None, false, None);
+    for arg in args {
+        match arg.as_str() {
+            "--cpu" | "--gl" if renderer.is_none() => renderer = Some(arg),
+            "--watch" if !watch => watch = true,
+            _ if !arg.starts_with("--") && page.is_none() => page = Some(arg),
+            _ => return Err(usage()),
+        }
+    }
+    let gl = renderer.as_deref() == Some("--gl");
+    Ok(Command::Window {
+        page: page.ok_or_else(usage)?.into(),
+        gpu: renderer.as_deref() != Some("--cpu"),
+        gl,
+        watch,
+    })
 }
 
 fn main() -> ExitCode {
@@ -80,11 +106,18 @@ fn main() -> ExitCode {
         }
     };
     let result = match command {
-        Command::Window { page, gpu, gl } => {
-            read_page(&page).and_then(|html| window(&page, &html, gpu, gl))
-        }
+        Command::Window {
+            page,
+            gpu,
+            gl,
+            watch,
+        } => read_page(&page).and_then(|html| window(&page, &html, gpu, gl, watch)),
         Command::Screenshot { out, page } => {
             read_page(&page).and_then(|html| screenshot(&page, &html, &out))
+        }
+        Command::Help => {
+            print!("{USAGE}");
+            Ok(())
         }
     };
     match result {
@@ -106,8 +139,9 @@ fn log(_: LogLevel, message: &str) {
     eprintln!("erk: {message}");
 }
 
-/// Open `page` (already read as `html`) in a window and run until it closes.
-fn window(page: &Path, html: &str, gpu: bool, gl: bool) -> Result<(), String> {
+/// Open `page` (already read as `html`) in a window and run until it
+/// closes; with `watch`, showing its files as they change.
+fn window(page: &Path, html: &str, gpu: bool, gl: bool, watch: bool) -> Result<(), String> {
     let title = format!(
         "Erk — {}",
         page.file_name().map_or_else(
@@ -123,10 +157,20 @@ fn window(page: &Path, html: &str, gpu: bool, gl: bool) -> Result<(), String> {
         ..Config::default()
     })
     .map_err(|status| format!("cannot make the app: {status:?}"))?;
-    open(&mut app, page, html);
+    let served = watch.then(Served::default);
+    open(&mut app, page, html, served.clone());
     // F12 opens DevTools in a second window (M7 plan, decision 7).
     erk_devtools::enable(&mut app, devtools_options(&title, gpu, gl));
-    app.run().map_err(|error| error.to_string())
+    let Some(served) = served else {
+        return app.run().map_err(|error| error.to_string());
+    };
+    // The window's loop is the host's here, to read the files between its
+    // turns (M7.5): `run` would keep it until the window closes.
+    let mut reload = Reload::new(page, served);
+    let clock = Instant::now();
+    let now = || u64::try_from(clock.elapsed().as_nanos()).unwrap_or(u64::MAX);
+    watch::drive(&mut app, &mut reload, now, |app, wait| app.pump(Some(wait)))
+        .map_err(|error| error.to_string())
 }
 
 /// DevTools for the window titled `title`, drawn as the window is.
@@ -152,7 +196,7 @@ fn screenshot(page: &Path, html: &str, out: &Path) -> Result<(), String> {
         ..Config::default()
     })
     .map_err(|status| format!("cannot make the app: {status:?}"))?;
-    open(&mut app, page, html);
+    open(&mut app, page, html, None);
     for turn in 0..SCREENSHOT_TURNS {
         app.tick(turn);
         if app.frame().is_some_and(|frame| !frame.resources_pending()) {
@@ -165,10 +209,15 @@ fn screenshot(page: &Path, html: &str, out: &Path) -> Result<(), String> {
 }
 
 /// Load `html`, with the page's directory as its resources and the counter
-/// demo's host on the pages that have one.
-fn open(app: &mut App, page: &Path, html: &str) {
+/// demo's host on the pages that have one; the files served are noted in
+/// `served`, for `--watch`.
+fn open(app: &mut App, page: &Path, html: &str, served: Option<Served>) {
     app.set_log(log);
     let provider = Provider::for_page(page);
+    let provider = match served {
+        Some(served) => provider.recording(served),
+        None => provider,
+    };
     app.set_resource_provider(move |_, request, responder| provider.answer(request, responder));
     app.load_html(html);
     counter::install(app);
@@ -189,6 +238,7 @@ mod tests {
             Ok(Command::Window {
                 gpu: true,
                 gl: false,
+                watch: false,
                 ..
             })
         ));
@@ -214,6 +264,47 @@ mod tests {
     }
 
     #[test]
+    fn watch_goes_with_the_window_and_its_renderer() {
+        for args in [
+            &["--watch", "sayfa.html"][..],
+            &["sayfa.html", "--watch"],
+            &["--cpu", "--watch", "sayfa.html"],
+            &["--watch", "--gl", "sayfa.html"],
+        ] {
+            let Ok(Command::Window {
+                page,
+                gpu,
+                gl,
+                watch: true,
+            }) = parse(args)
+            else {
+                panic!("{args:?} watches a window");
+            };
+            assert_eq!(page, PathBuf::from("sayfa.html"));
+            assert_eq!(gpu, !args.contains(&"--cpu"), "{args:?}");
+            assert_eq!(gl, args.contains(&"--gl"), "{args:?}");
+        }
+        for args in [
+            &["--watch"][..],
+            &["--watch", "--watch", "sayfa.html"],
+            &["--cpu", "--gl", "sayfa.html"],
+            &["--watch", "a.html", "b.html"],
+            &["--watch", "--screenshot", "o.png", "p.html"],
+        ] {
+            assert!(parse(args).is_err(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn help_is_asked_for_and_names_every_flag() {
+        assert!(matches!(parse(&["--help"]), Ok(Command::Help)));
+        assert!(parse(&["--help", "sayfa.html"]).is_err());
+        for flag in ["--cpu", "--gl", "--watch", "--screenshot", "--help"] {
+            assert!(USAGE.contains(&format!("  {flag} ")), "{flag}");
+        }
+    }
+
+    #[test]
     fn screenshot_takes_an_output_and_a_page() {
         let Ok(Command::Screenshot { out, page }) = parse(&["--screenshot", "o.png", "p.html"])
         else {
@@ -232,7 +323,7 @@ mod tests {
             &["--screenshot"],
             &["--screenshot", "o.png"],
             &["a", "b"],
-            &["--help"],
+            &["--screenshot", "o.png", "p.html", "q.html"],
         ] {
             assert!(parse(args).is_err(), "{args:?}");
         }
