@@ -13,6 +13,9 @@
 //! Its app is attached to the page's: a window when the page has one,
 //! windowless when it is windowless, which is how the tests drive it.
 //!
+//! [`watch`] is for hosts that serve files: a polling watcher that says
+//! which of them changed, for hot reload (M7.5).
+//!
 //! ```
 //! use erk::{App, Config, Input, Key, KeyInput, KeyState, Modifiers};
 //!
@@ -28,6 +31,7 @@
 
 mod panels;
 mod ui;
+pub mod watch;
 
 use std::cell::RefCell;
 use std::rc::Rc;
