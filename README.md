@@ -243,8 +243,8 @@ time a change):
 
 Today Erk does **not**:
 
-- decode images other than PNG and JPEG, or load stylesheets and fonts
-  from the host (later);
+- decode images other than PNG and JPEG, follow `@import` in a linked
+  stylesheet, or load web fonts (`@font-face`) (later);
 - draw dotted, dashed or double borders (drawn solid), or inset shadows;
 - take a paragraph's direction from CSS `direction`: right-to-left text
   is drawn, but a paragraph's direction comes from its first letter;

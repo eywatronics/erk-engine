@@ -47,7 +47,7 @@ pub struct MatchedRule {
 }
 
 /// Where a rule's declarations came from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RuleOrigin {
     /// Erk's user agent sheet, the rule starting at `line` (from 1) and
     /// `column` (from 1, in UTF-16 code units).
@@ -56,6 +56,14 @@ pub enum RuleOrigin {
     /// `line` and `column` in its text.
     Style {
         element: NodeId,
+        line: u32,
+        column: u32,
+    },
+    /// The linked sheet of the `<link>` element `element`, which names it
+    /// `href`, the rule starting at `line` and `column` in its text.
+    Linked {
+        element: NodeId,
+        href: String,
         line: u32,
         column: u32,
     },
@@ -92,9 +100,10 @@ pub(crate) struct Frame<'a> {
     pub(crate) guard: &'a SharedRwLock,
     pub(crate) url: &'a UrlExtraData,
     pub(crate) user_agent: &'a DocumentStyleSheet,
-    /// The author sheets, each with the `<style>` element it was read from.
+    /// The author sheets, each with the `<style>` or `<link>` element it
+    /// was read from and the URL a link names.
     pub(crate) sheets: &'a [DocumentStyleSheet],
-    pub(crate) owners: &'a [NodeId],
+    pub(crate) owners: &'a [(NodeId, Option<String>)],
     pub(crate) slots: &'a [Slot],
     pub(crate) style: &'a style::properties::ComputedValues,
 }
@@ -191,7 +200,7 @@ pub(crate) fn matched_rules(
                         .flatten()
                         .map(|packed| [packed >> 20, (packed >> 10) & 0x3ff, packed & 0x3ff]);
                     (
-                        rule.origin,
+                        rule.origin.clone(),
                         Some(rule.selectors.to_css_string()),
                         specificity,
                     )
@@ -256,7 +265,7 @@ fn find_rules(
             .sheets
             .iter()
             .zip(frame.owners)
-            .map(|(s, o)| (s, Some(*o))),
+            .map(|(s, o)| (s, Some(o))),
     );
     for (sheet, owner) in sheets {
         let mut stack: Vec<(&[CssRule], Option<SelectorList<SelectorImpl>>)> =
@@ -274,8 +283,14 @@ fn find_rules(
                             let (line, column) =
                                 (rule.source_location.line + 1, rule.source_location.column);
                             let origin = match owner {
-                                Some(element) => RuleOrigin::Style {
-                                    element,
+                                Some((element, None)) => RuleOrigin::Style {
+                                    element: *element,
+                                    line,
+                                    column,
+                                },
+                                Some((element, Some(href))) => RuleOrigin::Linked {
+                                    element: *element,
+                                    href: href.clone(),
                                     line,
                                     column,
                                 },

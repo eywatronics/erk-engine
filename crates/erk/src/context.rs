@@ -86,13 +86,21 @@ pub struct MatchedRule {
 
 /// Where a matched rule came from. Lines count from 1, columns from 1 in
 /// UTF-16 code units, both in the sheet's own text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RuleOrigin {
     /// Erk's user agent sheet.
     UserAgent { line: u32, column: u32 },
     /// The sheet of `<style>` element `element`.
     Style {
         element: Node,
+        line: u32,
+        column: u32,
+    },
+    /// The linked sheet of `<link rel=stylesheet>` element `element`,
+    /// asked for as `href` (p1-contract §6).
+    Linked {
+        element: Node,
+        href: String,
         line: u32,
         column: u32,
     },
@@ -610,6 +618,17 @@ impl Context {
                         line,
                         column,
                     },
+                    From::Linked {
+                        element,
+                        href,
+                        line,
+                        column,
+                    } => RuleOrigin::Linked {
+                        element: self.outward(element).expect("a sheet's element has an id"),
+                        href,
+                        line,
+                        column,
+                    },
                     From::StyleAttribute => RuleOrigin::StyleAttribute,
                     From::Presentational => RuleOrigin::Presentational,
                     From::Animation => RuleOrigin::Animation,
@@ -619,6 +638,17 @@ impl Context {
                 declarations: rule.declarations,
             })
             .collect())
+    }
+
+    /// The content of resource `url` changed: the host's file watcher saw
+    /// it (p1-contract §6, M7.5, hot reload). Erk asks the provider for
+    /// it again on the next turn and keeps what it has until the answer;
+    /// a style sheet then restyles only what its old and new rules can
+    /// match, and the document, the focus, the selection and the fields'
+    /// values stay; an image is decoded again. Whether the document had
+    /// asked for `url`: any other URL, and a font face, is ignored.
+    pub fn resource_changed(&mut self, url: &str) -> bool {
+        self.engine.resource_changed(url)
     }
 
     /// The topmost node at `x`, `y` (CSS pixels) in the last frame, as a

@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html><head>
+<link rel="stylesheet" href="linked-a.css">
+<style>
+p { color: rgb(0, 128, 0) }
+.b { color: rgb(0, 0, 128) }
+</style>
+<link rel="STYLESHEET" href="linked-b.css">
+</head>
+<body>
+<p id="a">a</p>
+<p id="b" class="b">b</p>
+<style>
+.c { color: rgb(128, 0, 0) }
+.b { padding: 1px }
+</style>
+<link rel="stylesheet" href="linked-b.css">
+<p class="c d">c</p>
+<div><link rel="stylesheet" href="linked-c.css"><span class="d">d</span></div>
+<p class="b c">e</p>
+</body></html>
