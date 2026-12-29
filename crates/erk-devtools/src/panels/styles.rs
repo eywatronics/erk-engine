@@ -630,6 +630,13 @@ fn origin(origin: &RuleOrigin, sheets: &[Node]) -> (&'static str, String, Option
             };
             ("", label, Some(place))
         }
+        // The sheet's text is the host's, not the page's: shown, not
+        // edited. Chrome names the file by its last segment.
+        RuleOrigin::Linked { href, line, .. } => {
+            let href = href.split('#').next().unwrap_or_default();
+            let file = href.rsplit('/').next().unwrap_or(href);
+            ("", format!("{file}:{line}"), None)
+        }
         RuleOrigin::StyleAttribute => ("element.style", String::new(), Some(Place::Attribute)),
         RuleOrigin::Presentational => ("presentational hints", String::new(), None),
         RuleOrigin::Animation => ("animation", String::new(), None),

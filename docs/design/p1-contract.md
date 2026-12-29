@@ -252,6 +252,59 @@ parçacığında host'un `ErkResourceFn`'i çağrılır. İstek ve yanıt yapıl
 - Demo kabuğun sağlayıcısı yalnızca açılan dosyanın dizinini ve `memory://`
   şemasını kabul eder; `file:///etc/passwd` ve kök dışına çıkan yollar
   reddedilir.
+- **Bağlı stil sayfaları** (M7.5 öncesi): `rel`'i `stylesheet` sözcüğünü
+  taşıyan (ASCII büyük-küçük harf farksız) ama `alternate`'i taşımayan,
+  `href`'i boş olmayan her `<link>` elemanının sayfası
+  `ERK_RESOURCE_STYLESHEET` ile, URL yazıldığı gibi (baştaki ve sondaki
+  boşluk atılarak) istenir. Elemanın yeri fark etmez: `<head>`'de,
+  `<body>`'de ya da gösterilmeyen bir elemanın içinde de istenir (Chrome
+  gibi).
+  - **Sıra:** sayfalar `<style>` elemanlarıyla birlikte elemanlarının
+    belge sırasıyla kaskada girer; özgüllüğü eşit iki kuraldan sonraki
+    sayfanınki kazanır.
+  - **Gelene kadar** sayfa boştur. Cevap callback'in içinden gelirse
+    kare sayfasız boyanmaz: Erk'in turu cevaplanan istekler için kareyi
+    yeniden hazırlar (§7), sayfa ilk boyanan karede vardır. Sonra gelen
+    cevap, bir `<style>`'ın metni değişmiş gibi artımlı yeniden
+    stillenir.
+  - **Yanıt:** MIME `text/css` ya da boş olmalı; başka bir tür reddedilir
+    (Chrome da standart kipte reddeder). Metin UTF-8 okunur: baştaki BOM
+    atılır, geçersiz baytlar U+FFFD olur.
+  - **Yüklenemeyen sayfa** (yanıt yok, `ERK_ERR_NOT_FOUND` ya da
+    reddedilen yanıt) boş kalır ve log'a bir uyarı gider (`ErkLogFn`,
+    `ERK_LOG_WARN`); sayfanın geri kalanı çizilir.
+  - **Bugün yok:** sayfanın içindeki `@import` (yok sayılır), `<link>`'in
+    `media` ve `disabled` öznitelikleri (`<style>`'ın `media`'sı da bugün
+    okunmuyor). Bağlı sayfadaki göreli bir `url()` host'tan yazıldığı gibi
+    istenir, sayfanın URL'sine göre çözülmez: Erk hiçbir URL'yi çözmez,
+    host göreli URL'yi belgeye göre çözer. Chrome sayfaya göre çözer; fark
+    M7 planının yürütme notlarında açık soru.
+- **Değişen kaynak** (M7.5, hot reload): host bir kaynağın içeriğinin
+  değiştiğini `Context::resource_changed(url)` ile söyler (C-ABI'de
+  `erk_resource_changed`, M7.6, ABI 22). Dosyayı izleyen host'tur
+  (M7 planı, karar 5): çekirdek G/Ç yapmaz ve kaynağın nereden geldiğini
+  yalnızca host bilir.
+  - Erk URL'yi host'tan yeniden ister: yeni bir istek kimliği, aynı URL ve
+    tür, sağlayıcının sıradan bir isteği. Cevap gelene kadar eski içerik
+    durur; kare boş bir sayfa ya da kayıp bir görüntü göstermez. Aynı
+    URL'nin cevabı gelmemiş eski isteği unutulur: geç gelen cevabı
+    değişiklikten önceki içeriği taşır ve yenisinin üstüne yazmaz.
+  - **Stil sayfası:** yeni metin eskisinin yerine geçer ve artımlı
+    yeniden stillenir: yalnızca eski ya da yeni kurallarının
+    eşleşebileceği elemanlar yeniden stillenir (Stylo'nun sayfa
+    geçersizleştirmesi, bir `<style>`'ın metni değişmiş gibi). Belge,
+    odak, seçim, alanların değerleri, kaydırma ve sayfanın öteki durumu
+    olduğu gibi kalır.
+  - **Görüntü:** yeniden çözülür; onu gösteren kutular yeniden yerleşir
+    (boyutu değişmiş olabilir).
+  - Yeni cevap gelmezse ya da reddedilirse kaynak ilk yüklemedeki gibi
+    yok sayılır: sayfa boş kalır ve log'a uyarı gider, görüntü kayıp
+    çizilir.
+  - Belgenin istemediği bir URL (hiç adlandırılmamış ya da yeni bir
+    belgeyle unutulmuş) yok sayılır; çağrı `false` döner. Font yüzleri
+    yenilenmez: belgeler arasında saklanırlar (§6.2).
+  - Belgenin kendisi değişince host `load_html` ile belgeyi yeniden
+    yükler ve düğümlerini yeniden bulur; Erk'e yeni bir şey girmez.
 
 ### 6.1 Erişilebilirlik bilgisi
 
@@ -447,8 +500,10 @@ okunur sorgularıyla bakar; aynı API'yi host da kullanabilir.
   uygulamayı sahibininkiyle aynı türden kurar (§1.2'nin sınırı).
 - **Eşleşen kurallar** (M7.1): bir elemanın son karedeki stilini veren
   kurallar, kaskadın en güçlüsünden en zayıfına: her birinin kaynağı (UA,
-  bir `<style>` elemanı, `style` özniteliği, sunum ipucu, animasyon),
-  kaynak konumu (satır 1'den, sütun 1'den UTF-16 birimiyle), seçicisi ve
+  bir `<style>` elemanı, bağlı bir stil sayfası: `<link>` elemanı ve
+  `href`'i, `style` özniteliği, sunum ipucu, animasyon), kaynak konumu
+  (sayfanın kendi metninde satır 1'den, sütun 1'den UTF-16 birimiyle),
+  seçicisi ve
   eşleşen seçicilerinin en yüksek özgüllüğü, bildirimleri (ad, değer,
   `!important`) ve her bildirimin daha güçlü bir bildirimce geçersiz
   kılınıp kılınmadığı. Mantıksal bir özellik eşlendiği fiziksel kenar
@@ -456,9 +511,8 @@ okunur sorgularıyla bakar; aynı API'yi host da kullanabilir.
   geçersiz kılar. `!important` bildirimler kendi kuralının içinde
   durur, ayrı bir giriş olmaz. Kutu ve hesaplanmış stil gibi son karenindir:
   ilk kareden önce, metinde ve gösterilmeyen elemanda `ERK_ERR_NOT_FOUND`,
-  eski id'de `ERK_ERR_STALE_NODE`. Bağlı stil sayfaları
-  (`<link rel=stylesheet>`) bugün yüklenmiyor; kaynak türü onlara yer
-  bırakıyor (M7 planı, M7.5'ten önce).
+  eski id'de `ERK_ERR_STALE_NODE`. Bağlı bir sayfa (§6) yüklenmeden
+  önce de boştur, eşleşen kuralı olmaz.
   **M7.3:** `Context::longhands(name)` bir özelliğin Erk'te koyduğu
   longhand'leri verir: kısaltma için longhand'lerini, longhand ve özel
   özellik (`--ad`) için kendisini; takma ad (`word-wrap`) gerçek adıyla.

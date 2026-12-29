@@ -1,19 +1,20 @@
 //! Resources the content asks for and the host provides (p1-contract §6).
 //!
 //! Erk reads no file. A document names images (`<img src>`, CSS
-//! `background-image: url()`); each new URL becomes a request with an id,
-//! the URL as written and its kind. The host answers with a MIME type and
-//! bytes, or not at all; the page renders without what is missing. A
-//! response is checked against what was asked for: an image request
-//! answered with something that is not a PNG or a JPEG is refused, whatever
-//! its bytes are.
+//! `background-image: url()`) and style sheets (`<link rel=stylesheet>`);
+//! each new URL becomes a request with an id, the URL as written and its
+//! kind. The host answers with a MIME type and bytes, or not at all; the
+//! page renders without what is missing. A response is checked against
+//! what was asked for: an image request answered with something that is
+//! not a PNG or a JPEG is refused, whatever its bytes are, and a sheet
+//! answered with anything but CSS likewise.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use erk_dom::{Document, NodeData, NodeId, local_name};
-use erk_style::Styles;
+use erk_style::{LinkedSheets, Styles};
 use vello_cpu::Pixmap;
 use vello_cpu::color::PremulRgba8;
 
@@ -70,9 +71,11 @@ enum State {
 }
 
 /// What a request id was for.
+#[derive(PartialEq)]
 enum Requested {
     Image(String),
     Font(String),
+    Sheet(String),
 }
 
 /// What is known about every URL a document has named, and about the
@@ -81,6 +84,12 @@ enum Requested {
 pub(crate) struct Resources {
     by_url: HashMap<String, State>,
     by_id: HashMap<u64, Requested>,
+    /// The linked sheets asked for.
+    sheets_asked: HashSet<String>,
+    /// The text of those that arrived.
+    sheets: LinkedSheets,
+    /// The URLs the host said changed, to ask for again (M7.5).
+    renewing: Vec<(String, ResourceKind)>,
     next_id: u64,
     fonts: HostFonts,
     /// The number the next decoded image gets.
@@ -123,6 +132,13 @@ impl Resources {
 
     pub(crate) fn fonts(&self) -> &HostFonts {
         &self.fonts
+    }
+
+    /// The text of the linked sheets that arrived. Their arrival is not a
+    /// new revision: a sheet changes what it styles, and the styles say
+    /// what that changes.
+    pub(crate) fn sheets(&self) -> &LinkedSheets {
+        &self.sheets
     }
 
     /// The number a display list names `font` by. Numbering a face changes
@@ -206,10 +222,23 @@ impl Resources {
         self.revision
     }
 
-    /// A request for every image URL and every font face the document uses
-    /// that is not known yet.
+    /// A request for every linked sheet, image URL and font face the
+    /// document uses that is not known yet.
     pub(crate) fn requests(&mut self, doc: &Document, styles: &Styles) -> Vec<ResourceRequest> {
         let mut requests = Vec::new();
+        for url in erk_style::linked_sheet_urls(doc) {
+            if self.sheets_asked.contains(&url) {
+                continue;
+            }
+            let id = self.next_id();
+            self.sheets_asked.insert(url.clone());
+            self.by_id.insert(id, Requested::Sheet(url.clone()));
+            requests.push(ResourceRequest {
+                id,
+                url,
+                kind: ResourceKind::Stylesheet,
+            });
+        }
         for url in wanted(doc, styles) {
             if self.by_url.contains_key(&url) {
                 continue;
@@ -271,17 +300,32 @@ impl Resources {
     pub(crate) fn new_document(&mut self) {
         self.revision += 1;
         self.by_url.clear();
+        self.sheets_asked.clear();
+        self.sheets.clear();
+        self.renewing.clear();
         self.by_id
             .retain(|_, requested| matches!(requested, Requested::Font(_)));
     }
 
     /// The host's answer to request `response.id`. A response that is not an
-    /// image Erk can decode, or not a font, leaves the URL missing. A
-    /// request is answered once: a second answer, or one to a request never
-    /// made, is ignored.
+    /// image Erk can decode, not a font, or not a style sheet leaves the URL
+    /// missing. A request is answered once: a second answer, or one to a
+    /// request never made, is ignored.
     pub(crate) fn complete(&mut self, response: &ResourceResponse) {
+        let requested = self.by_id.remove(&response.id);
+        if let Some(Requested::Sheet(url)) = requested {
+            match sheet_text(&response.mime, &response.data) {
+                Ok(css) => self.sheets.set(&url, &css),
+                Err(reason) => {
+                    self.warnings
+                        .push(format!("the style sheet {url} was refused: {reason}"));
+                    self.sheets.remove(&url);
+                }
+            }
+            return;
+        }
         self.revision += 1;
-        match self.by_id.remove(&response.id) {
+        match requested {
             Some(Requested::Image(url)) => {
                 let state = match decode(&response.mime, &response.data) {
                     Ok(pixmap) => {
@@ -303,7 +347,7 @@ impl Resources {
                         .push(format!("the font {url} was refused: {reason}"));
                 }
             }
-            None => {}
+            Some(Requested::Sheet(_)) | None => {}
         }
     }
 
@@ -314,23 +358,75 @@ impl Resources {
 
     /// The host has no resource for request `id`.
     pub(crate) fn missing(&mut self, id: u64) {
+        let requested = self.by_id.remove(&id);
+        if let Some(Requested::Sheet(url)) = requested {
+            // A page without its sheet is a page the host should hear of.
+            self.warnings
+                .push(format!("the style sheet {url} did not load"));
+            self.sheets.remove(&url);
+            return;
+        }
         self.revision += 1;
-        match self.by_id.remove(&id) {
+        match requested {
             Some(Requested::Image(url)) => {
                 self.by_url.insert(url, State::Missing);
             }
             Some(Requested::Font(url)) => self.fonts.missing(&url),
-            None => {}
+            Some(Requested::Sheet(_)) | None => {}
         }
     }
 
-    /// Whether any request is still unanswered.
+    /// Whether any request is still unanswered: a font's, or a request
+    /// for a sheet or an image, asked for the first time or again.
     pub(crate) fn pending(&self) -> bool {
         self.fonts.pending()
             || self
-                .by_url
+                .by_id
                 .values()
-                .any(|state| matches!(state, State::Pending))
+                .any(|requested| !matches!(requested, Requested::Font(_)))
+    }
+
+    /// The host says resource `url` changed (p1-contract §6, M7.5): the
+    /// next frame asks for it again, and what it holds now stays until
+    /// the answer. Whether the document had asked for it: a linked sheet
+    /// or an image. Font faces are not asked for again.
+    pub(crate) fn renew(&mut self, url: &str) -> bool {
+        let kind = if self.sheets_asked.contains(url) {
+            ResourceKind::Stylesheet
+        } else if self.by_url.contains_key(url) {
+            ResourceKind::Image
+        } else {
+            return false;
+        };
+        if !self
+            .renewing
+            .iter()
+            .any(|(known, was)| known == url && *was == kind)
+        {
+            self.renewing.push((url.to_owned(), kind));
+        }
+        true
+    }
+
+    /// A request for each URL [`Self::renew`] was told of since the last
+    /// call, under a new id. An older request for the same URL still
+    /// unanswered is forgotten: its answer, late, holds the content from
+    /// before the change, and would replace the newer one.
+    pub(crate) fn renewed(&mut self) -> Vec<ResourceRequest> {
+        let renewing = std::mem::take(&mut self.renewing);
+        renewing
+            .into_iter()
+            .map(|(url, kind)| {
+                let id = self.next_id();
+                let requested = match kind {
+                    ResourceKind::Stylesheet => Requested::Sheet(url.clone()),
+                    _ => Requested::Image(url.clone()),
+                };
+                self.by_id.retain(|_, older| *older != requested);
+                self.by_id.insert(id, requested);
+                ResourceRequest { id, url, kind }
+            })
+            .collect()
     }
 }
 
@@ -379,6 +475,18 @@ pub(crate) fn image_url(image: &erk_style::style::values::computed::Image) -> Op
         GenericImage::Url(ComputedUrl::Invalid(text)) => Some(text.as_str().to_owned()),
         _ => None,
     }
+}
+
+/// The text of a style sheet response: CSS, or a MIME type that does not
+/// say otherwise, read as UTF-8 without its byte order mark (p1-contract
+/// §6).
+fn sheet_text(mime: &str, data: &[u8]) -> Result<String, String> {
+    let essence = mime.split(';').next().unwrap_or("").trim();
+    if !essence.is_empty() && !essence.eq_ignore_ascii_case("text/css") {
+        return Err(format!("{essence} is not text/css"));
+    }
+    let data = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
+    Ok(String::from_utf8_lossy(data).into_owned())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

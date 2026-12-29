@@ -3,7 +3,7 @@
 //! the one that wins first, with where it came from, its selector and
 //! specificity, and which of its declarations lost to another.
 
-use erk::{App, Config, MatchedDeclaration, MatchedRule, RuleOrigin, Status};
+use erk::{App, Config, MatchedDeclaration, MatchedRule, ResourceKind, RuleOrigin, Status};
 
 fn app(html: &str) -> App {
     let mut app = App::headless(Config {
@@ -276,9 +276,11 @@ fn a_property_sets_the_longhands_a_matched_rule_lists_for_it() {
 }
 
 // Chrome as the oracle for the page's rules (M7 plan, M7.1): which author
-// rules match each element, in their sheets' order. The user agent's rules
-// are Erk's own and left out; so is the order of the cascade, which Chrome
-// does not expose (the tests above check it).
+// rules match each element, in their sheets' order, `<style>` and linked
+// sheets alike (M7.5's step before). The user agent's rules are Erk's own
+// and left out; so is the order of the cascade, which Chrome does not
+// expose (the tests above check it), but the color each element ends up
+// with says which sheet won.
 
 /// The pages Chrome is asked about, beside this file.
 fn rules_dir() -> std::path::PathBuf {
@@ -314,7 +316,10 @@ fn page_hash(html: &str) -> String {
 
 /// `index tag sheet selector` for each author rule matching each element
 /// of the body (the body first, then the rest in document order), each
-/// element's rules in their sheets' order.
+/// element's rules in their sheets' order, then `index tag = color`: the
+/// color the cascade gave it, which says which sheet won. A sheet is a
+/// `<style>` or a linked sheet, served from beside the page; the pages
+/// link no other.
 fn erk_page_rules(html: &str) -> String {
     let mut app = App::headless(Config {
         width: 800,
@@ -323,9 +328,17 @@ fn erk_page_rules(html: &str) -> String {
         ..Config::default()
     })
     .unwrap();
+    app.set_resource_provider(|_, request, responder| {
+        match std::fs::read(rules_dir().join(&request.url)) {
+            Ok(css) if request.kind == ResourceKind::Stylesheet => {
+                responder.respond("text/css", css);
+            }
+            _ => responder.missing(),
+        }
+    });
     app.load_html(html);
     app.tick(0);
-    let sheets = app.query_all(None, "style").unwrap();
+    let sheets = app.query_all(None, "style, link").unwrap();
     let elements = app.query_all(None, "body, body *").unwrap();
     let mut out = String::new();
     for (index, element) in elements.into_iter().enumerate() {
@@ -339,6 +352,12 @@ fn erk_page_rules(html: &str) -> String {
                     element,
                     line,
                     column,
+                }
+                | RuleOrigin::Linked {
+                    element,
+                    line,
+                    column,
+                    ..
                 } => {
                     let sheet = sheets.iter().position(|s| *s == element).unwrap();
                     Some((sheet, line, column, rule.selector.unwrap()))
@@ -350,6 +369,13 @@ fn erk_page_rules(html: &str) -> String {
         for (sheet, _, _, selector) in author {
             out.push_str(&format!("{index} {tag} {sheet} {selector}\n"));
         }
+        let style = app.computed_style(element).unwrap();
+        let color = style
+            .lines()
+            .find_map(|line| line.strip_prefix("color: "))
+            .unwrap()
+            .trim_end_matches(';');
+        out.push_str(&format!("{index} {tag} = {color}\n"));
     }
     out
 }
@@ -381,10 +407,10 @@ fn the_page_rules_are_the_ones_chrome_matches() {
 /// Added at the start of the `<head>` of a copy of each page, so that the
 /// body is the page's own (`:last-child` stays true): once the document is
 /// parsed, writes `index tag sheet selectorText` for each style rule of
-/// each sheet that each element matches, into a `<pre>`. A rule inside
-/// `@media` or `@supports` counts only where the condition holds, as in
-/// the cascade. Only the capture runs it, in Chrome; Erk never runs
-/// scripts.
+/// each sheet that each element matches, then `index tag = color` with its
+/// computed color, into a `<pre>`. A rule inside `@media` or `@supports`
+/// counts only where the condition holds, as in the cascade. Only the
+/// capture runs it, in Chrome; Erk never runs scripts.
 const RULES_SCRIPT: &str = r#"<script id="erk-rules-script">
 document.addEventListener('DOMContentLoaded', () => {
 function* styleRules(rules) {
@@ -410,6 +436,7 @@ elements.forEach((element, index) => {
       }
     }
   });
+  lines.push([index, element.localName, '=', getComputedStyle(element).color].join(' '));
 });
 const pre = document.createElement('pre');
 pre.id = 'erk-rules';
@@ -429,6 +456,13 @@ fn capture_chrome_rules() {
     let work = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/rules-capture");
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).unwrap();
+    // The sheets the pages link, beside them.
+    for entry in std::fs::read_dir(rules_dir()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "css") {
+            std::fs::copy(&path, work.join(path.file_name().unwrap())).unwrap();
+        }
+    }
     for (name, html) in rule_pages() {
         // After the doctype: anything before it puts Chrome in quirks mode.
         let at = html.find("<head>").expect("the page has a <head>") + "<head>".len();

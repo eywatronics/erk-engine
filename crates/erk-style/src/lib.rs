@@ -13,6 +13,7 @@ mod rules;
 mod side;
 mod transition;
 
+use std::collections::HashMap;
 use std::sync::Arc as StdArc;
 
 use app_units::Au;
@@ -129,22 +130,29 @@ impl StyleEngine {
     /// `:focus-within` matching what the user is doing. Everything is styled
     /// from nothing: the oracle a [`Restyler`]'s frames must agree with.
     pub fn style_with(&self, doc: &Document, interaction: &Interaction) -> Styles {
-        self.style_at(doc, interaction, &Transitions::default())
+        self.style_at(
+            doc,
+            interaction,
+            &Transitions::default(),
+            &LinkedSheets::default(),
+        )
     }
 
     /// Like [`StyleEngine::style_with`], with `transitions` running at
-    /// their time (M5.12): the oracle for a [`Restyler`]'s frame, given
-    /// [`Restyler::transitions`]. They are left as they were.
+    /// their time (M5.12) and the linked sheets `linked` has: the oracle
+    /// for a [`Restyler`]'s frame, given [`Restyler::transitions`]. They
+    /// are left as they were.
     pub fn style_at(
         &self,
         doc: &Document,
         interaction: &Interaction,
         transitions: &Transitions,
+        linked: &LinkedSheets,
     ) -> Styles {
         let transitions = transitions.clone();
-        let sheets: Vec<_> = author_styles(doc)
+        let sheets: Vec<_> = author_styles(doc, linked)
             .iter()
-            .map(|(_, css)| self.sheet(css))
+            .map(|source| self.sheet(&source.css))
             .collect();
         let mut stylist = self.stylist(&sheets);
         let slots = fresh_slots(doc, &self.url, &self.guard, &states(doc, interaction));
@@ -666,8 +674,61 @@ pub fn same_style(a: &ComputedValues, b: &ComputedValues) -> bool {
         && a.get_ui() == b.get_ui()
 }
 
-/// The text of every `<style>` element, in tree order.
-fn author_styles(doc: &Document) -> Vec<(NodeId, String)> {
+/// The text of the linked style sheets the host has given (p1-contract §6,
+/// `<link rel=stylesheet>`), by URL as their links name it. A sheet not
+/// here is empty: not asked for yet, not answered yet, or missing.
+#[derive(Clone, Debug, Default)]
+pub struct LinkedSheets {
+    by_url: HashMap<String, StdArc<str>>,
+    revision: u64,
+}
+
+impl LinkedSheets {
+    /// Sheet `url`'s text is `css` from now on.
+    pub fn set(&mut self, url: &str, css: &str) {
+        self.by_url.insert(url.to_owned(), StdArc::from(css));
+        self.revision += 1;
+    }
+
+    /// Sheet `url` has no text: it did not load.
+    pub fn remove(&mut self, url: &str) {
+        if self.by_url.remove(url).is_some() {
+            self.revision += 1;
+        }
+    }
+
+    /// Forget every sheet, for a new document.
+    pub fn clear(&mut self) {
+        if !self.by_url.is_empty() {
+            self.by_url.clear();
+            self.revision += 1;
+        }
+    }
+
+    /// Sheet `url`'s text, if it has any.
+    pub fn get(&self, url: &str) -> Option<&str> {
+        self.by_url.get(url).map(|css| &**css)
+    }
+
+    /// Counts the changes: a restyler that saw this revision has every
+    /// sheet as it is.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+}
+
+/// An author sheet of a document: the `<style>` or `<link>` element it
+/// comes from, the URL a link names, and its text.
+pub(crate) struct Source {
+    pub(crate) owner: NodeId,
+    pub(crate) href: Option<String>,
+    pub(crate) css: StdArc<str>,
+}
+
+/// The author sheets: the text of every `<style>` element and of every
+/// linked sheet, in tree order (p1-contract §6). A link whose sheet
+/// `linked` lacks is an empty sheet in its place.
+fn author_styles(doc: &Document, linked: &LinkedSheets) -> Vec<Source> {
     let mut sheets = Vec::new();
     let mut stack = vec![doc.root()];
     while let Some(id) = stack.pop() {
@@ -685,15 +746,78 @@ fn author_styles(doc: &Document) -> Vec<(NodeId, String)> {
                     _ => None,
                 })
                 .collect();
-            sheets.push((id, css));
+            sheets.push(Source {
+                owner: id,
+                href: None,
+                css: StdArc::from(css),
+            });
+        } else if let Some(href) = stylesheet_href(element) {
+            sheets.push(Source {
+                owner: id,
+                href: Some(href.to_owned()),
+                css: linked
+                    .by_url
+                    .get(href)
+                    .cloned()
+                    .unwrap_or_else(|| StdArc::from("")),
+            });
         }
     }
     sheets
 }
 
+/// The URL of every linked style sheet of `doc`, in tree order: what the
+/// host is asked for (p1-contract §6). A URL linked twice is here twice.
+pub fn linked_sheet_urls(doc: &Document) -> Vec<String> {
+    let mut urls: Vec<String> = Vec::new();
+    let mut stack = vec![doc.root()];
+    while let Some(id) = stack.pop() {
+        let mut children: Vec<_> = doc.children(id).collect();
+        children.reverse();
+        stack.extend(children);
+        if let Some(href) = doc
+            .node(id)
+            .and_then(|node| node.as_element())
+            .and_then(stylesheet_href)
+        {
+            urls.push(href.to_owned());
+        }
+    }
+    urls
+}
+
 /// Whether `element` is a `<style>` element, whose text is a sheet.
 fn is_style(element: &erk_dom::ElementData) -> bool {
     element.name.ns == ns!(html) && element.name.local == local_name!("style")
+}
+
+/// The URL of the style sheet `element` links, if it is a `<link>` whose
+/// `rel` has the `stylesheet` keyword (in any case) and not `alternate`,
+/// with an `href` that is not blank.
+fn stylesheet_href(element: &erk_dom::ElementData) -> Option<&str> {
+    if element.name.ns != ns!(html) || element.name.local != local_name!("link") {
+        return None;
+    }
+    let rel = element.attr(&local_name!("rel"))?;
+    let has = |keyword: &str| {
+        rel.split_ascii_whitespace()
+            .any(|token| token.eq_ignore_ascii_case(keyword))
+    };
+    if !has("stylesheet") || has("alternate") {
+        return None;
+    }
+    let href = element.attr(&local_name!("href"))?.trim();
+    (!href.is_empty()).then_some(href)
+}
+
+/// Whether `id` is a `<link>` element, whose `rel` and `href` say which
+/// sheet it links.
+fn is_link(doc: &Document, id: NodeId) -> bool {
+    doc.node(id)
+        .and_then(|node| node.as_element())
+        .is_some_and(|element| {
+            element.name.ns == ns!(html) && element.name.local == local_name!("link")
+        })
 }
 
 /// Whether text node `text` is in a `<style>` element: whether its text is

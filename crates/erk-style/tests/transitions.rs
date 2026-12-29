@@ -5,7 +5,9 @@
 use erk_dom::{Document, NodeId, local_name};
 use erk_invalidation::journal::{Journal, connected};
 use erk_style::style::servo_arc::Arc;
-use erk_style::{ComputedValues, Interaction, Restyler, StyleEngine, Styles, same_style};
+use erk_style::{
+    ComputedValues, Interaction, LinkedSheets, Restyler, StyleEngine, Styles, same_style,
+};
 
 const MS: u64 = 1_000_000;
 
@@ -80,13 +82,17 @@ impl Session {
     fn frame_at(&mut self, ms: u64) -> &Styles {
         self.restyler.set_time(ms * MS);
         let (changes, _) = self.journal.take(&self.doc);
-        let styles = self
-            .restyler
-            .restyle(&self.doc, &self.interaction, &changes);
+        let styles = self.restyler.restyle(
+            &self.doc,
+            &self.interaction,
+            &changes,
+            &LinkedSheets::default(),
+        );
         let full = StyleEngine::new(800.0, 600.0).style_at(
             &self.doc,
             &self.interaction,
             &self.restyler.transitions(),
+            &LinkedSheets::default(),
         );
         let mut stack = vec![self.doc.root()];
         while let Some(id) = stack.pop() {

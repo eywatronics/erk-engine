@@ -97,6 +97,46 @@ fn several_sheets_are_told_apart() {
     assert!(lines.contains(&"p {<style> 1:1".to_owned()), "{lines:#?}");
 }
 
+/// A rule of a linked sheet names the sheet's file and line, as Chrome
+/// does; its text is the host's and not in the page, so it is shown but
+/// not edited.
+#[test]
+fn a_linked_sheet_names_its_file_and_is_not_edited() {
+    let mut page = common::page("");
+    page.set_resource_provider(|_, request, responder| {
+        if request.url == "css/site.css?v=2#top" {
+            responder.respond("text/css", b"a {}\n\np { color: green }".to_vec());
+        } else {
+            responder.missing();
+        }
+    });
+    page.load_html(
+        "<link rel=\"stylesheet\" href=\"css/site.css?v=2#top\">\
+         <style>p { margin: 0 }</style><p>x</p>",
+    );
+    page.tick(0);
+    let mut fixture = Fixture::with(page, common::options());
+    fixture.press(Key::Function(12));
+    fixture.tick();
+    fixture.select("p");
+    fixture.show_panel("Styles");
+    let lines = fixture.list_lines(".rules");
+    let linked = lines
+        .iter()
+        .position(|line| line == "p {site.css?v=2:3")
+        .unwrap_or_else(|| panic!("{lines:#?}"));
+    assert_eq!(lines[linked + 1..linked + 3], ["color: green;", "}"]);
+    assert!(lines.contains(&"p {<style>:1".to_owned()), "{lines:#?}");
+
+    let row = fixture.list_row(".rules", "color: green;");
+    let value = fixture.part(row, "value");
+    fixture.click_tool(value);
+    assert!(!editing(&fixture));
+    let close = fixture.list_rows(".rules")[linked + 2];
+    fixture.click_tool(close);
+    assert!(!editing(&fixture));
+}
+
 #[test]
 fn a_written_declaration_is_struck_through_by_what_the_engine_kept_of_it() {
     let fixture = styles(
