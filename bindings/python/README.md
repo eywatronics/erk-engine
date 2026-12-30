@@ -76,4 +76,25 @@ events; setting `text` changes the page, and the next frame shows it.
 - `erk.lowlevel` is `erk.h` one function at a time, for what the layer
   above leaves out.
 
+## DevTools and hot reload
+
+```python
+app.enable_devtools()  # F12 opens and closes DevTools, as in Chrome
+```
+
+DevTools comes with the library and stays off until you enable it: then
+F12 opens it in a window of its own (with `headless=True`, a headless
+app), and the page never gets the key. `enable_devtools(erk.KEY_F1)`
+binds another key, `enable_devtools(erk.KEY_OTHER)` none;
+`app.toggle_devtools()` opens and closes it from a button of yours, even
+inside its event function. Once an app, not from inside an event
+function. DevTools listens on no port: it is reached only from the
+app's own window.
+
+When your file watcher sees a file of the page change, call
+`app.resource_changed("style.css")`: Erk asks your `resource` function
+for it again and applies it in place, a style sheet without losing what
+was typed, the focus or the selection. It returns whether the page had
+asked for that URL.
+
 `examples/todomvc.py` is TodoMVC with a Python host.

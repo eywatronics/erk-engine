@@ -143,6 +143,9 @@ export const {
   accessTree,
   accessNode,
   accessChild,
+  resourceChanged,
+  devtoolsEnable,
+  devtoolsToggle,
 } = addon;
 
 export * from "./constants.js";

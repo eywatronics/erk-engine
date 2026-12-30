@@ -100,7 +100,7 @@ def test_the_library_stays_loaded_until_the_process_ends():
 
 
 def test_the_abi_version_is_the_one_the_binding_was_written_for():
-    assert ll.ABI_VERSION == (0 << 16) | 21
+    assert ll.ABI_VERSION == (0 << 16) | 22
     assert ll.abi_version() == ll.ABI_VERSION
     assert ll.lib.ERK_ABI_VERSION == ll.ABI_VERSION
 
@@ -122,17 +122,17 @@ class _Library:
 def test_a_library_of_another_abi_is_refused_before_any_other_call():
     library = _Library(20)
     with pytest.raises(ll.AbiMismatchError) as raised:
-        ll._check_abi(library, header_version=21)
+        ll._check_abi(library, header_version=22)
     assert library.calls == ["erk_abi_version"]
-    assert "0.20" in str(raised.value) and "0.21" in str(raised.value)
+    assert "0.20" in str(raised.value) and "0.22" in str(raised.value)
 
 
 def test_a_header_of_another_abi_is_refused_without_calling_the_library():
-    library = _Library(21)
+    library = _Library(22)
     with pytest.raises(ll.AbiMismatchError) as raised:
-        ll._check_abi(library, header_version=22)
+        ll._check_abi(library, header_version=23)
     assert library.calls == []
-    assert "0.22" in str(raised.value) and "0.21" in str(raised.value)
+    assert "0.23" in str(raised.value) and "0.22" in str(raised.value)
 
 
 def test_every_constant_of_erk_h_is_the_bindings():
@@ -631,3 +631,67 @@ def test_dialogs_and_popovers_open_and_close(app):
     assert ll.node_has_class(app, popover, "a") is True
     ll.node_remove_class(app, popover, "a")
     assert ll.node_has_class(app, popover, "a") is False
+
+
+# DevTools and hot reload (ABI 22).
+
+
+def test_devtools_takes_its_key_from_the_page(app):
+    keys = []
+    ll.on(app, ll.query(app, ll.NODE_NONE, "body"), ll.EVENT_KEY_DOWN,
+          lambda app, event: keys.append(event.key))
+    # Function keys come with values of their own.
+    key(app, ll.KEY_F12)
+    assert keys == [ll.KEY_F12] and ll.KEY_F12 == ll.KEY_F1 + 11
+    with pytest.raises(ll.NotFoundError):
+        ll.devtools_toggle(app)
+    ll.devtools_enable(app, ll.KEY_F12)
+    # It opens and closes DevTools; the page gets neither half of it.
+    key(app, ll.KEY_F12)
+    ll.app_tick(app, 2)
+    key(app, ll.KEY_F12)
+    key(app, ll.KEY_F11)
+    assert keys == [ll.KEY_F12, ll.KEY_F11]
+    # Once per app.
+    with pytest.raises(ll.InvalidArgumentError):
+        ll.devtools_enable(app, ll.KEY_F12)
+    ll.devtools_toggle(app)
+    ll.app_tick(app, 3)
+    ll.devtools_toggle(app)
+    ll.app_tick(app, 4)
+
+
+def test_devtools_without_a_key_leaves_every_key_to_the_page(app):
+    with pytest.raises(ll.InvalidArgumentError):
+        ll.devtools_enable(app, ll.KEY_CHARACTER)
+    keys = []
+    ll.on(app, ll.query(app, ll.NODE_NONE, "body"), ll.EVENT_KEY_DOWN,
+          lambda app, event: keys.append(event.key))
+    ll.devtools_enable(app, ll.KEY_OTHER)
+    ll.devtools_toggle(app)
+    ll.app_tick(app, 2)
+    key(app, ll.KEY_F12)
+    assert keys == [ll.KEY_F12]
+
+
+def test_a_changed_style_sheet_is_asked_for_again_and_applied():
+    asked = []
+    app = make(resource=lambda app, request, kind, url: asked.append((request, kind, url)))
+    try:
+        ll.load_html(app, '<link rel="stylesheet" href="sayfa.css"><p id="p">metin</p>')
+        ll.app_tick(app, 0)
+        assert [(kind, url) for _, kind, url in asked] == [(ll.RESOURCE_STYLESHEET, "sayfa.css")]
+        ll.resource_complete(app, asked[0][0], ll.OK, "text/css", b"p { color: rgb(255, 0, 0) }")
+        ll.app_tick(app, 1)
+        p = ll.query(app, ll.NODE_NONE, "#p")
+        assert "color: rgb(255, 0, 0);" in ll.node_computed_style(app, p)
+        assert ll.resource_changed(app, "sayfa.css") is True
+        # A file the page never named is no error.
+        assert ll.resource_changed(app, "başka.css") is False
+        ll.app_tick(app, 2)
+        assert [(kind, url) for _, kind, url in asked[1:]] == [(ll.RESOURCE_STYLESHEET, "sayfa.css")]
+        ll.resource_complete(app, asked[1][0], ll.OK, "text/css", b"p { color: rgb(0, 0, 255) }")
+        ll.app_tick(app, 3)
+        assert "color: rgb(0, 0, 255);" in ll.node_computed_style(app, p)
+    finally:
+        ll.app_destroy(app)

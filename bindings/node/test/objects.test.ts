@@ -14,6 +14,8 @@ import {
   EVENTS,
   KEY_CHARACTER,
   KEY_ENTER,
+  KEY_F11,
+  KEY_F12,
   MOD_SHIFT,
   RESOURCE_IMAGE,
   lowlevel as ll,
@@ -494,4 +496,58 @@ test("the package exports erk.h's keys, modifiers and events", () => {
     .filter(([name]) => name.startsWith("EVENT_"))
     .map(([, value]) => value);
   assert.deepEqual(Object.values(EVENTS).sort(), kinds.sort());
+});
+
+// DevTools and hot reload.
+
+test("F12 opens DevTools and never reaches the page", () => {
+  const keys: number[] = [];
+  get("#field").on("keydown", (event: Event) => keys.push(event.key));
+  get("#field").focus();
+  app.press(KEY_F12);
+  assert.throws(() => app.toggleDevTools(), { code: "NOT_FOUND" });
+  app.enableDevTools();
+  app.press(KEY_F12);
+  app.press(KEY_F11);
+  assert.deepEqual(keys, [KEY_F12, KEY_F11]);
+  assert.throws(() => app.enableDevTools(), { code: "INVALID_ARGUMENT" });
+});
+
+test("a button of the host toggles DevTools, even from its callback", () => {
+  app.enableDevTools(ll.KEY_OTHER);
+  const statuses: string[] = [];
+  get("#b").on("click", () => {
+    app.toggleDevTools();
+    statuses.push("ok");
+  });
+  click(get("#b"));
+  app.tick(2);
+  assert.deepEqual(statuses, ["ok"]);
+});
+
+test("a changed style sheet keeps what was typed", () => {
+  const requests: Request[] = [];
+  using page = new App({
+    width: 120,
+    height: 40,
+    headless: true,
+    embeddedFonts: true,
+    resource: (request: Request) => requests.push(request),
+  });
+  page.loadHtml('<link rel="stylesheet" href="page.css"><input id="f">');
+  page.tick(1);
+  requests[0].complete("input { color: rgb(255, 0, 0) }", "text/css");
+  page.tick(2);
+  const field = page.query("#f");
+  assert.ok(field);
+  field.focus();
+  page.type("abc");
+  assert.equal(page.resourceChanged("page.css"), true);
+  assert.equal(page.resourceChanged("none.css"), false);
+  page.tick(3);
+  assert.equal(requests.length, 2);
+  requests[1].complete("input { color: rgb(0, 0, 255) }", "text/css");
+  page.tick(4);
+  assert.equal(field.value, "abc");
+  assert.match(ll.nodeComputedStyle(page.handle, field.id), /^color: rgb\(0, 0, 255\);$/m);
 });

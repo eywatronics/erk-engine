@@ -122,6 +122,26 @@ err = app.Run()
   draws it on the CPU, with far less memory (22.2 MB rather than 85.9 for
   the example, measured on Windows), and `AppGL` through OpenGL.
 
+## DevTools and hot reload
+
+```go
+err = app.EnableDevTools() // F12 opens and closes DevTools, as in Chrome
+```
+
+DevTools comes with the library and stays off until you enable it: then
+F12 opens it in a window of its own (with `AppHeadless`, a headless app),
+and the page never gets the key. `DevToolsEnable(erk.KeyF1)` binds
+another key, `DevToolsEnable(erk.KeyOther)` none; `DevToolsToggle` opens
+and closes it from a button of yours, even inside its callback. Once an
+app, not from inside a callback. DevTools listens on no port: it is
+reached only from the app's own window.
+
+When your file watcher sees a file of the page change, call
+`app.ResourceChanged("style.css")`: Erk asks your `Resource` callback for
+it again and applies it in place, a style sheet without losing what was
+typed, the focus or the selection. It reports whether the page had asked
+for that URL.
+
 ## The UI thread
 
 An app belongs to the OS thread that created it. The package locks the main

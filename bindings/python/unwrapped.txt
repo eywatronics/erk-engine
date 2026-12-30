@@ -3,5 +3,5 @@
 # .github/scripts/check-binding-coverage.sh: a function wrapped here may
 # not stay listed, and a function erk.h drops must leave the list.
 #
-# None today: lowlevel.py wraps every function of ABI 21, and calls
+# None today: lowlevel.py wraps every function of ABI 22, and calls
 # erk_string_free itself for the strings Erk gives.

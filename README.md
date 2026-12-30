@@ -199,6 +199,17 @@ goes on.
 | Go | cgo | `erk.h`, the library and `erk.pc` | [`bindings/go`](bindings/go) |
 | Node.js 22.18+ and Bun | a Node-API addon | `erk-engine` npm packages for Windows x64 and Linux x64 | [`bindings/node`](bindings/node) |
 
+DevTools comes with every host and stays off until the host enables it;
+then F12 opens it in a window of its own, as in Chrome:
+
+| Host | Open DevTools on F12 |
+|---|---|
+| Rust | `erk_devtools::enable(&mut app, Options::default())` |
+| C | `erk_devtools_enable(app, ERK_KEY_F12)` |
+| Python | `app.enable_devtools()` |
+| Go | `app.EnableDevTools()` |
+| JavaScript | `app.enableDevTools()` |
+
 The wheels and npm packages are built and installed into clean
 environments in CI, and kept as CI artifacts; they are not on PyPI or npm
 yet.

@@ -1,7 +1,7 @@
 # Erk Engine — P1: Gömme sözleşmesi (M0.5)
 
 - **Tarih:** 2026-09-30
-- **Durum:** ABI v0.6 (M5.1), v0.2 M3.5'te koda indi (`crates/erk-ffi`,
+- **Durum:** ABI v0.22 (M7.6), v0.2 M3.5'te koda indi (`crates/erk-ffi`,
   `include/erk.h`, §10). Değişiklik önce bu belgede, gerekçesiyle yapılır;
   M4–M5 boyunca öğrenilenlerle v0.3 diye ilerler; 1.0'a (M8) kadar kırıcı
   değişiklik hakkı saklıdır.
@@ -280,10 +280,14 @@ parçacığında host'un `ErkResourceFn`'i çağrılır. İstek ve yanıt yapıl
     host göreli URL'yi belgeye göre çözer. Chrome sayfaya göre çözer; fark
     M7 planının yürütme notlarında açık soru.
 - **Değişen kaynak** (M7.5, hot reload): host bir kaynağın içeriğinin
-  değiştiğini `Context::resource_changed(url)` ile söyler (C-ABI'de
-  `erk_resource_changed`, M7.6, ABI 22). Dosyayı izleyen host'tur
-  (M7 planı, karar 5): çekirdek G/Ç yapmaz ve kaynağın nereden geldiğini
-  yalnızca host bilir.
+  değiştiğini `Context::resource_changed(url)` ile söyler. Dosyayı
+  izleyen host'tur (M7 planı, karar 5): çekirdek G/Ç yapmaz ve kaynağın
+  nereden geldiğini yalnızca host bilir.
+  - **C-ABI** (M7.6, ABI 22): `erk_resource_changed(app, url, &asked)`;
+    `*asked` belge URL'yi istemişse 1, değilse 0 (Rust'taki `bool`).
+    İstenmemiş URL bir hata değildir: izleyici belgenin istemediği
+    dosyaları da görür. UI iş parçacığından, callback içinden de;
+    başka bir iş parçacığındaki izleyici `erk_app_post` ile gelir.
   - Erk URL'yi host'tan yeniden ister: yeni bir istek kimliği, aynı URL ve
     tür, sağlayıcının sıradan bir isteği. Cevap gelene kadar eski içerik
     durur; kare boş bir sayfa ya da kayıp bir görüntü göstermez. Aynı
@@ -437,10 +441,13 @@ olurdu ve fontconfig ayarları ile platformun yedek kuralları yok sayılırdı.
   - Kancalar eklenir, kaldırılmaz; uygulamayla giderler. Kancanın içindeki
     panik callback'inki gibi çağırana (`tick`, `input`, `run`) taşınır.
   - **C-ABI:** kancalar bu taşta C-ABI'ye açılmaz. Bağlamalar DevTools'u
-    `erk_devtools_enable` ile alır (M7 planı, karar 7; M7.6).
-- **İşlev tuşları** (M7.2): F1–F24, `Key::Function(n)`. C-ABI'de bugün
-  `ERK_KEY_OTHER` olarak gelir; kendi değerleri `erk_devtools_*` ile
-  birlikte ABI 22'de (M7.6).
+    `erk_devtools_enable` ile alır (M7 planı, karar 7; M7.6, §8.1): kancaları
+    kütüphanenin içindeki DevTools koyar.
+- **İşlev tuşları** (M7.2): F1–F24, `Key::Function(n)`. C-ABI'de ABI
+  22'den beri (M7.6) kendi değerleriyle: `ERK_KEY_F1`–`ERK_KEY_F24`
+  (14–37, ardışık: Fn `ERK_KEY_F1 + n - 1`), olaylarda da `erk_app_input`'ta
+  da. ABI 21'e kadar olaylarda `ERK_KEY_OTHER` geliyordu ve
+  `erk_app_input` onları almıyordu.
 - **Host'un döngüsü** (M3 sonrası, burada tanımlanır): host kendi döngüsünü
   çalıştırır. Kendi penceresini raw-window-handle ile verir, girdiyi
   `erk_app_input` ile iletir ve her turda `erk_app_tick(app, now_ns)` çağırır.
@@ -494,7 +501,9 @@ okunur sorgularıyla bakar; aynı API'yi host da kullanabilir.
   **M7.2:** Rust'ta `children(node)` bir düğümün bütün çocuklarını tek
   çağrıda, belge sırasıyla verir: `child_at` her çağrıda çocukları baştan
   sayar ve on bin çocuklu bir gövdeyi onunla dolaşmak karesel olur
-  (DevTools'un ağacı, B23). C-ABI'ye M7.6'da ya da ihtiyaç doğunca girer.
+  (DevTools'un ağacı, B23). C-ABI'ye M7.6'da girmedi: C-ABI'nin
+  DevTools'u kütüphanenin içinde Rust API'sini kullanıyor; bir bağlamanın
+  aracı ihtiyaç duyunca girer.
   `App::has_window` uygulamanın `App::new` ile mi (pencereli) yoksa
   `App::headless` ile mi yapıldığını söyler: bir araç bağlayacağı
   uygulamayı sahibininkiyle aynı türden kurar (§1.2'nin sınırı).
@@ -594,6 +603,36 @@ okunur sorgularıyla bakar; aynı API'yi host da kullanabilir.
   günceller. Kapanınca (tuşla, `toggle` ile ya da kullanıcı penceresini
   kapatınca) sayfada bıraktığını geri alır: vurgu, seçme kipi, kendi
   başlattığı gözlem.
+  **C-ABI** (M7.6, ABI 22; M7 planı, karar 7): dağıtılan kütüphane
+  DevTools'u her zaman taşır, çalışma zamanında kapalıdır (açık soru 1'in
+  cevabı, ölçümü M7 planının yürütme notlarında).
+  - `erk_devtools_enable(app, key)` DevTools'u uygulamaya bağlar
+    (Rust'taki `enable`). `key` bir `ERK_KEY_*`: açıp kapatan tuş, sayfanın
+    penceresinde ve DevTools'unkinde; sayfaya hiçbir yarısı gitmez
+    (`ERK_KEY_F12`, Chrome'unki). `ERK_KEY_OTHER` tuşsuzdur: host kendisi
+    açar. `ERK_KEY_CHARACTER` (yazılan karakter tuşu yazıyı çalardı) ve
+    bilinmeyen değer `ERK_ERR_INVALID_ARGUMENT`. Uygulama başına bir kez:
+    kancalar kaldırılamadığı için ikinci çağrı `ERK_ERR_INVALID_ARGUMENT`.
+    Callback içinden çağrılamaz (`ERK_ERR_REENTRANT`): uygulamanın döngüsüne
+    kanca koyar. Açılana kadar sayfayı ne gözlemler ne değiştirir.
+  - DevTools'un uygulaması sayfanınkiyle aynı türdendir: pencereli sayfada
+    900×560 bir pencere, başlığı `DevTools — <sayfanın başlığı>`, sayfanın
+    çizim yolu (`ERK_APP_CPU`, `ERK_APP_GL`), fontları
+    (`ERK_APP_EMBEDDED_FONTS`), ölçeği ve log düzeyiyle; ekransız sayfada
+    ekransız. Pencerenin boyutunu ve başlığını seçtiren bir yapı bugün
+    yok: `erk-shell`'in DevTools'u da aynı varsayılanları kullanıyor.
+  - `erk_devtools_toggle(app)` açıksa kapatır, kapalıysa açar.
+    `erk_devtools_enable`'dan önce `ERK_ERR_NOT_FOUND`; açılamayan DevTools
+    (penceresi kurulamadı) kurulamamanın durumunu döner. Callback içinden
+    de çağrılır (host'un bir "DevTools" düğmesi): orada açıp kapatma o
+    turun sonunda yapılır ve çağrı `ERK_OK` döner, açılamazsa log'a bir
+    hata gider; aynı turda iki çağrı birbirini götürür. Ekransız bir
+    uygulamada `erk_app_input`'un callback'inden gelen çağrı bir sonraki
+    `erk_app_tick`'te yapılır.
+  - Ekransız DevTools'un karesi ve girdisi C-ABI'de yok (Rust'ta
+    `attachment`, `input_attached`): bir bağlamanın testi DevTools'u açıp
+    kapatabilir ve tuşunun sayfaya gitmediğini görür; panelleri
+    `erk-devtools`'un kendi testleri sınar.
 - **Silinen düğüm bir durumdur** (M7.2): bir aracın tuttuğu düğüm
   silinince ya da belge değişince sorgular `ERK_ERR_STALE_NODE` döner; araç
   bunu hata değil durum sayar: seçim boşalır, ağaç bir sonraki karede
@@ -859,6 +898,13 @@ gerekçeli bir daraltma:
   döngüsü olan host'lar (Node.js, Bun, Python) Erk'in penceresini
   döngülerinin bir turunda sürer; host pencereyi kapatabilir. Ekleme;
   sürüm, M6'nın bağlamaları yüklenirken tam eşitlik aradığı için artıyor.
+- **v0.22 (M7.6):** DevTools ve hot reload C-ABI'de:
+  `erk_devtools_enable(app, key)`, `erk_devtools_toggle(app)` (§8.1) ve
+  `erk_resource_changed(app, url, &asked)` (§6). İşlev tuşları kendi
+  değerleriyle (§7): `ERK_KEY_F1`–`ERK_KEY_F24` (14–37), olaylarda ve
+  `erk_app_input`'ta. Önceden olaylarda `ERK_KEY_OTHER` geliyordu; aynı
+  tuş artık başka bir değerle geldiği için kırıcı, M4.5'teki Geri Silme
+  gibi.
 - **Kütüphanenin adı:** workspace'te `erk` crate'i ve `erk` ikilisi olduğu
   için (Windows'ta aynı adlı `.pdb` birbirini ezer) derleme çıktısı
   `erk_ffi.dll`/`liberk_ffi.so`/`liberk_ffi.dylib`; dağıtılan kütüphanenin

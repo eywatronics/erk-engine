@@ -1,6 +1,6 @@
 {
   "name": "erk-engine",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "description": "Erk, an embedded HTML/CSS UI engine, driven from Node.js and Bun over its C ABI",
   "private": true,
   "license": "MIT OR Apache-2.0",

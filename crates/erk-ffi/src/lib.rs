@@ -33,6 +33,7 @@ use std::ffi::{c_char, c_void};
 use std::mem::{offset_of, size_of};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::NonNull;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::ThreadId;
@@ -43,12 +44,13 @@ use erk::{
     KeyInput, KeyState, LogLevel, Modifiers, Mutation, Node, NodeKind, Phase, PointerButton,
     PointerInput, PointerKind, Ref, ResourceKind, Responder, Status, Subscription,
 };
+use erk_devtools::DevTools;
 
 // ---- Versions, status codes --------------------------------------------------
 
 /// The ABI's version: `(major << 16) | minor`. Within a major version
 /// functions, constants and trailing structure fields are only added.
-pub const ERK_ABI_VERSION: u32 = 21;
+pub const ERK_ABI_VERSION: u32 = 22;
 
 /// What a call did: `ERK_OK`, or why it failed.
 pub type ErkStatus = i32;
@@ -113,6 +115,18 @@ pub struct ErkApp {
     /// The accessibility tree `erk_access_tree` took last, whose strings
     /// the host borrows until the next one; only touched on the UI thread.
     access: RefCell<AccessSnapshot>,
+    /// What the app was made with, which DevTools' own app follows.
+    config: Config,
+    /// DevTools once `erk_devtools_enable` bound it; only touched on the
+    /// UI thread.
+    devtools: RefCell<Option<Bound>>,
+}
+
+/// DevTools bound to an app, and whether a callback asked to toggle it at
+/// the end of the turn (`erk_devtools_toggle` there, p1-contract §8.1).
+struct Bound {
+    devtools: DevTools,
+    toggle: Rc<Cell<bool>>,
 }
 
 /// An accessibility tree as the host reads it, node by node.
@@ -266,6 +280,32 @@ pub const ERK_KEY_ARROW_UP: u32 = 10;
 pub const ERK_KEY_ARROW_DOWN: u32 = 11;
 pub const ERK_KEY_HOME: u32 = 12;
 pub const ERK_KEY_END: u32 = 13;
+/// The function keys F1 to F24, one after another: Fn is
+/// `ERK_KEY_F1 + n - 1`. `ERK_KEY_OTHER` until ABI 22.
+pub const ERK_KEY_F1: u32 = 14;
+pub const ERK_KEY_F2: u32 = 15;
+pub const ERK_KEY_F3: u32 = 16;
+pub const ERK_KEY_F4: u32 = 17;
+pub const ERK_KEY_F5: u32 = 18;
+pub const ERK_KEY_F6: u32 = 19;
+pub const ERK_KEY_F7: u32 = 20;
+pub const ERK_KEY_F8: u32 = 21;
+pub const ERK_KEY_F9: u32 = 22;
+pub const ERK_KEY_F10: u32 = 23;
+pub const ERK_KEY_F11: u32 = 24;
+pub const ERK_KEY_F12: u32 = 25;
+pub const ERK_KEY_F13: u32 = 26;
+pub const ERK_KEY_F14: u32 = 27;
+pub const ERK_KEY_F15: u32 = 28;
+pub const ERK_KEY_F16: u32 = 29;
+pub const ERK_KEY_F17: u32 = 30;
+pub const ERK_KEY_F18: u32 = 31;
+pub const ERK_KEY_F19: u32 = 32;
+pub const ERK_KEY_F20: u32 = 33;
+pub const ERK_KEY_F21: u32 = 34;
+pub const ERK_KEY_F22: u32 = 35;
+pub const ERK_KEY_F23: u32 = 36;
+pub const ERK_KEY_F24: u32 = 37;
 
 pub const ERK_MOD_SHIFT: u32 = 1;
 pub const ERK_MOD_CONTROL: u32 = 2;
@@ -935,6 +975,7 @@ pub extern "C" fn erk_app_create(config: *const ErkConfig, out: *mut *mut ErkApp
             gpu: flags & ERK_APP_CPU == 0,
             gl: flags & ERK_APP_GL != 0,
         };
+        let made_with = config.clone();
         let mut app = if flags & ERK_APP_HEADLESS != 0 {
             App::headless(config)
         } else {
@@ -951,6 +992,8 @@ pub extern "C" fn erk_app_create(config: *const ErkConfig, out: *mut *mut ErkApp
             // Set below, once the callbacks know the app's address.
             app: UnsafeCell::new(None),
             access: RefCell::default(),
+            config: made_with,
+            devtools: RefCell::default(),
         }));
         // SAFETY: just made; not shared yet.
         let shared = unsafe { &*erk_app };
@@ -1135,6 +1178,115 @@ pub extern "C" fn erk_resource_complete(
     })
 }
 
+/// The content of resource `url` changed: the host's file watcher saw it
+/// (§6, hot reload). Erk asks the resource callback for it again on the
+/// next turn and keeps what it has until the answer: a style sheet then
+/// restyles only what its rules can match, and the document, the focus,
+/// the selection and the fields' values stay; an image is decoded again.
+/// `*asked` is 1 if the document had asked for `url`, 0 for any other
+/// URL, which is ignored. From inside a callback too. ABI 22.
+#[allow(unsafe_code)] // SAFETY: an exported symbol; the guard checks the app pointer.
+#[unsafe(no_mangle)]
+pub extern "C" fn erk_resource_changed(
+    app: *mut ErkApp,
+    url: ErkStr,
+    asked: *mut u32,
+) -> ErkStatus {
+    guard(app, Calls::Document, |app| {
+        if asked.is_null() {
+            return Err(ERK_ERR_INVALID_ARGUMENT);
+        }
+        let changed = app.cx().resource_changed(&text(url)?);
+        put(asked, u32::from(changed))
+    })
+}
+
+/// Bind DevTools, which the library carries, to the app (p1-contract
+/// §8.1): `key`, an `ERK_KEY_*` (Chrome's is `ERK_KEY_F12`), opens and
+/// closes it in the page's window and in DevTools' own, and the page never
+/// gets it; `ERK_KEY_OTHER` binds no key, for `erk_devtools_toggle` alone.
+/// DevTools' app is the page's kind: a window drawn as the page's is, or
+/// headless. Until it opens the page is neither observed nor changed.
+/// `ERK_ERR_INVALID_ARGUMENT` for `ERK_KEY_CHARACTER`, an unknown key, and
+/// a second call: once per app. Not from inside a callback. ABI 22.
+#[allow(unsafe_code)] // SAFETY: an exported symbol; the guard checks the app pointer.
+#[unsafe(no_mangle)]
+pub extern "C" fn erk_devtools_enable(app: *mut ErkApp, key: u32) -> ErkStatus {
+    guard(app, Calls::Loop, |shared| {
+        let key = match named_key(key).ok_or(ERK_ERR_INVALID_ARGUMENT)? {
+            Key::Other => None,
+            key => Some(key),
+        };
+        let mut bound = shared.devtools.borrow_mut();
+        if bound.is_some() {
+            return Err(ERK_ERR_INVALID_ARGUMENT);
+        }
+        let app = shared.app();
+        let devtools = erk_devtools::enable(app, devtools_options(&shared.config, key));
+        // A toggle asked for inside a callback, done once the turn is over.
+        let toggle = Rc::new(Cell::new(false));
+        let (asked, toggled) = (Rc::clone(&toggle), devtools.clone());
+        app.on_turn(move |app| {
+            if asked.take() {
+                toggle_or_log(app, &toggled);
+            }
+        });
+        *bound = Some(Bound { devtools, toggle });
+        Ok(())
+    })
+}
+
+/// DevTools' options for a page made with `page`: its own app is drawn as
+/// the page is (the CPU, GL), with its fonts, scale and log level, in a window of
+/// DevTools' default size titled after the page's, as `erk-shell`'s is.
+fn devtools_options(page: &Config, key: Option<Key>) -> erk_devtools::Options {
+    let defaults = erk_devtools::Options::default();
+    erk_devtools::Options {
+        key,
+        config: Config {
+            title: format!("DevTools — {}", page.title),
+            scale: page.scale,
+            log_level: page.log_level,
+            system_fonts: page.system_fonts,
+            gpu: page.gpu,
+            gl: page.gl,
+            ..defaults.config
+        },
+    }
+}
+
+/// `devtools` toggled at the end of a turn, where no host waits for a
+/// status: a DevTools that cannot open says so in the log, as its key does.
+fn toggle_or_log(app: &mut App, devtools: &DevTools) {
+    if let Err(status) = devtools.toggle(app) {
+        app.log(
+            LogLevel::Error,
+            &format!("DevTools could not open: {status}"),
+        );
+    }
+}
+
+/// Open DevTools if it is closed, close it if it is open (p1-contract
+/// §8.1). `ERK_ERR_NOT_FOUND` before `erk_devtools_enable`. From inside a
+/// callback too, a host's own DevTools button: then it is done at the end
+/// of the turn (for a headless app's input, at its next tick), and a
+/// DevTools that cannot open says so in the log; two calls in one turn
+/// undo each other. ABI 22.
+#[allow(unsafe_code)] // SAFETY: an exported symbol; the guard checks the app pointer.
+#[unsafe(no_mangle)]
+pub extern "C" fn erk_devtools_toggle(app: *mut ErkApp) -> ErkStatus {
+    guard(app, Calls::Document, |shared| {
+        let bound = shared.devtools.borrow();
+        let bound = bound.as_ref().ok_or(ERK_ERR_NOT_FOUND)?;
+        if shared.current.get().is_some() {
+            // Inside a callback the app runs the callback: it is borrowed.
+            bound.toggle.set(!bound.toggle.get());
+            return Ok(());
+        }
+        bound.devtools.toggle(shared.app()).abi()
+    })
+}
+
 /// A turn of a headless app at `now_ns` (§7): what arrived is handled, and a
 /// frame painted if something that shows has changed.
 #[allow(unsafe_code)] // SAFETY: an exported symbol; the guard checks the app pointer.
@@ -1284,23 +1436,10 @@ pub extern "C" fn erk_app_input(app: *mut ErkApp, input: *const ErkInput) -> Erk
         };
         let key = |state| {
             let key = match field!(input, ErkInput, key, 0) {
-                ERK_KEY_OTHER => Key::Other,
-                ERK_KEY_TAB => Key::Tab,
-                ERK_KEY_ENTER => Key::Enter,
-                ERK_KEY_SPACE => Key::Space,
-                ERK_KEY_ESCAPE => Key::Escape,
-                ERK_KEY_BACKSPACE => Key::Backspace,
-                ERK_KEY_DELETE => Key::Delete,
-                ERK_KEY_ARROW_LEFT => Key::ArrowLeft,
-                ERK_KEY_ARROW_RIGHT => Key::ArrowRight,
-                ERK_KEY_ARROW_UP => Key::ArrowUp,
-                ERK_KEY_ARROW_DOWN => Key::ArrowDown,
-                ERK_KEY_HOME => Key::Home,
-                ERK_KEY_END => Key::End,
                 ERK_KEY_CHARACTER => Key::Character(text(field!(input, ErkInput, text, none))?),
-                _ => return Err(ERK_ERR_INVALID_ARGUMENT),
+                code => named_key(code).ok_or(ERK_ERR_INVALID_ARGUMENT)?,
             };
-            Ok(Input::Key(KeyInput {
+            Ok::<_, ErkStatus>(Input::Key(KeyInput {
                 key,
                 state,
                 modifiers,
@@ -1980,6 +2119,49 @@ pub extern "C" fn erk_apply(
     })
 }
 
+/// The key `ERK_KEY_*` names, but the character key, which needs its text.
+fn named_key(code: u32) -> Option<Key> {
+    Some(match code {
+        ERK_KEY_OTHER => Key::Other,
+        ERK_KEY_TAB => Key::Tab,
+        ERK_KEY_ENTER => Key::Enter,
+        ERK_KEY_SPACE => Key::Space,
+        ERK_KEY_ESCAPE => Key::Escape,
+        ERK_KEY_BACKSPACE => Key::Backspace,
+        ERK_KEY_DELETE => Key::Delete,
+        ERK_KEY_ARROW_LEFT => Key::ArrowLeft,
+        ERK_KEY_ARROW_RIGHT => Key::ArrowRight,
+        ERK_KEY_ARROW_UP => Key::ArrowUp,
+        ERK_KEY_ARROW_DOWN => Key::ArrowDown,
+        ERK_KEY_HOME => Key::Home,
+        ERK_KEY_END => Key::End,
+        ERK_KEY_F1..=ERK_KEY_F24 => Key::Function((code - ERK_KEY_F1 + 1) as u8),
+        _ => return None,
+    })
+}
+
+/// `key`'s `ERK_KEY_*`.
+fn key_code(key: &Key) -> u32 {
+    match key {
+        Key::Other => ERK_KEY_OTHER,
+        Key::Tab => ERK_KEY_TAB,
+        Key::Enter => ERK_KEY_ENTER,
+        Key::Space => ERK_KEY_SPACE,
+        Key::Escape => ERK_KEY_ESCAPE,
+        Key::Backspace => ERK_KEY_BACKSPACE,
+        Key::Delete => ERK_KEY_DELETE,
+        Key::ArrowLeft => ERK_KEY_ARROW_LEFT,
+        Key::ArrowRight => ERK_KEY_ARROW_RIGHT,
+        Key::ArrowUp => ERK_KEY_ARROW_UP,
+        Key::ArrowDown => ERK_KEY_ARROW_DOWN,
+        Key::Home => ERK_KEY_HOME,
+        Key::End => ERK_KEY_END,
+        Key::Character(_) => ERK_KEY_CHARACTER,
+        Key::Function(n @ 1..=24) => ERK_KEY_F1 + u32::from(*n) - 1,
+        Key::Function(_) => ERK_KEY_OTHER,
+    }
+}
+
 /// The `ERK_MOD_*` bits of `modifiers`.
 fn modifier_bits(modifiers: Modifiers) -> u32 {
     [
@@ -2064,24 +2246,7 @@ fn subscribe(
                     Some(Key::Character(typed)) => lent(typed),
                     _ => lent(""),
                 },
-                key: match &event.key {
-                    // Function keys get values of their own with
-                    // erk_devtools_* in ABI 22 (M7.6, p1-contract §7).
-                    None | Some(Key::Other | Key::Function(_)) => ERK_KEY_OTHER,
-                    Some(Key::Tab) => ERK_KEY_TAB,
-                    Some(Key::Enter) => ERK_KEY_ENTER,
-                    Some(Key::Space) => ERK_KEY_SPACE,
-                    Some(Key::Escape) => ERK_KEY_ESCAPE,
-                    Some(Key::Backspace) => ERK_KEY_BACKSPACE,
-                    Some(Key::Delete) => ERK_KEY_DELETE,
-                    Some(Key::ArrowLeft) => ERK_KEY_ARROW_LEFT,
-                    Some(Key::ArrowRight) => ERK_KEY_ARROW_RIGHT,
-                    Some(Key::ArrowUp) => ERK_KEY_ARROW_UP,
-                    Some(Key::ArrowDown) => ERK_KEY_ARROW_DOWN,
-                    Some(Key::Home) => ERK_KEY_HOME,
-                    Some(Key::End) => ERK_KEY_END,
-                    Some(Key::Character(_)) => ERK_KEY_CHARACTER,
-                },
+                key: event.key.as_ref().map_or(ERK_KEY_OTHER, key_code),
                 command: lent(event.command.as_deref().unwrap_or("")),
                 source: event.source.map_or(0, Node::to_raw),
             };

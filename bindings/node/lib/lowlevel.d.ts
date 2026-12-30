@@ -222,3 +222,10 @@ export declare function lastFrameTimings(app: AppHandle): FrameTimings;
 export declare function accessTree(app: AppHandle): number;
 export declare function accessNode(app: AppHandle, index: number): AccessNode;
 export declare function accessChild(app: AppHandle, index: number, at: number): number;
+/** Resource `url`'s content changed (hot reload): whether the document had
+ * asked for it. */
+export declare function resourceChanged(app: AppHandle, url: string): boolean;
+/** Bind DevTools to the app on `key` (KEY_F12; KEY_OTHER: none). */
+export declare function devtoolsEnable(app: AppHandle, key: number): void;
+/** Open DevTools if it is closed, close it if it is open. */
+export declare function devtoolsToggle(app: AppHandle): void;

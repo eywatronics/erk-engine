@@ -439,3 +439,60 @@ def test_the_package_exports_erk_hs_keys_and_modifiers():
     assert set(erk.EVENTS.values()) == {
         value for name, value in vars(ll).items() if name.startswith("EVENT_")
     }
+
+
+# DevTools and hot reload.
+
+
+def test_f12_opens_devtools_and_never_reaches_the_page(app):
+    keys = []
+    app.query("body").on("keydown", lambda event: keys.append(event.key))
+    app.press(erk.KEY_F12)
+    assert keys == [erk.KEY_F12]
+    app.enable_devtools()
+    app.press(erk.KEY_F12)
+    app.tick(2)
+    app.press(erk.KEY_F12)
+    app.press(erk.KEY_F1)
+    assert keys == [erk.KEY_F12, erk.KEY_F1]
+    app.toggle_devtools()
+    app.tick(3)
+    with pytest.raises(erk.InvalidArgumentError):
+        app.enable_devtools()
+
+
+def test_a_button_of_the_host_toggles_devtools(app):
+    app.enable_devtools(erk.KEY_OTHER)
+    toggled = []
+
+    def toggle(event):
+        app.toggle_devtools()
+        toggled.append(True)
+
+    app.query("#b").on("click", toggle)
+    click(app, app.query("#b"))
+    app.tick(2)
+    assert toggled == [True]
+
+
+def test_a_changed_style_sheet_keeps_what_was_typed():
+    sheets = {"sayfa.css": b"input { color: rgb(255, 0, 0) }"}
+    requests = []
+
+    def resource(request):
+        requests.append(request.url)
+        request.complete(sheets[request.url], "text/css")
+
+    with erk.App(200, 100, headless=True, embedded_fonts=True, resource=resource) as app:
+        app.load_html('<link rel="stylesheet" href="sayfa.css"><input id="field">')
+        app.tick(1)
+        field = app.query("#field")
+        field.focus()
+        app.type("yazı")
+        sheets["sayfa.css"] = b"input { color: rgb(0, 0, 255) }"
+        assert app.resource_changed("sayfa.css") is True
+        assert app.resource_changed("yok.css") is False
+        app.tick(2)
+        assert requests == ["sayfa.css", "sayfa.css"]
+        assert field.value == "yazı"
+        assert "color: rgb(0, 0, 255);" in ll.node_computed_style(app.handle, field.node)

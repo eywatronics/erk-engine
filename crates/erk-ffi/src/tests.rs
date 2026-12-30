@@ -56,8 +56,8 @@ fn text_of(app: *mut ErkApp, node: ErkNodeId) -> Result<String, ErkStatus> {
 const PAGE: &str = r#"<body style="margin: 0"><button id="b" style="display: block; width: 100px; height: 40px">düğme</button><p id="p">metin</p>"#;
 
 #[test]
-fn the_abi_version_is_0_21() {
-    assert_eq!(erk_abi_version(), 21);
+fn the_abi_version_is_0_22() {
+    assert_eq!(erk_abi_version(), 22);
 }
 
 #[test]
@@ -427,8 +427,17 @@ fn a_key_event_names_its_key_and_what_it_typed() {
         );
         assert_eq!(seen(), (ERK_EVENT_KEY_DOWN, code, String::new()), "{code}");
     }
+    // The function keys too, with values of their own since ABI 22.
+    for code in [ERK_KEY_F1, ERK_KEY_F2, ERK_KEY_F12, ERK_KEY_F24] {
+        assert_eq!(
+            erk_app_input(app, &key(ERK_INPUT_KEY_DOWN, code, "")),
+            ERK_OK
+        );
+        assert_eq!(seen(), (ERK_EVENT_KEY_DOWN, code, String::new()), "{code}");
+    }
+    assert_eq!(ERK_KEY_F24, ERK_KEY_F1 + 23);
     assert_eq!(
-        erk_app_input(app, &key(ERK_INPUT_KEY_DOWN, 14, "")),
+        erk_app_input(app, &key(ERK_INPUT_KEY_DOWN, ERK_KEY_F24 + 1, "")),
         ERK_ERR_INVALID_ARGUMENT
     );
     assert_eq!(erk_app_destroy(app), ERK_OK);
@@ -1695,5 +1704,457 @@ fn a_host_reads_the_access_tree_node_by_node() {
     assert_eq!(erk_app_tick(app, 2), ERK_OK);
     assert_eq!(erk_access_tree(app, &mut count), ERK_OK);
     assert!((0..count).all(|index| access_node(app, index).unwrap().node != node));
+    assert_eq!(erk_app_destroy(app), ERK_OK);
+}
+
+// ---- DevTools and hot reload (ABI 22) -----------------------------------------
+
+/// The keys the page got, down and up.
+#[derive(Default)]
+struct Keys(std::sync::Mutex<Vec<(u32, u32)>>);
+
+#[allow(unsafe_code)] // SAFETY: a C callback; dereferences the test's Keys and Erk's event.
+unsafe extern "C" fn note_key(user_data: *mut c_void, _: *mut ErkApp, event: *const ErkEvent) {
+    // SAFETY: the test passes a live Keys and Erk a live event.
+    let (keys, event) = unsafe { (&*user_data.cast::<Keys>(), &*event) };
+    keys.0.lock().unwrap().push((event.kind, event.key));
+}
+
+fn hear_keys(app: *mut ErkApp, keys: &Keys) {
+    let user_data = std::ptr::from_ref(keys).cast_mut().cast();
+    for kind in [ERK_EVENT_KEY_DOWN, ERK_EVENT_KEY_UP] {
+        let mut subscription = 0;
+        assert_eq!(
+            erk_on(
+                app,
+                query(app, "body"),
+                kind,
+                Some(note_key),
+                user_data,
+                None,
+                &mut subscription
+            ),
+            ERK_OK
+        );
+    }
+}
+
+/// `code` pressed and released.
+fn press(app: *mut ErkApp, code: u32) {
+    for kind in [ERK_INPUT_KEY_DOWN, ERK_INPUT_KEY_UP] {
+        let input = ErkInput {
+            struct_size: size_of::<ErkInput>() as u32,
+            kind,
+            x: 0.0,
+            y: 0.0,
+            dx: 0.0,
+            dy: 0.0,
+            button: 0,
+            key: code,
+            text: s(""),
+            modifiers: 0,
+            caret: 0,
+        };
+        assert_eq!(erk_app_input(app, &input), ERK_OK);
+    }
+}
+
+/// Whether the DevTools `erk_devtools_enable` bound is open: the library's
+/// own state, which C has no call for.
+fn devtools_open(app: *mut ErkApp) -> bool {
+    #[allow(unsafe_code)] // SAFETY: a live app, read on its UI thread outside any callback.
+    let shared = unsafe { &*app };
+    shared
+        .devtools
+        .borrow()
+        .as_ref()
+        .is_some_and(|bound| bound.devtools.is_open(shared.app()))
+}
+
+#[test]
+fn devtools_opens_on_its_key_and_the_page_never_gets_it() {
+    let app = app_with(PAGE);
+    let keys = Keys::default();
+    hear_keys(app, &keys);
+    // Not bound yet: F12 is the page's, and nothing toggles.
+    press(app, ERK_KEY_F12);
+    assert_eq!(erk_devtools_toggle(app), ERK_ERR_NOT_FOUND);
+    for refused in [ERK_KEY_CHARACTER, ERK_KEY_F24 + 1] {
+        assert_eq!(erk_devtools_enable(app, refused), ERK_ERR_INVALID_ARGUMENT);
+    }
+    assert_eq!(
+        erk_devtools_enable(std::ptr::null_mut(), ERK_KEY_F12),
+        ERK_ERR_INVALID_ARGUMENT
+    );
+    assert_eq!(erk_devtools_enable(app, ERK_KEY_F12), ERK_OK);
+    assert!(!devtools_open(app), "bound, not open");
+    // Once per app.
+    assert_eq!(
+        erk_devtools_enable(app, ERK_KEY_F12),
+        ERK_ERR_INVALID_ARGUMENT
+    );
+    press(app, ERK_KEY_F12);
+    assert!(devtools_open(app));
+    assert_eq!(erk_app_tick(app, 1), ERK_OK);
+    press(app, ERK_KEY_F11);
+    press(app, ERK_KEY_F12);
+    assert!(!devtools_open(app));
+    assert_eq!(
+        *keys.0.lock().unwrap(),
+        [
+            (ERK_EVENT_KEY_DOWN, ERK_KEY_F12),
+            (ERK_EVENT_KEY_UP, ERK_KEY_F12),
+            (ERK_EVENT_KEY_DOWN, ERK_KEY_F11),
+            (ERK_EVENT_KEY_UP, ERK_KEY_F11),
+        ]
+    );
+    // The host opens and closes it too.
+    assert_eq!(erk_devtools_toggle(app), ERK_OK);
+    assert!(devtools_open(app));
+    assert_eq!(erk_devtools_toggle(app), ERK_OK);
+    assert!(!devtools_open(app));
+    assert_eq!(erk_app_destroy(app), ERK_OK);
+}
+
+#[test]
+fn devtools_without_a_key_leaves_every_key_to_the_page() {
+    let app = app_with(PAGE);
+    let keys = Keys::default();
+    hear_keys(app, &keys);
+    assert_eq!(erk_devtools_enable(app, ERK_KEY_OTHER), ERK_OK);
+    press(app, ERK_KEY_F12);
+    // ERK_KEY_OTHER binds no key: not the keys Erk has no name for either.
+    press(app, ERK_KEY_OTHER);
+    assert!(!devtools_open(app));
+    assert_eq!(keys.0.lock().unwrap().len(), 4);
+    assert_eq!(erk_devtools_toggle(app), ERK_OK);
+    assert!(devtools_open(app));
+    assert_eq!(erk_app_destroy(app), ERK_OK);
+}
+
+/// How many times a click toggled DevTools, and the last status.
+#[derive(Default)]
+struct Toggles {
+    per_click: AtomicU32,
+    status: std::sync::Mutex<Vec<ErkStatus>>,
+}
+
+#[allow(unsafe_code)] // SAFETY: a C callback; dereferences the test's Toggles.
+unsafe extern "C" fn toggle_on_click(user_data: *mut c_void, app: *mut ErkApp, _: *const ErkEvent) {
+    // SAFETY: the test passes a live Toggles.
+    let toggles = unsafe { &*user_data.cast::<Toggles>() };
+    for _ in 0..toggles.per_click.load(Ordering::SeqCst) {
+        let status = erk_devtools_toggle(app);
+        toggles.status.lock().unwrap().push(status);
+    }
+    // Enabling hooks the loop: not from here.
+    assert_eq!(erk_devtools_enable(app, ERK_KEY_F1), ERK_ERR_REENTRANT);
+}
+
+fn click_button(app: *mut ErkApp) {
+    for kind in [ERK_INPUT_POINTER_DOWN, ERK_INPUT_POINTER_UP] {
+        let input = ErkInput {
+            struct_size: size_of::<ErkInput>() as u32,
+            kind,
+            x: 50.0,
+            y: 20.0,
+            dx: 0.0,
+            dy: 0.0,
+            button: ERK_BUTTON_PRIMARY,
+            key: 0,
+            text: s(""),
+            modifiers: 0,
+            caret: 0,
+        };
+        assert_eq!(erk_app_input(app, &input), ERK_OK);
+    }
+}
+
+#[test]
+fn a_hosts_button_toggles_devtools_at_the_end_of_the_turn() {
+    let app = app_with(PAGE);
+    assert_eq!(erk_devtools_enable(app, ERK_KEY_F12), ERK_OK);
+    let toggles = Toggles {
+        per_click: AtomicU32::new(1),
+        ..Toggles::default()
+    };
+    let mut subscription = 0;
+    let user_data = std::ptr::from_ref(&toggles).cast_mut().cast();
+    assert_eq!(
+        erk_on(
+            app,
+            query(app, "#b"),
+            ERK_EVENT_CLICK,
+            Some(toggle_on_click),
+            user_data,
+            None,
+            &mut subscription
+        ),
+        ERK_OK
+    );
+    click_button(app);
+    assert_eq!(*toggles.status.lock().unwrap(), [ERK_OK]);
+    assert!(!devtools_open(app), "the callback's app is busy: later");
+    assert_eq!(erk_app_tick(app, 1), ERK_OK);
+    assert!(devtools_open(app));
+    // Done once: the next turn leaves it open.
+    assert_eq!(erk_app_tick(app, 2), ERK_OK);
+    assert!(devtools_open(app));
+    click_button(app);
+    assert_eq!(erk_app_tick(app, 3), ERK_OK);
+    assert!(!devtools_open(app));
+    // Two in one turn undo each other.
+    toggles.per_click.store(2, Ordering::SeqCst);
+    click_button(app);
+    assert_eq!(erk_app_tick(app, 4), ERK_OK);
+    assert!(!devtools_open(app));
+    assert_eq!(toggles.status.lock().unwrap().len(), 4);
+    assert_eq!(erk_app_destroy(app), ERK_OK);
+}
+
+#[test]
+fn devtools_follows_the_pages_drawing_path_fonts_and_scale() {
+    let page = Config {
+        title: "Sayfa".to_owned(),
+        scale: 2.0,
+        log_level: LogLevel::Debug,
+        system_fonts: false,
+        gpu: false,
+        gl: true,
+        ..Config::default()
+    };
+    let defaults = erk_devtools::Options::default();
+    assert_eq!(
+        devtools_options(&page, Some(Key::Function(12))),
+        erk_devtools::Options {
+            key: Some(Key::Function(12)),
+            config: Config {
+                title: "DevTools — Sayfa".to_owned(),
+                scale: 2.0,
+                log_level: LogLevel::Debug,
+                system_fonts: false,
+                gpu: false,
+                gl: true,
+                ..defaults.config
+            },
+        }
+    );
+    let other = Config {
+        system_fonts: true,
+        gpu: true,
+        gl: false,
+        ..page
+    };
+    let options = devtools_options(&other, None);
+    assert_eq!(options.key, None);
+    assert!(options.config.system_fonts && options.config.gpu && !options.config.gl);
+
+    // What the page's app was made with is what DevTools follows.
+    let mut made = config(HEADLESS | ERK_APP_GL);
+    made.title = s("Sayfa");
+    made.scale = 2.0;
+    let mut app = std::ptr::null_mut();
+    assert_eq!(erk_app_create(&made, &mut app), ERK_OK);
+    #[allow(unsafe_code)] // SAFETY: a live app, read on its UI thread outside any callback.
+    let kept = unsafe { &*app }.config.clone();
+    assert_eq!(
+        (kept.title.as_str(), kept.scale, kept.system_fonts, kept.gl),
+        ("Sayfa", 2.0, false, true)
+    );
+    assert_eq!(erk_app_destroy(app), ERK_OK);
+}
+
+/// The messages a log function got.
+#[derive(Default)]
+struct Logged(std::sync::Mutex<Vec<(u32, String)>>);
+
+#[allow(unsafe_code)] // SAFETY: a C callback; dereferences the test's Logged and reads the message Erk lends.
+unsafe extern "C" fn note_log(user_data: *mut c_void, level: u32, message: ErkStr) {
+    // SAFETY: the test passes a live Logged; Erk lends the message for the
+    // call.
+    let (logged, message) = unsafe {
+        (
+            &*user_data.cast::<Logged>(),
+            std::slice::from_raw_parts(message.ptr.cast::<u8>(), message.len),
+        )
+    };
+    logged
+        .0
+        .lock()
+        .unwrap()
+        .push((level, String::from_utf8(message.to_vec()).unwrap()));
+}
+
+#[test]
+fn a_devtools_that_cannot_open_at_the_end_of_a_turn_says_so_in_the_log() {
+    let logged = Logged::default();
+    let mut with_log = config(HEADLESS);
+    with_log.log = Some(note_log);
+    with_log.log_user_data = std::ptr::from_ref(&logged).cast_mut().cast();
+    with_log.log_level = ERK_LOG_ERROR;
+    let mut app = std::ptr::null_mut();
+    assert_eq!(erk_app_create(&with_log, &mut app), ERK_OK);
+    #[allow(unsafe_code)] // SAFETY: a live app, used on its UI thread outside any callback.
+    let page = unsafe { &*app }.app();
+    let mut cannot = erk_devtools::Options::default();
+    cannot.config.width = 0;
+    let devtools = erk_devtools::enable(page, cannot);
+    toggle_or_log(page, &devtools);
+    assert!(!devtools.is_open(page));
+    let logged = logged.0.lock().unwrap().clone();
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert_eq!(logged[0].0, ERK_LOG_ERROR);
+    assert!(
+        logged[0].1.starts_with("DevTools could not open: "),
+        "{logged:?}"
+    );
+    assert_eq!(erk_app_destroy(app), ERK_OK);
+}
+
+/// The resource requests a provider got: id, kind and URL.
+#[derive(Default)]
+struct Requests(std::sync::Mutex<Vec<(u64, u32, String)>>);
+
+#[allow(unsafe_code)] // SAFETY: a C callback; dereferences the test's Requests and reads the URL Erk lends.
+unsafe extern "C" fn note_request(
+    user_data: *mut c_void,
+    _: *mut ErkApp,
+    request: u64,
+    kind: u32,
+    url: ErkStr,
+) {
+    // SAFETY: the test passes a live Requests; Erk lends the URL for the
+    // call.
+    let (requests, url) = unsafe {
+        (
+            &*user_data.cast::<Requests>(),
+            std::slice::from_raw_parts(url.ptr.cast::<u8>(), url.len),
+        )
+    };
+    requests
+        .0
+        .lock()
+        .unwrap()
+        .push((request, kind, String::from_utf8(url.to_vec()).unwrap()));
+}
+
+/// `node`'s computed `color`.
+fn color_of(app: *mut ErkApp, node: ErkNodeId) -> String {
+    let mut style = ErkString {
+        ptr: std::ptr::null_mut(),
+        len: 0,
+    };
+    assert_eq!(erk_node_computed_style(app, node, &mut style), ERK_OK);
+    #[allow(unsafe_code)] // SAFETY: Erk gave the string; it is freed below.
+    let text = String::from_utf8(
+        unsafe { std::slice::from_raw_parts(style.ptr.cast::<u8>(), style.len) }.to_vec(),
+    )
+    .unwrap();
+    erk_string_free(style);
+    text.lines()
+        .find_map(|line| line.strip_prefix("color: "))
+        .unwrap()
+        .trim_end_matches(';')
+        .to_owned()
+}
+
+/// What a posted function asked: the URL it reports changed, and the
+/// status and answer it got.
+struct Report {
+    url: &'static str,
+    got: std::sync::Mutex<Option<(ErkStatus, u32)>>,
+}
+
+#[allow(unsafe_code)] // SAFETY: a C callback; dereferences the test's Report.
+unsafe extern "C" fn report_change(user_data: *mut c_void, app: *mut ErkApp) {
+    // SAFETY: the test passes a live Report.
+    let report = unsafe { &*user_data.cast::<Report>() };
+    let mut asked = 7;
+    let status = erk_resource_changed(app, s(report.url), &mut asked);
+    *report.got.lock().unwrap() = Some((status, asked));
+}
+
+#[test]
+fn a_changed_style_sheet_is_asked_for_again_and_applied_in_place() {
+    let requests = Requests::default();
+    let mut with_provider = config(HEADLESS);
+    with_provider.resource = Some(note_request);
+    with_provider.resource_user_data = std::ptr::from_ref(&requests).cast_mut().cast();
+    let mut app = std::ptr::null_mut();
+    assert_eq!(erk_app_create(&with_provider, &mut app), ERK_OK);
+    let page = r#"<link rel="stylesheet" href="sayfa.css"><p id="p">metin</p>"#;
+    assert_eq!(erk_load_html(app, s(page)), ERK_OK);
+    assert_eq!(erk_app_tick(app, 0), ERK_OK);
+    let answer = |request: u64, css: &str| {
+        assert_eq!(
+            erk_resource_complete(app, request, ERK_OK, s("text/css"), css.as_ptr(), css.len()),
+            ERK_OK
+        );
+    };
+    let first = requests.0.lock().unwrap()[0].clone();
+    assert_eq!(
+        (first.1, first.2.as_str()),
+        (ERK_RESOURCE_STYLESHEET, "sayfa.css")
+    );
+    answer(first.0, "p { color: rgb(255, 0, 0) }");
+    assert_eq!(erk_app_tick(app, 1), ERK_OK);
+    let p = query(app, "#p");
+    assert_eq!(color_of(app, p), "rgb(255, 0, 0)");
+
+    let mut asked = 7;
+    assert_eq!(
+        erk_resource_changed(app, s("sayfa.css"), &mut asked),
+        ERK_OK
+    );
+    assert_eq!(asked, 1);
+    // A file the page never named is no error.
+    assert_eq!(
+        erk_resource_changed(app, s("başka.css"), &mut asked),
+        ERK_OK
+    );
+    assert_eq!(asked, 0);
+    assert_eq!(
+        erk_resource_changed(app, s("sayfa.css"), std::ptr::null_mut()),
+        ERK_ERR_INVALID_ARGUMENT
+    );
+    assert_eq!(erk_app_tick(app, 2), ERK_OK);
+    let second = requests.0.lock().unwrap()[1].clone();
+    assert_eq!(
+        (second.1, second.2.as_str()),
+        (ERK_RESOURCE_STYLESHEET, "sayfa.css")
+    );
+    assert_ne!(second.0, first.0, "a new request");
+    // Until the answer the old sheet stays.
+    assert_eq!(color_of(app, p), "rgb(255, 0, 0)");
+    answer(second.0, "p { color: rgb(0, 0, 255) }");
+    assert_eq!(erk_app_tick(app, 3), ERK_OK);
+    assert_eq!(color_of(app, p), "rgb(0, 0, 255)");
+
+    // From inside a callback too: a watcher's change posted to the UI
+    // thread.
+    let report = Report {
+        url: "sayfa.css",
+        got: std::sync::Mutex::new(None),
+    };
+    assert_eq!(
+        erk_app_post(
+            app,
+            Some(report_change),
+            std::ptr::from_ref(&report).cast_mut().cast(),
+            None
+        ),
+        ERK_OK
+    );
+    assert_eq!(erk_app_tick(app, 4), ERK_OK);
+    assert_eq!(*report.got.lock().unwrap(), Some((ERK_OK, 1)));
+    assert_eq!(erk_app_tick(app, 5), ERK_OK);
+    assert_eq!(requests.0.lock().unwrap().len(), 3);
+    // Refused for want of an answer's place, it asks for nothing.
+    assert_eq!(
+        erk_resource_changed(app, s("sayfa.css"), std::ptr::null_mut()),
+        ERK_ERR_INVALID_ARGUMENT
+    );
+    assert_eq!(erk_app_tick(app, 6), ERK_OK);
+    assert_eq!(requests.0.lock().unwrap().len(), 3);
     assert_eq!(erk_app_destroy(app), ERK_OK);
 }
