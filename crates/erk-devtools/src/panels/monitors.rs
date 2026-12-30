@@ -62,9 +62,14 @@ impl Monitors {
         Ok(())
     }
 
+    /// Only the panel on screen reads the page: the accessibility tree
+    /// alone takes longer than a frame of a large page (B22). The records
+    /// keep what the others miss, and they read it when they show.
     pub(crate) fn follow(&mut self, page: &mut Context, shared: &mut Shared, changed: bool) {
         for panel in self.panels() {
-            panel.follow(page, shared, changed);
+            if panel.title() == shared.active {
+                panel.follow(page, shared, changed);
+            }
         }
     }
 

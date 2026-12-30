@@ -58,6 +58,45 @@ fn each_panel_has_a_tab_and_shows_alone() {
     );
 }
 
+/// The accessibility tree of a large page takes far longer to read than a
+/// frame of its scrolling (B22): a panel off screen reads nothing, and
+/// catches up when it shows.
+#[test]
+fn a_panel_off_screen_reads_nothing_until_it_shows() {
+    let mut fixture = Fixture::open(PAGE);
+    let titles = ["Events", "Performance", "Console", "Accessibility"];
+    // The lines each panel holds, whether or not it is the one on screen.
+    let lines = |fixture: &Fixture| {
+        let tool = fixture.tool();
+        let tabs = tool.query_all(None, ".tab").unwrap();
+        let panels = tool.query_all(None, ".panel").unwrap();
+        titles.map(|title| {
+            let at = tabs
+                .iter()
+                .position(|tab| tool.text(*tab).unwrap() == title)
+                .unwrap();
+            tool.query_all(Some(panels[at]), ".entry")
+                .unwrap()
+                .into_iter()
+                .filter(|entry| !tool.has_class(*entry, "gone").unwrap())
+                .count()
+        })
+    };
+    let go = node(&fixture.app, "#go");
+    fixture.click_page(go);
+    fixture.app.log(LogLevel::Error, "broken");
+    fixture.pick(go);
+    fixture.tick();
+    assert_eq!(lines(&fixture), [0; 4], "Elements is on screen");
+    for (at, title) in titles.into_iter().enumerate() {
+        fixture.show(title);
+        // A list knows its height, so how many lines it shows, after its
+        // first frame.
+        fixture.tick();
+        assert!(lines(&fixture)[at] > 0, "{title} shows what it missed");
+    }
+}
+
 #[test]
 fn events_lists_what_the_host_heard_with_the_turns_time() {
     let mut fixture = open_on(PAGE, "Events");

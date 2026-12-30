@@ -272,6 +272,28 @@ fn a_style_attribute_is_edited_where_it_is_written() {
     );
 }
 
+/// The field over an edited value is laid where the value is, and laid
+/// again only when that moves: a turn between two keys paints nothing.
+#[test]
+fn an_open_field_waits_without_painting() {
+    let mut fixture = styles(CASCADE, "#t");
+    let row = fixture.list_row(".rules", "color: green;");
+    let value = fixture.part(row, "value");
+    fixture.click_tool(value);
+    fixture.tick();
+    assert!(editing(&fixture));
+    let tool = fixture.tool();
+    let field = tool.query(None, ".edit").unwrap().unwrap();
+    let (over, under) = (tool.node_box(field).unwrap(), tool.node_box(value).unwrap());
+    assert_eq!((over.x, over.y), (under.x, under.y));
+    let painted = |fixture: &Fixture| fixture.tool().last_frame_timings().unwrap().frame;
+    let before = painted(&fixture);
+    for _ in 0..3 {
+        fixture.tick();
+    }
+    assert_eq!(painted(&fixture), before);
+}
+
 #[test]
 fn an_empty_value_removes_the_declaration() {
     let mut fixture = styles(CASCADE, "#t");
