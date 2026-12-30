@@ -205,7 +205,7 @@ pub(crate) fn reach(item: &DisplayItem) -> Option<Frame> {
                 height: bottom - top + 5.0 * size,
             })
         }
-        DisplayItem::Highlight(frame) => Some(*frame),
+        DisplayItem::Highlight(frame, _) => Some(*frame),
         item => crate::display::ink(item),
     }
 }
@@ -342,7 +342,10 @@ fn item_digest(item: &DisplayItem) -> u64 {
             floats(&frame(f), &mut h);
             text.hash(&mut h);
         }
-        DisplayItem::Highlight(f) => floats(&frame(f), &mut h),
+        DisplayItem::Highlight(f, color) => {
+            floats(&frame(f), &mut h);
+            color.hash(&mut h);
+        }
         DisplayItem::PopOpacity | DisplayItem::PopTransform | DisplayItem::PopClip => {}
     }
     h.finish()
@@ -779,12 +782,19 @@ mod tests {
             ],
         );
         differs(
-            DisplayItem::Highlight(frame()),
-            vec![|i| {
-                if let DisplayItem::Highlight(frame) = i {
-                    frame.x += 1.0
-                }
-            }],
+            DisplayItem::Highlight(frame(), [1, 2, 3, 4]),
+            vec![
+                |i| {
+                    if let DisplayItem::Highlight(frame, _) = i {
+                        frame.x += 1.0
+                    }
+                },
+                |i| {
+                    if let DisplayItem::Highlight(_, color) = i {
+                        color[3] += 1
+                    }
+                },
+            ],
         );
     }
 

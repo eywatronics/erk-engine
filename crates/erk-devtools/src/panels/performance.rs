@@ -269,10 +269,10 @@ fn entry(page: &Context, line: &Line, selected: Option<Node>) -> Entry {
         Line::Stage(class, name, ns) => {
             let swatch = match *class {
                 "" => "swatch",
-                "style" => "swatch style",
-                "layout" => "swatch layout",
-                "paint" => "swatch paint",
-                _ => "swatch raster",
+                "style" => "swatch stage-style",
+                "layout" => "swatch stage-layout",
+                "paint" => "swatch stage-paint",
+                _ => "swatch stage-raster",
             };
             Entry::new("")
                 .indent(1)

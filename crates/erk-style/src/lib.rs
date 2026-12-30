@@ -47,7 +47,7 @@ pub use style::font_metrics::FontMetrics as StyleFontMetrics;
 pub use style::properties::ComputedValues;
 
 pub use crate::inline::{
-    InvalidProperty, remove_style_property, set_style_property, style_property,
+    InvalidProperty, longhands, remove_style_property, set_style_property, style_property,
 };
 pub use crate::restyle::Restyler;
 pub use crate::rules::{MatchedDeclaration, MatchedRule, RuleOrigin};

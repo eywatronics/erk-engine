@@ -176,3 +176,36 @@ fn accessibility_of_a_button() {
     fixture.show("Accessibility");
     check_golden(&Fixture::png(fixture.tool()), "accessibility");
 }
+
+/// Styles of a button with `:hover` forced from the bar: the page's rules
+/// over the user agent's, a beaten declaration struck through, the state
+/// lit.
+#[test]
+fn styles_with_a_forced_state() {
+    let mut fixture = Fixture::open(DEMO);
+    fixture.select("#decrement");
+    fixture.show_panel("Styles");
+    let hover = fixture.tool().query_all(None, ".state").unwrap()[1];
+    fixture.click_tool(hover);
+    check_golden(&Fixture::png(fixture.tool()), "styles-hover");
+}
+
+/// Computed of `#count`.
+#[test]
+fn computed_of_a_node() {
+    let mut fixture = Fixture::open(DEMO);
+    fixture.select("#count");
+    fixture.show_panel("Computed");
+    check_golden(&Fixture::png(fixture.tool()), "computed");
+}
+
+/// Layout of a button, its border and padding in the box model, and the
+/// page with the button's zoned highlight.
+#[test]
+fn layout_of_a_node() {
+    let mut fixture = Fixture::open(DEMO);
+    fixture.select("#decrement");
+    fixture.show_panel("Layout");
+    check_golden(&Fixture::png(fixture.tool()), "layout");
+    check_golden(&Fixture::png(&fixture.app), "layout-page");
+}

@@ -103,9 +103,10 @@ pub(crate) enum DisplayItem {
         frame: Frame,
         text: bool,
     },
-    /// The developer tools' highlight of a selected node's boxes: drawn
-    /// over the page, not part of the document (p1-contract §8.1).
-    Highlight(Frame),
+    /// The developer tools' highlight of a selected node's boxes, a zone
+    /// of its box model in that zone's colour: drawn over the page, not
+    /// part of the document (p1-contract §8.1).
+    Highlight(Frame, Rgba),
 }
 
 /// A box in absolute coordinates.

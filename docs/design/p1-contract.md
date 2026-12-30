@@ -513,6 +513,16 @@ okunur sorgularıyla bakar; aynı API'yi host da kullanabilir.
   ilk kareden önce, metinde ve gösterilmeyen elemanda `ERK_ERR_NOT_FOUND`,
   eski id'de `ERK_ERR_STALE_NODE`. Bağlı bir sayfa (§6) yüklenmeden
   önce de boştur, eşleşen kuralı olmaz.
+  **M7.3:** `Context::longhands(name)` bir özelliğin Erk'te koyduğu
+  longhand'leri verir: kısaltma için longhand'lerini, longhand ve özel
+  özellik (`--ad`) için kendisini; takma ad (`word-wrap`) gerçek adıyla.
+  Erk'in bilmediği adda `ERK_ERR_INVALID_ARGUMENT`. Belgeye bakmaz; bugün
+  yalnızca Rust API'sinde, C-ABI'ye ihtiyaç doğunca girer.
+  Gerekçe: eşleşen kuralların bildirimleri kısaltmayı longhand'leri olarak
+  verir, bir aracın gösterdiği ise kaynağın yazıldığı hali (`margin: 0`).
+  Yazılan bir bildirimin hangi longhand'leri koyduğunu, dolayısıyla
+  geçersiz kılınıp kılınmadığını bilmek için kısaltmanın açılımı gerekir;
+  bu bilgi Stylo'dadır ve aracın kendi tablosu onunla ayrışırdı.
 - **Zorlanmış durumlar** (M7.1): bir elemana `:hover`, `:active`,
   `:focus`, `:focus-within` ya da `:focus-visible` kullanıcı koymuş gibi
   zorlanır ve bırakılır; birden çok eleman ve durum birlikte. Belge
@@ -527,6 +537,14 @@ okunur sorgularıyla bakar; aynı API'yi host da kullanabilir.
   sonucunu döndürür; `erk_highlight(app, node)` seçili düğümün kutularını bir
   kaplamayla çizer. Kaplama display list'e eklenir, belgeye değil: DOM'da ve
   hesaplanmış stillerde iz bırakmaz.
+  **M7.3:** tek kutulu bir düğümün vurgusu kutu modelinin dört bölgesidir,
+  Chrome'un renkleriyle ve birbirine binmeden: kenar boşluğu
+  (`rgba(246, 178, 107, .65)`), kenarlık (`rgba(255, 229, 153, .65)`),
+  dolgu (`rgba(147, 196, 125, .55)`) ve içerik
+  (`rgba(111, 168, 220, .65)`). Satırlara bölünen satır içi bir elemanın
+  her parçası içerik rengiyle örtülür (kutu modeli yok). DevTools'un
+  Layout paneli aynı renkleri kullanır; kullanıcı sayfadaki bölgeyi
+  paneldekiyle eşleyebilsin diye.
   **Seçme kipi** (M7.1): açıkken işaretçi sayfaya gitmez; hareket altındaki
   düğümü vurgular, sayfadan çıkmak vurguyu kaldırır, birincil düğmeyle
   basmak altındaki düğümü seçer. Seçim kipi kapatır (Chrome'un denetleme
@@ -577,6 +595,14 @@ okunur sorgularıyla bakar; aynı API'yi host da kullanabilir.
   artımlı yeniden stille görünür: bir kuralın değişmesi yalnızca o stil
   sayfasının kurallarının eşleşebileceği elemanları yeniden stiller (M5.3).
   DevTools'a özel bir yazma yolu yoktur.
+  **M7.3:** DevTools'un Styles paneli bir bildirimi kaynağın metninde
+  düzenler: `<style>` elemanının metninde ya da `style` özniteliğinde,
+  yalnızca değiştirdiği aralığı yazarak; metnin geri kalanı (biçim,
+  yorumlar) olduğu gibi kalır. Kapatılan bildirim Chrome'daki gibi bir
+  yoruma döner (`/* color: red; */`) ve açılınca eski metnine. Kuralın
+  metindeki yerini eşleşen kuralın kaynak konumu verir, bildirimlerin
+  aralığını aracın kendi küçük okuyucusu bulur (M7 planı, açık soru 3).
+  UA kuralları, sunum ipuçları ve animasyonlar düzenlenmez.
 - **DevTools bir host'tur** (M7.2, M7 planı karar 1): `erk-devtools`
   crate'i projeden yalnızca `erk`'e bağımlıdır (CI) ve yalnızca bu
   bölümdeki herkese açık yüzeyi kullanır. `enable(&mut app, Options)` tuşu

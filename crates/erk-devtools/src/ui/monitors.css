@@ -14,14 +14,14 @@
 .columns span, .entry .time, .entry .kind, .entry .url, .entry .status, .entry .size, .entry .ms, .entry .level, .entry .stage, .entry .property { overflow: hidden; }
 .time { width: 90px; }
 .kind { width: 100px; }
-.target { width: 200px; }
+.table .target { width: 200px; }
 .url { width: 250px; }
 .status { width: 80px; }
 .size { width: 80px; }
 .ms { width: 80px; }
 .level { width: 64px; }
 .stage { width: 100px; }
-.property { width: 100px; }
+.table .property { width: 100px; }
 .node { color: #1a1aa6; }
 .note { color: #5f6368; padding-left: 8px; }
 .entry.prevented .note { color: #c5221f; }
@@ -34,7 +34,7 @@
 .entry.missing { color: #c5221f; }
 .entry.pending { color: #5f6368; }
 .role { color: #881280; }
-.name { color: #1a1aa6; }
+.table .name { color: #1a1aa6; }
 .cause { color: #5f6368; padding: 0 6px; }
 
 /* Console: a button a level, lit while its lines show. */
@@ -48,7 +48,7 @@
 .bar.selected { box-shadow: 0 0 0 1px #1a73e8; }
 .budget { position: absolute; left: 0; right: 0; top: 0; height: 0; border-top: 1px solid #f28b82; }
 .entry .swatch { width: 10px; height: 10px; margin: 3px 6px 0 0; }
-.swatch.style { background: #9a7fe0; }
-.swatch.layout { background: #6b4fc8; }
-.swatch.paint { background: #61b764; }
-.swatch.raster { background: #5b9bd5; }
+.swatch.stage-style { background: #9a7fe0; }
+.swatch.stage-layout { background: #6b4fc8; }
+.swatch.stage-paint { background: #61b764; }
+.swatch.stage-raster { background: #5b9bd5; }
