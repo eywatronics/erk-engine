@@ -1,0 +1,54 @@
+/* Events, Performance, Console, Resources, Accessibility: a column of
+   bars over a list that holds only the entries on screen (M7 plan,
+   decision 9); .entries moves by what is scrolled past the first. Rows
+   are 18px: fixed heights and flex, as line-height lengths are not in the
+   matrix (M7.2). Columns are inline-blocks of fixed width. */
+.table { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: flex; flex-direction: column; }
+.grow { position: relative; flex: 1 1 0; }
+.list { position: absolute; left: 0; top: 0; right: 0; bottom: 0; overflow: hidden; }
+.entries { position: absolute; left: 0; top: 0; right: 0; }
+.entry { height: 17px; padding-top: 1px; white-space: pre; overflow: hidden; }
+.entry.gone { display: none; }
+.columns { flex: 0 0 18px; height: 17px; padding: 1px 0 0 6px; background: #f1f3f4; border-bottom: 1px solid #cbcdd1; color: #5f6368; white-space: pre; overflow: hidden; }
+.columns span, .entry span { display: inline-block; vertical-align: top; height: 17px; }
+.columns span, .entry .time, .entry .kind, .entry .url, .entry .status, .entry .size, .entry .ms, .entry .level, .entry .stage, .entry .property { overflow: hidden; }
+.time { width: 90px; }
+.kind { width: 100px; }
+.table .target { width: 200px; }
+.url { width: 250px; }
+.status { width: 80px; }
+.size { width: 80px; }
+.ms { width: 80px; }
+.level { width: 64px; }
+.stage { width: 100px; }
+.table .property { width: 100px; }
+.node { color: #1a1aa6; }
+.note { color: #5f6368; padding-left: 8px; }
+.entry.prevented .note { color: #c5221f; }
+.entry.note { color: #5f6368; }
+.entry.head { background: #f1f3f4; color: #1f1f1f; font-weight: bold; }
+.entry.selected { background: #cfe8fc; }
+.entry.error { background: #fce8e6; color: #c5221f; }
+.entry.warning { background: #fef7e0; color: #5c3c00; }
+.entry.verbose { color: #5f6368; }
+.entry.missing { color: #c5221f; }
+.entry.pending { color: #5f6368; }
+.role { color: #881280; }
+.table .name { color: #1a1aa6; }
+.cause { color: #5f6368; padding: 0 6px; }
+
+/* Console: a button a level, lit while its lines show. */
+.filters { display: flex; flex: 0 0 22px; height: 22px; background: #f1f3f4; border-bottom: 1px solid #cbcdd1; }
+.filter { display: flex; align-items: center; padding: 0 10px; color: #5f6368; border-right: 1px solid #cbcdd1; }
+.filter.on { background: #d2e3fc; color: #1a73e8; }
+
+/* Performance: a bar a frame, stacked by stage, under the 60 Hz line. */
+.timeline { position: relative; flex: 0 0 80px; height: 80px; border-bottom: 1px solid #cbcdd1; overflow: hidden; }
+.bar { position: absolute; bottom: 0; width: 6px; height: 1px; }
+.bar.selected { box-shadow: 0 0 0 1px #1a73e8; }
+.budget { position: absolute; left: 0; right: 0; top: 0; height: 0; border-top: 1px solid #f28b82; }
+.entry .swatch { width: 10px; height: 10px; margin: 3px 6px 0 0; }
+.swatch.stage-style { background: #9a7fe0; }
+.swatch.stage-layout { background: #6b4fc8; }
+.swatch.stage-paint { background: #61b764; }
+.swatch.stage-raster { background: #5b9bd5; }

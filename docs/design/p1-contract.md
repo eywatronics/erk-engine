@@ -578,6 +578,26 @@ okunur sorgularıyla bakar; aynı API'yi host da kullanabilir.
   eskisi düşer ve düşenler sayılır. Yalnızca biri gözlemlerken tutulur;
   gözlemci yokken hiçbir şey kaydedilmez ve kayıt için hiçbir şey
   ayrılmaz. Kaydın saati `erk`'in; çekirdeğe saat girmez.
+  **M7.4:** DevTools'un panelleri kayıtları zamana ve kareye bağlar; ikisi
+  de host'un saatinden ve `erk`'in sayacından gelir, çekirdek yine saat
+  okumaz:
+  - Olayın kaydı onu işleyen turun saatini taşır (`time_ns`, host'un
+    `tick`'e verdiği `now_ns`). İki tur arasında gelen girdinin olayı bir
+    sonraki turundur: o turun karesi onun sonucunu gösterir, ve Erk'in
+    penceresinde girdi gelir gelmez tur döner. Tura kadar saat yoktur
+    (`None`). Reddedilen: son turun saati; boşta bekleyen bir pencerede
+    saniyelerce eski olurdu.
+  - Karenin aşama süreleri hazırlandığı turun saatini taşır (`time_ns`):
+    Performance'ın zaman çizelgesi.
+  - Kirlenme nedeni onu gösteren karenin numarasını taşır (`frame`):
+    Performance bir karenin nedenlerini ("düğüm 742 neden yeniden
+    yerleşti?") oradan süzer. Kare numarası kare raster'a gidince verilir,
+    boyanınca değil: pencerede raster bir kareyi boyarken sonraki
+    hazırlanabilir. Raster'a gidip boyanmadan yenisiyle değişen karenin
+    süresi kaydedilmez, numarası atlanır. Aynı turun ilk geçişlerinde
+    hazırlanıp raster'a gitmeyen karelerin nedenleri (§6'nın birlikte
+    gelen cevapları) turun gönderdiği kareye yazılır.
+  Kayıtlar bu taşta da yalnızca Rust API'sinde; C-ABI'ye açılmaz.
 - **Canlı düzenleme** (M5): stil değişikliği sıradan bir değişikliktir
   (`erk_node_set_attr(node, "style", ...)`, tek bir özellik için
   `erk_node_set_style_property` ya da bir `<style>` elemanının metni),

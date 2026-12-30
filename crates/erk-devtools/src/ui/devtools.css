@@ -13,7 +13,7 @@ body { background: #ffffff; color: #1f1f1f; font-family: system-ui, sans-serif; 
 .pick.on .pick-icon { border-color: #1a73e8; }
 .pick.on .pick-arrow { background: #1a73e8; }
 #tabs { display: flex; }
-.tab { display: flex; align-items: center; padding: 0 12px; color: #5f6368; border-bottom: 2px solid #f1f3f4; }
+.tab { display: flex; align-items: center; padding: 0 8px; color: #5f6368; border-bottom: 2px solid #f1f3f4; }
 .tab.active { color: #1f1f1f; border-bottom-color: #1a73e8; }
 
 #panels { position: relative; flex: 1 1 0; }

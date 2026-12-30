@@ -523,7 +523,7 @@ fn blank(page: &Context, node: Node) -> bool {
 
 /// A text as a line shows it: its white space collapsed, at most
 /// `LONGEST` characters.
-fn shown(text: &str) -> String {
+pub(crate) fn shown(text: &str) -> String {
     // Each run of white space is one space, at the ends too: a comment
     // reads `<!-- note -->` as it was written.
     let mut collapsed = String::with_capacity(text.len());

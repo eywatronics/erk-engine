@@ -234,9 +234,44 @@ fn devtools_frame_has_the_pick_button_and_a_tab_for_each_panel() {
     let tool = fixture.tool();
     let tabs = tool.query_all(None, ".tab").unwrap();
     let titles: Vec<String> = tabs.iter().map(|tab| tool.text(*tab).unwrap()).collect();
-    assert_eq!(titles, ["Elements", "Styles", "Computed", "Layout"]);
+    assert_eq!(
+        titles,
+        [
+            "Elements",
+            "Styles",
+            "Computed",
+            "Layout",
+            "Events",
+            "Performance",
+            "Console",
+            "Resources",
+            "Accessibility"
+        ]
+    );
     assert!(tool.has_class(tabs[0], "active").unwrap());
     assert!(tool.node_box(fixture.pick_button()).is_ok());
+}
+
+/// Every tab is within DevTools' default window: with the Monitors'
+/// tabs beside Elements' there are nine, and one past the edge cannot
+/// be clicked. A window narrower than that cuts the last ones, as
+/// Chrome's does before its overflow menu.
+#[test]
+fn every_tab_fits_in_the_default_window() {
+    let width = Options::default().config.width;
+    let mut options = options();
+    options.config.width = width;
+    let mut fixture = Fixture::with(page("<p>Hello</p>"), options);
+    fixture.press(Key::Function(12));
+    fixture.tick();
+    let tool = fixture.tool();
+    let tabs = tool.query_all(None, ".tab").unwrap();
+    let last = tool.node_box(*tabs.last().unwrap()).unwrap();
+    assert!(
+        last.x + last.width <= width as f32,
+        "the last tab ends at {} in a {width} px window",
+        last.x + last.width
+    );
 }
 
 /// A tab's click shows its panel and only it (M7.3).

@@ -104,6 +104,10 @@ pub struct EventRecord {
     pub target: Node,
     /// Whether a subscription prevented its default.
     pub prevented: bool,
+    /// The host's clock (`now_ns`) at the turn that handled it: input
+    /// between two turns is the next one's, whose frame shows what it did.
+    /// `None` until that turn.
+    pub time_ns: Option<u64>,
 }
 
 /// Where a resource request stands.
@@ -162,6 +166,9 @@ pub enum Cause {
 pub struct CauseRecord {
     pub node: Node,
     pub cause: Cause,
+    /// The number of the frame that shows the change
+    /// ([`FrameTimings::frame`]).
+    pub frame: u64,
 }
 
 /// Every ring, while someone observes.
@@ -203,6 +210,15 @@ impl Records {
         self.events.push(record);
     }
 
+    /// The turn at `now_ns` has handled the events not yet timed: the
+    /// newest ones, since each turn times all it finds.
+    pub(crate) fn stamp(&mut self, now_ns: u64) {
+        let untimed = self.events.entries.iter_mut().rev();
+        for record in untimed.take_while(|record| record.time_ns.is_none()) {
+            record.time_ns = Some(now_ns);
+        }
+    }
+
     pub(crate) fn asked(&mut self, id: u64, url: &str, kind: ResourceKind) {
         self.resources.push(ResourceRecord {
             url: url.to_owned(),
@@ -230,8 +246,8 @@ impl Records {
         }
     }
 
-    pub(crate) fn cause(&mut self, node: Node, cause: Cause) {
-        self.causes.push(CauseRecord { node, cause });
+    pub(crate) fn cause(&mut self, node: Node, cause: Cause, frame: u64) {
+        self.causes.push(CauseRecord { node, cause, frame });
     }
 }
 
