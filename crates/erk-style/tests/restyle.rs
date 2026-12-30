@@ -121,6 +121,7 @@ impl Session {
             &Transitions::default(),
             &self.linked,
         );
+        assert_eq!(styles.linked_sheets(), full.linked_sheets());
         let mut stack = vec![self.doc.root()];
         while let Some(id) = stack.pop() {
             stack.extend(self.doc.children(id));
@@ -643,6 +644,32 @@ fn a_changed_linked_sheet_restyles_only_what_its_rules_can_match() {
     // The sheet gone: what it matched goes back to the rest's style.
     s.linked.remove("a.css");
     assert_eq!(s.frame().styled(), 6);
+}
+
+#[test]
+fn the_styles_name_the_linked_sheets_in_tree_order() {
+    // What the host is asked for: read with the sheets, and kept by the
+    // frames that do not read them.
+    let mut s = Session::new(
+        "<link rel=stylesheet href=a.css><style></style>\
+         <div id=d><link id=l rel=stylesheet href=b.css><p id=p>x</p></div>\
+         <link rel=stylesheet href=a.css><link rel=icon href=i.png>",
+    );
+    let (d, l, p) = (s.find("d"), s.find("l"), s.find("p"));
+    s.set_attr(p, "class", "x");
+    assert_eq!(s.frame().linked_sheets(), ["a.css", "b.css", "a.css"]);
+    s.set_attr(l, "href", "c.css");
+    assert_eq!(s.frame().linked_sheets(), ["a.css", "c.css", "a.css"]);
+    s.set_attr(l, "rel", "icon");
+    assert_eq!(s.frame().linked_sheets(), ["a.css", "a.css"]);
+    let made = s.create("link");
+    s.set_attr(made, "rel", "stylesheet");
+    s.set_attr(made, "href", "d.css");
+    assert_eq!(s.frame().linked_sheets(), ["a.css", "a.css"]);
+    s.insert(d, made, None);
+    assert_eq!(s.frame().linked_sheets(), ["a.css", "d.css", "a.css"]);
+    s.remove(d);
+    assert_eq!(s.frame().linked_sheets(), ["a.css", "a.css"]);
 }
 
 #[test]

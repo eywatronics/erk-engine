@@ -51,7 +51,7 @@ use crate::rules::{self, MatchedRule};
 use crate::side::Slot;
 use crate::transition::Transitions;
 use crate::{
-    Interaction, LinkedSheets, StyleEngine, Styles, author_styles, in_style, is_link, marks,
+    Interaction, LinkedSheets, StyleEngine, Styles, author_styles, in_style, is_link, links, marks,
     own_state, primary, reacts, states,
 };
 
@@ -65,6 +65,8 @@ pub struct Restyler {
     sheets: Vec<DocumentStyleSheet>,
     author: Vec<StdArc<str>>,
     owners: Vec<(NodeId, Option<String>)>,
+    /// The URLs among `owners`, shared with the frame's [`Styles`].
+    links: StdArc<[String]>,
     /// The revision of the linked sheets the stylist holds.
     linked: u64,
     slots: Vec<Slot>,
@@ -100,6 +102,7 @@ impl Restyler {
             sheets: Vec::new(),
             author: Vec::new(),
             owners: Vec::new(),
+            links: StdArc::default(),
             linked: 0,
             slots: Vec::new(),
             computed: StdArc::default(),
@@ -324,6 +327,7 @@ impl Restyler {
             damage,
             moved: frame.moved,
             animating: self.transitions.running(),
+            links: StdArc::clone(&self.links),
         }
     }
 
@@ -335,6 +339,7 @@ impl Restyler {
             .into_iter()
             .map(|source| ((source.owner, source.href), source.css))
             .unzip();
+        self.links = links(owners.iter().map(|(_, href)| href.as_ref()));
         self.owners = owners;
         self.linked = linked.revision();
         match &mut self.stylist {
