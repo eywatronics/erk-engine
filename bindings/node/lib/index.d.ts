@@ -18,6 +18,30 @@ export {
   KEY_END,
   KEY_ENTER,
   KEY_ESCAPE,
+  KEY_F1,
+  KEY_F10,
+  KEY_F11,
+  KEY_F12,
+  KEY_F13,
+  KEY_F14,
+  KEY_F15,
+  KEY_F16,
+  KEY_F17,
+  KEY_F18,
+  KEY_F19,
+  KEY_F2,
+  KEY_F20,
+  KEY_F21,
+  KEY_F22,
+  KEY_F23,
+  KEY_F24,
+  KEY_F3,
+  KEY_F4,
+  KEY_F5,
+  KEY_F6,
+  KEY_F7,
+  KEY_F8,
+  KEY_F9,
   KEY_HOME,
   KEY_OTHER,
   KEY_SPACE,
@@ -87,6 +111,15 @@ export declare class App implements Disposable {
   run(): Promise<void>;
   close(): void;
   post(fn: () => void): void;
+  /** Bind Erk's DevTools to the app: `key` (KEY_F12, as in Chrome;
+   * KEY_OTHER: none) opens and closes it and never reaches the page. */
+  enableDevTools(key?: number): void;
+  /** Open DevTools if it is closed, close it if it is open; from a
+   * callback, at the end of the turn. */
+  toggleDevTools(): void;
+  /** Resource `url`'s content changed (hot reload): whether the page had
+   * asked for it. */
+  resourceChanged(url: string): boolean;
 
   tick(nowNs?: bigint | number): void;
   nextTick(): number | null;

@@ -83,3 +83,9 @@ func (a *App) Type(text string) error {
 	}
 	return nil
 }
+
+// EnableDevTools binds Erk's DevTools to F12, as in Chrome: the key opens
+// and closes it in a window of its own, and the page never gets it.
+func (a *App) EnableDevTools() error {
+	return a.DevToolsEnable(KeyF12)
+}

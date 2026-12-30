@@ -11,7 +11,7 @@
  The ABI's version: `(major << 16) | minor`. Within a major version
  functions, constants and trailing structure fields are only added.
  */
-#define ERK_ABI_VERSION 21
+#define ERK_ABI_VERSION 22
 
 #define ERK_RESOURCE_IMAGE 1
 
@@ -115,6 +115,58 @@
 #define ERK_KEY_HOME 12
 
 #define ERK_KEY_END 13
+
+/*
+ The function keys F1 to F24, one after another: Fn is
+ `ERK_KEY_F1 + n - 1`. `ERK_KEY_OTHER` until ABI 22.
+ */
+#define ERK_KEY_F1 14
+
+#define ERK_KEY_F2 15
+
+#define ERK_KEY_F3 16
+
+#define ERK_KEY_F4 17
+
+#define ERK_KEY_F5 18
+
+#define ERK_KEY_F6 19
+
+#define ERK_KEY_F7 20
+
+#define ERK_KEY_F8 21
+
+#define ERK_KEY_F9 22
+
+#define ERK_KEY_F10 23
+
+#define ERK_KEY_F11 24
+
+#define ERK_KEY_F12 25
+
+#define ERK_KEY_F13 26
+
+#define ERK_KEY_F14 27
+
+#define ERK_KEY_F15 28
+
+#define ERK_KEY_F16 29
+
+#define ERK_KEY_F17 30
+
+#define ERK_KEY_F18 31
+
+#define ERK_KEY_F19 32
+
+#define ERK_KEY_F20 33
+
+#define ERK_KEY_F21 34
+
+#define ERK_KEY_F22 35
+
+#define ERK_KEY_F23 36
+
+#define ERK_KEY_F24 37
 
 #define ERK_MOD_SHIFT 1
 
@@ -777,6 +829,39 @@ ErkStatus erk_resource_complete(ErkApp *app,
                                 ErkStr mime,
                                 const uint8_t *data,
                                 size_t len);
+
+/*
+ The content of resource `url` changed: the host's file watcher saw it
+ (§6, hot reload). Erk asks the resource callback for it again on the
+ next turn and keeps what it has until the answer: a style sheet then
+ restyles only what its rules can match, and the document, the focus,
+ the selection and the fields' values stay; an image is decoded again.
+ `*asked` is 1 if the document had asked for `url`, 0 for any other
+ URL, which is ignored. From inside a callback too. ABI 22.
+ */
+ErkStatus erk_resource_changed(ErkApp *app, ErkStr url, uint32_t *asked);
+
+/*
+ Bind DevTools, which the library carries, to the app (p1-contract
+ §8.1): `key`, an `ERK_KEY_*` (Chrome's is `ERK_KEY_F12`), opens and
+ closes it in the page's window and in DevTools' own, and the page never
+ gets it; `ERK_KEY_OTHER` binds no key, for `erk_devtools_toggle` alone.
+ DevTools' app is the page's kind: a window drawn as the page's is, or
+ headless. Until it opens the page is neither observed nor changed.
+ `ERK_ERR_INVALID_ARGUMENT` for `ERK_KEY_CHARACTER`, an unknown key, and
+ a second call: once per app. Not from inside a callback. ABI 22.
+ */
+ErkStatus erk_devtools_enable(ErkApp *app, uint32_t key);
+
+/*
+ Open DevTools if it is closed, close it if it is open (p1-contract
+ §8.1). `ERK_ERR_NOT_FOUND` before `erk_devtools_enable`. From inside a
+ callback too, a host's own DevTools button: then it is done at the end
+ of the turn (for a headless app's input, at its next tick), and a
+ DevTools that cannot open says so in the log; two calls in one turn
+ undo each other. ABI 22.
+ */
+ErkStatus erk_devtools_toggle(ErkApp *app);
 
 /*
  A turn of a headless app at `now_ns` (§7): what arrived is handled, and a

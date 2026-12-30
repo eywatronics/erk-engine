@@ -21,6 +21,30 @@ export {
   KEY_END,
   KEY_ENTER,
   KEY_ESCAPE,
+  KEY_F1,
+  KEY_F10,
+  KEY_F11,
+  KEY_F12,
+  KEY_F13,
+  KEY_F14,
+  KEY_F15,
+  KEY_F16,
+  KEY_F17,
+  KEY_F18,
+  KEY_F19,
+  KEY_F2,
+  KEY_F20,
+  KEY_F21,
+  KEY_F22,
+  KEY_F23,
+  KEY_F24,
+  KEY_F3,
+  KEY_F4,
+  KEY_F5,
+  KEY_F6,
+  KEY_F7,
+  KEY_F8,
+  KEY_F9,
   KEY_HOME,
   KEY_OTHER,
   KEY_SPACE,
@@ -219,6 +243,30 @@ export class App {
   /** Run `fn()` on the UI thread before the next frame. */
   post(fn) {
     ll.appPost(this.handle, fn);
+  }
+
+  // DevTools and hot reload.
+
+  /** Bind Erk's DevTools to the app: `key` (F12, as in Chrome) opens and
+   * closes it in a window of its own and never reaches the page;
+   * KEY_OTHER binds no key, for toggleDevTools alone. Once per app, not
+   * from a callback. */
+  enableDevTools(key = ll.KEY_F12) {
+    ll.devtoolsEnable(this.handle, key);
+  }
+
+  /** Open DevTools if it is closed, close it if it is open. From a
+   * callback too (a button of your own), at the end of the turn. */
+  toggleDevTools() {
+    ll.devtoolsToggle(this.handle);
+  }
+
+  /** Resource `url`'s content changed (your file watcher saw it): Erk asks
+   * `resource` for it again and applies it in place, a style sheet
+   * without losing the page's state. Whether the page had asked for
+   * `url`; any other URL is ignored. */
+  resourceChanged(url) {
+    return ll.resourceChanged(this.handle, url);
   }
 
   // Headless.

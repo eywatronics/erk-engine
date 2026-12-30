@@ -17,6 +17,12 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
 erk = { path = "../erk" }
+# erk_devtools_enable (ABI 22): the library always carries DevTools, off
+# until a host enables it. Not a cargo feature: the wheels and npm
+# packages ship one prebuilt library, and a feature would give them two
+# ABIs under one version, for 0.4% of the library's size (M7 plan, open
+# question 1).
+erk-devtools = { path = "../erk-devtools" }
 
 [dev-dependencies]
 # Generates erk.h in a test that compares it with the committed copy; a

@@ -4,7 +4,8 @@
  * (p1-contract §11): it also checks that Erk copies the strings it is given,
  * fills buffers whole or not at all, and calls each destroy exactly once.
  * Run as `hello --window` where there is a display (CI: Linux under Xvfb)
- * it also drives a window from its own loop, a turn at a time. */
+ * it also drives a window from its own loop, a turn at a time. It binds
+ * DevTools to F12, as a host does (p1-contract §8.1). */
 
 #include <stdio.h>
 #include <string.h>
@@ -46,6 +47,15 @@ static void on_key(void *user_data, ErkApp *app, const ErkEvent *event) {
   (void)user_data;
   CHECK(event->kind == ERK_EVENT_KEY_DOWN);
   CHECK(erk_event_prevent_default(app) == ERK_OK);
+}
+
+/* The function keys the page got. */
+static void on_function_key(void *user_data, ErkApp *app, const ErkEvent *event) {
+  int *keys = user_data;
+  (void)app;
+  if (event->key >= ERK_KEY_F1 && event->key <= ERK_KEY_F24) {
+    (*keys)++;
+  }
 }
 
 static void on_destroy(void *user_data) {
@@ -100,7 +110,7 @@ static void pumped_window(void) {
 }
 
 int main(int argc, char **argv) {
-  CHECK(erk_abi_version() == ((0u << 16) | 21u));
+  CHECK(erk_abi_version() == ((0u << 16) | 22u));
 
   ErkConfig config;
   memset(&config, 0, sizeof config);
@@ -282,6 +292,30 @@ int main(int argc, char **argv) {
     }
   }
   CHECK(reached == 1 && nodes > 1);
+
+  /* DevTools on F12, as in Chrome: the key opens and closes it, and the
+   * page never gets it; before that the page does. */
+  int function_keys = 0;
+  ErkSubscription f_subscription = 0;
+  CHECK(erk_on(app, body, ERK_EVENT_KEY_DOWN, on_function_key, &function_keys, NULL, &f_subscription) ==
+        ERK_OK);
+  input.kind = ERK_INPUT_KEY_DOWN;
+  input.key = ERK_KEY_F12;
+  CHECK(erk_devtools_toggle(app) == ERK_ERR_NOT_FOUND);
+  CHECK(erk_app_input(app, &input) == ERK_OK);
+  CHECK(function_keys == 1);
+  CHECK(erk_devtools_enable(app, ERK_KEY_F12) == ERK_OK);
+  CHECK(erk_devtools_enable(app, ERK_KEY_F12) == ERK_ERR_INVALID_ARGUMENT);
+  CHECK(erk_app_input(app, &input) == ERK_OK);
+  CHECK(function_keys == 1);
+  /* A button of the host's own does the same. */
+  CHECK(erk_devtools_toggle(app) == ERK_OK);
+  CHECK(erk_off(app, f_subscription) == ERK_OK);
+
+  /* Hot reload: the host's watcher says a file changed; a URL the page
+   * never named is ignored. */
+  uint32_t asked = 7;
+  CHECK(erk_resource_changed(app, str("style.css"), &asked) == ERK_OK && asked == 0);
 
   /* A new document: the old ids are stale, and the subscription ended with
    * its node, its destroy called once. */

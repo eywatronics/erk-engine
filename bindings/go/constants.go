@@ -6,7 +6,7 @@ package erk
 
 // erk.h's constants, without their ERK_ prefix.
 const (
-	ABIVersion = 21
+	ABIVersion = 22
 
 	ResourceImage      = 1
 	ResourceStylesheet = 2
@@ -51,6 +51,30 @@ const (
 	KeyArrowDown  = 11
 	KeyHome       = 12
 	KeyEnd        = 13
+	KeyF1         = 14
+	KeyF2         = 15
+	KeyF3         = 16
+	KeyF4         = 17
+	KeyF5         = 18
+	KeyF6         = 19
+	KeyF7         = 20
+	KeyF8         = 21
+	KeyF9         = 22
+	KeyF10        = 23
+	KeyF11        = 24
+	KeyF12        = 25
+	KeyF13        = 26
+	KeyF14        = 27
+	KeyF15        = 28
+	KeyF16        = 29
+	KeyF17        = 30
+	KeyF18        = 31
+	KeyF19        = 32
+	KeyF20        = 33
+	KeyF21        = 34
+	KeyF22        = 35
+	KeyF23        = 36
+	KeyF24        = 37
 
 	ModShift   = 1
 	ModControl = 2

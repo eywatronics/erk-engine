@@ -574,6 +574,10 @@ jobs:
       # dependency whatever its name.
       - name: erk-devtools depends only on erk
         run: bash .github/scripts/check-devtools-deps.sh
+      # The C ABI reaches the engine through erk, and DevTools through
+      # erk-devtools (M7.6): no binding gets past erk's API.
+      - name: erk-ffi depends only on erk and erk-devtools
+        run: bash .github/scripts/check-ffi-deps.sh
 
       # The shell is the first host of the Rust API (M3.3): it reaches the
       # engine through erk and nothing else, and erk reaches the document and

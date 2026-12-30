@@ -391,3 +391,53 @@ test("apply's lengths must cut the string whole", () => {
   assert.equal(ll.nodeText(app, made), "abc");
   assert.equal(ll.nodeChildCount(app, find("body")), before);
 });
+
+test("DevTools takes its key from the page, once per app", () => {
+  const keys: number[] = [];
+  ll.on(app, find("body"), ll.EVENT_KEY_DOWN, (event) => keys.push(event.key));
+  const press = (key: number) => {
+    for (const kind of [ll.INPUT_KEY_DOWN, ll.INPUT_KEY_UP]) {
+      ll.appInput(app, { kind, key, text: "", modifiers: 0 });
+    }
+  };
+  assert.throws(() => ll.devtoolsToggle(app), { code: "NOT_FOUND" });
+  press(ll.KEY_F12);
+  assert.throws(() => ll.devtoolsEnable(app, ll.KEY_CHARACTER), { code: "INVALID_ARGUMENT" });
+  ll.devtoolsEnable(app, ll.KEY_F12);
+  assert.throws(() => ll.devtoolsEnable(app, ll.KEY_F12), { code: "INVALID_ARGUMENT" });
+  press(ll.KEY_F12);
+  press(ll.KEY_F11);
+  assert.deepEqual(keys, [ll.KEY_F12, ll.KEY_F11]);
+  ll.devtoolsToggle(app);
+  ll.devtoolsToggle(app);
+});
+
+test("a changed style sheet is asked for again and applied", () => {
+  const asked: Array<[bigint, string]> = [];
+  const page = ll.appCreate({
+    width: 40,
+    height: 20,
+    flags: ll.APP_HEADLESS | ll.APP_EMBEDDED_FONTS,
+    resource: (request, _kind, url) => asked.push([request, url]),
+  });
+  try {
+    ll.loadHtml(page, '<link rel="stylesheet" href="page.css"><p id="p">x</p>');
+    ll.appTick(page, 1);
+    ll.resourceComplete(page, asked[0][0], ll.OK, "text/css", new TextEncoder().encode("p { color: rgb(255, 0, 0) }"));
+    ll.appTick(page, 2);
+    const p = ll.query(page, 0, "#p");
+    assert.match(ll.nodeComputedStyle(page, p), /^color: rgb\(255, 0, 0\);$/m);
+    assert.equal(ll.resourceChanged(page, "page.css"), true);
+    assert.equal(ll.resourceChanged(page, "other.css"), false);
+    ll.appTick(page, 3);
+    assert.deepEqual(
+      asked.map(([, url]) => url),
+      ["page.css", "page.css"],
+    );
+    ll.resourceComplete(page, asked[1][0], ll.OK, "text/css", new TextEncoder().encode("p { color: rgb(0, 0, 255) }"));
+    ll.appTick(page, 4);
+    assert.match(ll.nodeComputedStyle(page, p), /^color: rgb\(0, 0, 255\);$/m);
+  } finally {
+    ll.appDestroy(page);
+  }
+});
