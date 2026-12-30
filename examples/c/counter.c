@@ -95,6 +95,11 @@ int main(int argc, char **argv) {
     erk_app_destroy(app);
     return failed("erk_on", status);
   }
+  status = erk_devtools_enable(app, ERK_KEY_F12);
+  if (status != ERK_OK) {
+    erk_app_destroy(app);
+    return failed("erk_devtools_enable", status);
+  }
 
   int result = 0;
   if (headless) {
