@@ -497,13 +497,13 @@ DevTools'un ikinci penceresi bu yüzden ilk adım:
 | Adım | Kapsam | Durum |
 |---|---|---|
 | M7.0 | Tek olay döngüsünde ikinci pencere (bağlı pencere) | Bitti |
-| M7.1 | Denetim yüzeyi: eşleşen kurallar, zorlanmış durumlar, seçme kipi, kayıt halkaları | Yeni |
-| M7.2 | `erk-devtools` ve Elements; bağımlılık ve "port yok" muhafızları | Yeni |
-| M7.3 | Styles (düzenlenebilir, `:hover` dahil), Computed, Layout | Yeni |
-| M7.4 | Events, Performance, Console, Resources, Accessibility | Yeni |
-| M7.5 | Hot reload: `resource_changed`, dosya izleme, `erk-shell --watch` | Yeni |
-| M7.6 | C-ABI (`erk_devtools_*`, ABI 22) ve bağlamalar | Yeni |
-| M7.7 | Kabul: B22, B23, bellek, F12 elle | Yeni |
+| M7.1 | Denetim yüzeyi: eşleşen kurallar, zorlanmış durumlar, seçme kipi, kayıt halkaları | Bitti |
+| M7.2 | `erk-devtools` ve Elements; bağımlılık ve "port yok" muhafızları | Bitti |
+| M7.3 | Styles (düzenlenebilir, `:hover` dahil), Computed, Layout | Bitti |
+| M7.4 | Events, Performance, Console, Resources, Accessibility | Bitti |
+| M7.5 | Hot reload: `resource_changed`, dosya izleme, `erk-shell --watch` | Bitti |
+| M7.6 | C-ABI (`erk_devtools_*`, ABI 22) ve bağlamalar | Bitti |
+| M7.7 | Kabul: B22, B23, bellek, F12 elle | Sürüyor |
 
 ---
 
