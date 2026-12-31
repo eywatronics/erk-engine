@@ -32,7 +32,7 @@ yapılır; etmiyorsa ilgili taşın planına açık soru olarak yazılır.
 | **M4** | Etkileşimli DOM | Bitti ([m4-interactive-dom.md](m4-interactive-dom.md)) |
 | **M5** | Artımlı render ve formlar | Bitti ([m5-incremental-forms.md](m5-incremental-forms.md)) |
 | **M6** | Bağlamalar: Python, Go, JavaScript/TypeScript (Node.js, Bun) | Bitti ([m6-bindings.md](m6-bindings.md)) |
-| **M7** | Geliştirici araçları | Sürüyor ([m7-devtools.md](m7-devtools.md)) |
+| **M7** | Geliştirici araçları | Bitti ([m7-devtools.md](m7-devtools.md)) |
 | **M8** | Ürünleşme | Yeni |
 | **M9** | Kompozitör ve performans | Yeni |
 | **M10** | Surface: host'un GPU çizimi | Yeni |
@@ -503,7 +503,7 @@ DevTools'un ikinci penceresi bu yüzden ilk adım:
 | M7.4 | Events, Performance, Console, Resources, Accessibility | Bitti |
 | M7.5 | Hot reload: `resource_changed`, dosya izleme, `erk-shell --watch` | Bitti |
 | M7.6 | C-ABI (`erk_devtools_*`, ABI 22) ve bağlamalar | Bitti |
-| M7.7 | Kabul: B22, B23, bellek, F12 elle | Sürüyor |
+| M7.7 | Kabul: B22, B23, bellek, F12 elle | Bitti |
 
 ---
 

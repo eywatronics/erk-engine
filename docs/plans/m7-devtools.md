@@ -363,16 +363,16 @@ Yeni bir dış bağımlılık beklenmiyor; gelirse karar olarak buraya yazılır
 ### M7.7: Kabul
 
 - [x] B22 ve B23 (aşağıda) yayımlı.
-- [ ] Bellek: DevTools kapalıyken ve açıkken, M6.6'nın yöntemiyle
+- [x] Bellek: DevTools kapalıyken ve açıkken, M6.6'nın yöntemiyle
   (`tests/hosts/memory.ps1`).
-- [ ] Elle kabul, işletim sisteminin girdisiyle (M6.6'nın yöntemi):
+- [x] Elle kabul, işletim sisteminin girdisiyle (M6.6'nın yöntemi):
   - gerçek F12 DevTools'u açıyor;
   - seçme kipinde sayfaya gerçek bir tıklama öğeyi seçiyor;
   - Styles'ta bir değer değişince sayfa değişiyor;
   - Layout ve Performance doluyor.
 
-  Her dilde README örneğiyle.
-- [ ] README ve `roadmap.md`'de M7 "Bitti".
+  Her dilde README örneğiyle (`tests/hosts/devtools.ps1`).
+- [x] README ve `roadmap.md`'de M7 "Bitti".
 
 ### Ölçüm: B22 ve B23
 
@@ -389,9 +389,9 @@ notlarına yazılır (M5'in yöntemi).
 
 ### M7 kabulü
 
-- [ ] F12 ile açılan DevTools, kendi uygulamasında sayfadan bir öğe
+- [x] F12 ile açılan DevTools, kendi uygulamasında sayfadan bir öğe
   seçiyor (test; pencereyle elle).
-- [ ] Seçilen öğenin stilini değiştiriyor ve sayfa değişiyor (test;
+- [x] Seçilen öğenin stilini değiştiriyor ve sayfa değişiyor (test;
   pencereyle elle).
 - [x] Kutu modelini ve karenin aşama sürelerini gösteriyor (altın
   görüntü).
@@ -627,4 +627,6 @@ notlarına yazılır (M5'in yöntemi).
 | README örnekleri | Kabul her dilin README örneğinde F12 istiyor, ama hiçbir örnek DevTools'u etkinleştirmiyordu. C, Python, Go ve Node/Bun örneklerine (ve README'lerdeki kopyalarına) birer çağrı eklendi. Rust'ta karşılığı `erk-shell`: `erk`'in kendi örneği `erk-devtools`'a bağlanamaz (bağımlılık ters yönde) |
 | Testler | `a_panel_off_screen_reads_nothing_until_it_shows`, `a_turn_without_a_change_paints_nothing_in_devtools`, `an_open_field_waits_without_painting`; `erk-style`'da `the_styles_name_the_linked_sheets_in_tree_order`, ve `restyle.rs`'in her karesi bağlı sayfaları da tam stille karşılaştırıyor |
 | Mutasyonlar | 15 mutasyonun 15'i yakalandı: gizli panellerin okunması, yalnızca gizlilerin okunması; alanın yerinin her turda yazılması (gizliyken ve açıkken), yazılan yerin hatırlanmaması (ikisi), yalnızca bir kez yazılması, alanın hiç gizlenmemesi; bağlı sayfaların listesinin sayfalarla okunmaması, yalnızca bir kez okunması, kareye verilmemesi, tam stilde boş kalması, tekrarların atılması; URL'lerin her karede ya da hiç istenmemesi |
-| Açık kalan | (1) Bellek, DevTools kapalı ve açık. (2) Gerçek F12, seçme, Styles'ta düzenleme, Layout ve Performance, her dilin README örneğinde. İkisi de pencere açıyor ve fareyi kullanıyor, boşta bir masaüstü ister. (3) Performance açıkken sayfanın karesi p95'te 15–25 ms uzuyor: panel her karede yeni bir çubuk ekleyip ötekileri kaydırıyor, yani çubukların hepsini yeniden boyuyor; aynı iş parçacığında olduğu için sayfa bekliyor. Kaydedilen süreler sayfanın kendi aşamaları, panelin maliyeti onlara girmiyor. Çubukları yerinde tutan halka düzeni düşünülebilir. (4) Erk değeri değişmeyen bir stil yazımında da kare hazırlıyor; bir host'un her turda aynı değeri yazması boşa boyama demek |
+| Elle kabul | `tests/hosts/devtools.ps1`, gerçek fare ve klavyeyle (`mouse_event`, `keybd_event`), Rust (`erk --watch`), C, Python, Go, Node ve Bun'da; **altısı da geçti** (2026-12-31, %125 ölçek). Her host'ta: F12 DevTools'u ikinci pencerede açıyor; seçme kipinde sayfadaki düğmeye tıklama onu seçiyor, Layout kutusunu gösteriyor (44 × 18) ve tıklama sayfaya ulaşmıyor; `<body>` seçilip Styles'ta `margin` 24'ten 60 piksele çevrilince sayfadaki düğme tam 36 piksel kayıyor ve yeni yerinde tıklanabiliyor; Performance son kareyi, aşamalarını ve nedenlerini gösteriyor; F12 DevTools'un kendi penceresinden kapatıyor, sayfadan yeniden açıyor; sayfanın penceresi kapanınca süreç 0 ile bitiyor. Rust'ta tıklama sayacı yok (sayfa bir dosya); yerine `--watch`: pencere açıkken kaydedilen stil dosyası düğmeyi 80 piksel kaydırıyor (M7.5'ten kalan, `pump` döngüsünün gerçek pencerede denenmesi). Hepsi aynı koşuda geçmedi: ilk toplu koşuda Python ve Go'da, ikincisinde Rust'ta imleç bir tıklamadan önce hedef pencerenin üstünde değildi ve betik başka bir şeye tıklamamak için durdu. Betik sebebi ikinci koşudan beri yazıyor: Rust'ınki farenin o sırada yer değiştirmesiydi, ilk koşudaki ikisininki bilinmiyor. Üçü de sonraki koşularında geçti |
+| Bellek | `tests/hosts/memory.ps1`, artık DevTools açık halini de ölçüyor: F12 pencereye ileti olarak gönderiliyor, üç saniye DevTools'un penceresinden sayılıyor. Üç tur, özel bellek / çalışma kümesi, MB. **Kapalı**, CPU: C 10,8 / 30,2; Python 22,5 / 43,5; Go 22,0 / 31,9; Node 41,4 / 71,5; Bun 136,9 / 49,9. M6.6'nın özel bellek sayıları 10,8, 22,6, 22,2, 41,5 ve 135,3'tü: kapalı DevTools ölçülebilir bir şey eklemiyor. **Açık**, CPU: C 22,1 / 41,7; Python 32,9 / 54,6; Go 33,4 / 43,6; Node 51,8 / 82,9; Bun 149,1 / 60,9; yani **10–12 MB** özel bellek fazla. **Açık**, GPU (DX12): C 158,9 / 185,9; Python 169,8 / 198,4; Go 170,7 / 188,2; Node 191,3 / 227,1; Bun 295,3 / 205,5; yani **83–87 MB** fazla. GPU'daki fark, DX12'nin bir pencereye kattığı sabit payın (M6.6: ~64 MB) ikinci kez ödenmesi artı daha büyük bir pencere: her pencere kendi wgpu örneğini ve aygıtını açıyor (`gpu.rs`). DevTools bir geliştirme aracı olduğu için ölçüt yok |
+| Açık kalan | (1) DevTools'un penceresi sayfanın GPU aygıtını paylaşmıyor; paylaşmanın 83–87 MB'ın ne kadarını geri vereceği ölçülmedi. (2) Erişilebilirlik ağacında metin düğümlerinin yeri yok (`page/access.rs`), DevTools'un sekmeleri ve seçme düğmesi de rolü olmayan `div`'ler: ekran okuyucu sekme adlarını okuyor ama onları denetim olarak tanımıyor ve basamıyor. Kabul betiği bu yüzden DevTools'ta stil sayfasının verdiği yerlere tıklıyor. (3) Performance açıkken sayfanın karesi p95'te 15–25 ms uzuyor: panel her karede yeni bir çubuk ekleyip ötekileri kaydırıyor, yani çubukların hepsini yeniden boyuyor; aynı iş parçacığında olduğu için sayfa bekliyor. Kaydedilen süreler sayfanın kendi aşamaları, panelin maliyeti onlara girmiyor. Çubukları yerinde tutan halka düzeni düşünülebilir. (4) Erk değeri değişmeyen bir stil yazımında da kare hazırlıyor; bir host'un her turda aynı değeri yazması boşa boyama demek |
