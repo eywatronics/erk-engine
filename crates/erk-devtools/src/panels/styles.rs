@@ -38,6 +38,9 @@ const STATES_BAR: f32 = 25.0;
 /// (`styles.css`). A new declaration's field starts there.
 const DECLARATION_INDENT: f32 = 30.0;
 
+/// Where the field waits while nothing is edited.
+const OFF_SCREEN: (f32, f32) = (-10000.0, 0.0);
+
 /// The states the bar forces, in the order of Chrome's `:hov`.
 const STATES: [(ForcedState, &str); 5] = [
     (ForcedState::Active, ":active"),
@@ -63,6 +66,9 @@ pub(crate) struct Styles {
     editing: Option<Editing>,
     /// What the field was last made to edit.
     shown_editing: Option<Editing>,
+    /// Where the field was put last: writing its place again, though the
+    /// same, would paint DevTools' window every turn.
+    shown_place: Option<(f32, f32)>,
     /// The rules' height before a frame shows them.
     guess: f32,
     /// The declaration Computed jumped to (rule, declaration), and whether
@@ -368,7 +374,10 @@ impl Styles {
             Some((editing, own.node_box(part).ok()?))
         });
         let Some((editing, part)) = over else {
-            own.set_style_property(view.field, "left", "-10000px")?;
+            if self.shown_place != Some(OFF_SCREEN) {
+                own.set_style_property(view.field, "left", &format!("{}px", OFF_SCREEN.0))?;
+                self.shown_place = Some(OFF_SCREEN);
+            }
             self.shown_editing = None;
             self.editing = None;
             return Ok(());
@@ -378,8 +387,11 @@ impl Styles {
             Editing::Value { .. } => part.x,
             Editing::Add { .. } => part.x + DECLARATION_INDENT,
         };
-        own.set_style_property(view.field, "left", &format!("{left}px"))?;
-        own.set_style_property(view.field, "top", &format!("{}px", part.y))?;
+        if self.shown_place != Some((left, part.y)) {
+            own.set_style_property(view.field, "left", &format!("{left}px"))?;
+            own.set_style_property(view.field, "top", &format!("{}px", part.y))?;
+            self.shown_place = Some((left, part.y));
+        }
         if self.shown_editing != Some(editing) {
             let value = match editing {
                 Editing::Value { rule, at } => {

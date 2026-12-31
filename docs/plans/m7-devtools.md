@@ -362,17 +362,17 @@ Yeni bir dış bağımlılık beklenmiyor; gelirse karar olarak buraya yazılır
 
 ### M7.7: Kabul
 
-- [ ] B22 ve B23 (aşağıda) yayımlı.
-- [ ] Bellek: DevTools kapalıyken ve açıkken, M6.6'nın yöntemiyle
+- [x] B22 ve B23 (aşağıda) yayımlı.
+- [x] Bellek: DevTools kapalıyken ve açıkken, M6.6'nın yöntemiyle
   (`tests/hosts/memory.ps1`).
-- [ ] Elle kabul, işletim sisteminin girdisiyle (M6.6'nın yöntemi):
+- [x] Elle kabul, işletim sisteminin girdisiyle (M6.6'nın yöntemi):
   - gerçek F12 DevTools'u açıyor;
   - seçme kipinde sayfaya gerçek bir tıklama öğeyi seçiyor;
   - Styles'ta bir değer değişince sayfa değişiyor;
   - Layout ve Performance doluyor.
 
-  Her dilde README örneğiyle.
-- [ ] README ve `roadmap.md`'de M7 "Bitti".
+  Her dilde README örneğiyle (`tests/hosts/devtools.ps1`).
+- [x] README ve `roadmap.md`'de M7 "Bitti".
 
 ### Ölçüm: B22 ve B23
 
@@ -389,15 +389,15 @@ notlarına yazılır (M5'in yöntemi).
 
 ### M7 kabulü
 
-- [ ] F12 ile açılan DevTools, kendi uygulamasında sayfadan bir öğe
+- [x] F12 ile açılan DevTools, kendi uygulamasında sayfadan bir öğe
   seçiyor (test; pencereyle elle).
-- [ ] Seçilen öğenin stilini değiştiriyor ve sayfa değişiyor (test;
+- [x] Seçilen öğenin stilini değiştiriyor ve sayfa değişiyor (test;
   pencereyle elle).
-- [ ] Kutu modelini ve karenin aşama sürelerini gösteriyor (altın
+- [x] Kutu modelini ve karenin aşama sürelerini gösteriyor (altın
   görüntü).
-- [ ] DevTools'un kendisi Erk ile çiziliyor, yalnızca `erk`'in herkese açık
+- [x] DevTools'un kendisi Erk ile çiziliyor, yalnızca `erk`'in herkese açık
   API'siyle (muhafız).
-- [ ] Motor hiçbir portu dinlemiyor (muhafız).
+- [x] Motor hiçbir portu dinlemiyor (muhafız).
 - [x] CSS hot reload sayfanın durumunu koruyor (test): diskteki dosyadan
   kareye `erk-shell`'in `a_changed_sheet_shows_and_the_page_keeps_its_state`
   testi (yazılan değer ve odak), motorda `crates/erk/tests/reload.rs`'in
@@ -611,3 +611,22 @@ notlarına yazılır (M5'in yöntemi).
 | Mutasyonlar (bağlamalar) | Go 4/4 (`DevToolsEnable`'a kaymış tuş, `DevToolsToggle`'ın hiçbir şey yapmaması, `ResourceChanged`'e başka URL, `EnableDevTools`'un F11'i), Node 4/4 (eklentide kaymış tuş, ters `resourceChanged`, `devtoolsToggle`'ın başka işleve gitmesi, `enableDevTools`'un varsayılanının F11 olması), sahnelenmiş kopyalarda. Python'un testleri bu makinede koşamadığı için mutasyonla denenmedi; Go ve Node'unkilerle aynı durumları sınıyorlar (açık kalan) |
 | Muhafız: `check-ffi-deps.sh` | Yeni bir sınır geldi: `erk-ffi` artık `erk-devtools`'a da bağımlı, ve `erk-ffi`'nin bağımlılıklarını şimdiye kadar hiçbir muhafız kısıtlamıyordu. Bağlamalar motora yalnızca `erk`'in API'sinden ulaşmalı; `erk-renderer`'a ya da `erk-dom`'a bir bağımlılık C-ABI'ye `erk`'in korumalarını atlayan bir yol açardı. Muhafız `check-devtools-deps.sh`'in yöntemiyle: `cargo tree -p erk-ffi -e normal,build --target all --all-features --locked --depth 1`, projeden tam olarak `erk` ve `erk-devtools`; adı `erk` ile başlamayan yol bağımlılığı da sayılıyor. CI `guards` job'ında; proje kurallarının C-ABI satırı güncellendi. Yedi kasıtlı ihlalin yedisi yakalandı: `erk-renderer`'a bağımlılık; `erk-dom`'a takma adla (`dom`); derleme bağımlılığı olarak `erk-style`; yalnızca macOS'ta `erk-style`; bir özelliğin arkasında `erk-renderer`; adı `probe` olan, çalışma alanı dışında bir yol crate'i; `erk-devtools`'un düşmesi. Her ihlal önce kilidi güncelledi (`cargo metadata --offline`), böylece muhafızı `--locked` değil ihlalin kendisi düşürdü; geri alınınca geçti. Reddedilen: kabuğun satır içi adımına eklemek; o yalnızca normal bağımlılıklara bakıyor ve adı `erk` ile başlamayan yol crate'ini kaçırıyor. Öteki muhafızlar bu dalda yeşil: `check-ffi.sh` (üç yeni işlev `guard`'dan geçiyor), `check-binding-deps.sh`, `check-devtools-deps.sh`, `check-bindings-no-rust.sh`, `check-no-listening.sh`, `check-binding-coverage.sh` |
 | Açık kalan | (1) B1–B11'in M7.1 öncesine karşı ölçümü M7.7'ye. (2) Linux'taki `liberk_ffi.so`'nun DevTools'lu boyutu ilk CI koşusunda okunacak (bütçe 43.117.131). (3) DevTools penceresinin boyutunu ve başlığını seçtiren bir C yapısı yok (sözleşmede yazılı). (4) Python bağlamasının testleri yalnızca CI'da koşacak, mutasyonla denenmedi |
+
+### M7.7
+
+| Konu | Not |
+|---|---|
+| İnceleme raporları | Başlarken `docs/reviews/`'ta izlenmeyen rapor yoktu |
+| Ölçüm programı | `crates/erk-devtools/examples/devtools_bench.rs`, penceresiz, CPU raster, ~36 s. B22: `erk-10000.html`'de B15'in tekerleği; DevTools kapalı, Elements açık, Performance açık; 15 tur, turda onar kare, sıra her turda değişerek. B23: 10 bin elemanlı sayfada açmak, sayfada seçilen düğüme gitmek, ağacı kaydırmak. Süresi alınan şeyin gerçekten olduğu denetleniyor (kaydırma çubuğunun yeri, seçili düğüm, sayfanın pikselleri). Adı `bench` değil: `erk`'in örneği o adı taşıyor ve ikisi aynı `target/<profil>/examples/bench.exe`'ye yazılırdı (birlikte derlenince bağlayıcı LNK1104 ile düştü) |
+| B22, ilk ölçüm | Ölçüt tutmadı: DevTools açıkken p95 9,95 → 68,62 ms. İki sebep bulundu, ikisi de düzeltildi. (1) Ekranda olmayan paneller de her karede okunuyordu; gizli Accessibility paneli kaydırılan sayfanın 30 bin öğelik erişilebilirlik ağacını her karede baştan kuruyordu. Artık yalnızca ekrandaki panel okur, öteki açılınca okur. (2) Styles'ın gizli düzenleme alanına her turda `left: -10000px` yazılıyordu. Erk değeri değişmeyen bir stil yazımını da değişiklik sayıyor, bu yüzden DevTools'un penceresi boştaki her turda yeniden hazırlanıp boyanıyordu (2,45 ms). Yer artık yalnızca değişince yazılıyor |
+| B22, sonra | Üç koşu (CPU %7–12), p95 kapalı/Elements açık: 9,05/8,86, 8,98/7,35, 8,82/8,14 ms. Fark gürültünün içinde; **ölçüt tuttu** (en çok +1 ms). Performance açıkken p95 30,66, 24,40, 33,86 ms: ölçütü yok, açık kalan (aşağıda) |
+| B23 | Dokuz koşu (CPU %1–22), koşuların p95'lerinin ortancası (en az–en çok): açmak **21,5 ms** (20,2–40,0; ölçüt 100), kaydırmanın karesi **13,7 ms** (9,4–26,2; ölçüt 16,7; dokuzun sekizinde altında), düğüme gitmek **16,65 ms** (12,7–24,7; ölçüt 16,7; dokuzun beşinde altında). İlk ikisi tuttu. Düğüme gitmek **sınırda**: ortancası 8,8–14,8 ms, p95'i makinenin o anki haline bağlı. Karar: ölçüt gevşetilmedi, M7 bunun için bekletilmiyor. Tek seferlik bir işlem, kaçan bir kare görünür bir takılma değil; animasyonun karesi gibi üst üste binmiyor |
+| B1–B11, M7.1 öncesine karşı | M7.6'dan kalan soru. İki yayın ikilisi (`fcb84ce` ve M7.6 sonrası `main`), dönüşümlü 14 tur: yalnızca **stil** aşaması yavaşlamıştı, B1'de 3,30 → 4,24 ms, B5'te 14 turun 14'ünde. Yerleşim, liste ve raster aynıydı. Sebep DevTools değil, M7.5 öncesinin bağlı sayfaları: host'tan istenecek URL'leri bulmak için değişen her karede bütün belge bir kez daha geziliyordu (düğüm başına bir `Vec`). Stil aşaması o elemanları zaten biliyor ve yalnızca değişebilecekleri zaman okuyor; listeyi artık karenin `Styles`'ı taşıyor, ikinci gezinti yok |
+| B1–B11, düzeltmeden sonra | Üç ikili, dönüşümlü 8 tur (makine yüklü, mutlak değerler yüksek), stil aşaması M7 öncesi / düzeltmesiz / düzeltmeli, ms: B1 4,48 / 5,91 / 3,97; B2 4,30 / 6,05 / 4,05; B2b 4,37 / 5,74 / 4,10; B5 4,44 / 6,12 / 4,12; B6 0,98 / 1,69 / 0,98; B7 1,08 / 1,64 / 0,95; B8 4,68 / 5,73 / 4,04; B10 4,73 / 5,24 / 4,04. Kare ortancası B1 13,70 / 14,78 / 11,31, B15 7,07 / 7,25 / 6,26, B20 4,87 / 4,20 / 4,18. B18'in stili M7 öncesinden 0,35 ms yüksek (5,98 / 7,03 / 6,33), gürültünün içinde. Düzeltmeli ikili her turda üçüncü sırada koştuğu için M7 öncesinden hızlı görünmesi bir kazanç sayılmadı; sonuç yalnızca "M7 kareyi yavaşlatmıyor". Açık soru 1'in ikinci ölçütü (kirlenme nedenlerinin kaydı gözlemci yokken ölçülebilir bir şey harcamaz) bununla tuttu |
+| Kütüphanenin boyutu, Linux | M7.6'dan kalan: DevTools'la `liberk_ffi.so` 39.901.856 bayt, bütçenin %92'si (43.117.131); `erk_ffi.dll` 25.662.464, %92 (27.805.747). Bütçeler değişmedi |
+| README örnekleri | Kabul her dilin README örneğinde F12 istiyor, ama hiçbir örnek DevTools'u etkinleştirmiyordu. C, Python, Go ve Node/Bun örneklerine (ve README'lerdeki kopyalarına) birer çağrı eklendi. Rust'ta karşılığı `erk-shell`: `erk`'in kendi örneği `erk-devtools`'a bağlanamaz (bağımlılık ters yönde) |
+| Testler | `a_panel_off_screen_reads_nothing_until_it_shows`, `a_turn_without_a_change_paints_nothing_in_devtools`, `an_open_field_waits_without_painting`; `erk-style`'da `the_styles_name_the_linked_sheets_in_tree_order`, ve `restyle.rs`'in her karesi bağlı sayfaları da tam stille karşılaştırıyor |
+| Mutasyonlar | 15 mutasyonun 15'i yakalandı: gizli panellerin okunması, yalnızca gizlilerin okunması; alanın yerinin her turda yazılması (gizliyken ve açıkken), yazılan yerin hatırlanmaması (ikisi), yalnızca bir kez yazılması, alanın hiç gizlenmemesi; bağlı sayfaların listesinin sayfalarla okunmaması, yalnızca bir kez okunması, kareye verilmemesi, tam stilde boş kalması, tekrarların atılması; URL'lerin her karede ya da hiç istenmemesi |
+| Elle kabul | `tests/hosts/devtools.ps1`, gerçek fare ve klavyeyle (`mouse_event`, `keybd_event`), Rust (`erk --watch`), C, Python, Go, Node ve Bun'da; **altısı da geçti** (2026-12-31, %125 ölçek). Her host'ta: F12 DevTools'u ikinci pencerede açıyor; seçme kipinde sayfadaki düğmeye tıklama onu seçiyor, Layout kutusunu gösteriyor (44 × 18) ve tıklama sayfaya ulaşmıyor; `<body>` seçilip Styles'ta `margin` 24'ten 60 piksele çevrilince sayfadaki düğme tam 36 piksel kayıyor ve yeni yerinde tıklanabiliyor; Performance son kareyi, aşamalarını ve nedenlerini gösteriyor; F12 DevTools'un kendi penceresinden kapatıyor, sayfadan yeniden açıyor; sayfanın penceresi kapanınca süreç 0 ile bitiyor. Rust'ta tıklama sayacı yok (sayfa bir dosya); yerine `--watch`: pencere açıkken kaydedilen stil dosyası düğmeyi 80 piksel kaydırıyor (M7.5'ten kalan, `pump` döngüsünün gerçek pencerede denenmesi). Hepsi aynı koşuda geçmedi: ilk toplu koşuda Python ve Go'da, ikincisinde Rust'ta imleç bir tıklamadan önce hedef pencerenin üstünde değildi ve betik başka bir şeye tıklamamak için durdu. Betik sebebi ikinci koşudan beri yazıyor: Rust'ınki farenin o sırada yer değiştirmesiydi, ilk koşudaki ikisininki bilinmiyor. Üçü de sonraki koşularında geçti |
+| Bellek | `tests/hosts/memory.ps1`, artık DevTools açık halini de ölçüyor: F12 pencereye ileti olarak gönderiliyor, üç saniye DevTools'un penceresinden sayılıyor. Üç tur, özel bellek / çalışma kümesi, MB. **Kapalı**, CPU: C 10,8 / 30,2; Python 22,5 / 43,5; Go 22,0 / 31,9; Node 41,4 / 71,5; Bun 136,9 / 49,9. M6.6'nın özel bellek sayıları 10,8, 22,6, 22,2, 41,5 ve 135,3'tü: kapalı DevTools ölçülebilir bir şey eklemiyor. **Açık**, CPU: C 22,1 / 41,7; Python 32,9 / 54,6; Go 33,4 / 43,6; Node 51,8 / 82,9; Bun 149,1 / 60,9; yani **10–12 MB** özel bellek fazla. **Açık**, GPU (DX12): C 158,9 / 185,9; Python 169,8 / 198,4; Go 170,7 / 188,2; Node 191,3 / 227,1; Bun 295,3 / 205,5; yani **83–87 MB** fazla. GPU'daki fark, DX12'nin bir pencereye kattığı sabit payın (M6.6: ~64 MB) ikinci kez ödenmesi artı daha büyük bir pencere: her pencere kendi wgpu örneğini ve aygıtını açıyor (`gpu.rs`). DevTools bir geliştirme aracı olduğu için ölçüt yok |
+| Açık kalan | (1) DevTools'un penceresi sayfanın GPU aygıtını paylaşmıyor; paylaşmanın 83–87 MB'ın ne kadarını geri vereceği ölçülmedi. (2) Erişilebilirlik ağacında metin düğümlerinin yeri yok (`page/access.rs`), DevTools'un sekmeleri ve seçme düğmesi de rolü olmayan `div`'ler: ekran okuyucu sekme adlarını okuyor ama onları denetim olarak tanımıyor ve basamıyor. Kabul betiği bu yüzden DevTools'ta stil sayfasının verdiği yerlere tıklıyor. (3) Performance açıkken sayfanın karesi p95'te 15–25 ms uzuyor: panel her karede yeni bir çubuk ekleyip ötekileri kaydırıyor, yani çubukların hepsini yeniden boyuyor; aynı iş parçacığında olduğu için sayfa bekliyor. Kaydedilen süreler sayfanın kendi aşamaları, panelin maliyeti onlara girmiyor. Çubukları yerinde tutan halka düzeni düşünülebilir. (4) Erk değeri değişmeyen bir stil yazımında da kare hazırlıyor; bir host'un her turda aynı değeri yazması boşa boyama demek |

@@ -47,6 +47,7 @@ def mount(app):
 if __name__ == "__main__":
     with erk.App(width=360, height=160, title="Merhaba Erk") as app:
         mount(app)
+        app.enable_devtools()  # F12
         app.run()
 ```
 

@@ -226,8 +226,8 @@ impl Resources {
     /// document uses that is not known yet.
     pub(crate) fn requests(&mut self, doc: &Document, styles: &Styles) -> Vec<ResourceRequest> {
         let mut requests = Vec::new();
-        for url in erk_style::linked_sheet_urls(doc) {
-            if self.sheets_asked.contains(&url) {
+        for url in styles.linked_sheets() {
+            if self.sheets_asked.contains(url) {
                 continue;
             }
             let id = self.next_id();
@@ -235,7 +235,7 @@ impl Resources {
             self.by_id.insert(id, Requested::Sheet(url.clone()));
             requests.push(ResourceRequest {
                 id,
-                url,
+                url: url.clone(),
                 kind: ResourceKind::Stylesheet,
             });
         }

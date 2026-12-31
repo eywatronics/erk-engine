@@ -150,7 +150,8 @@ impl StyleEngine {
         linked: &LinkedSheets,
     ) -> Styles {
         let transitions = transitions.clone();
-        let sheets: Vec<_> = author_styles(doc, linked)
+        let sources = author_styles(doc, linked);
+        let sheets: Vec<_> = sources
             .iter()
             .map(|source| self.sheet(&source.css))
             .collect();
@@ -168,6 +169,7 @@ impl StyleEngine {
             before: Vec::new(),
             moved: Vec::new(),
             animating: false,
+            links: links(sources.iter().map(|source| source.href.as_ref())),
             computed: StdArc::new(computed),
         }
     }
@@ -401,6 +403,8 @@ pub struct Styles {
     moved: Vec<NodeId>,
     /// Whether a transition is still running (M5.12).
     animating: bool,
+    /// The URLs of the linked sheets.
+    links: StdArc<[String]>,
 }
 
 /// Which parts of an [`Interaction`] some selector of the document's
@@ -431,6 +435,15 @@ impl Styles {
         (self.reacts.hover && before.hover != after.hover)
             || (self.reacts.active && before.active != after.active)
             || (self.reacts.focus && before.focus != after.focus)
+    }
+
+    /// The URL of every linked style sheet of the document, in tree order:
+    /// what the host is asked for (p1-contract §6). A URL linked twice is
+    /// here twice. Styling reads the sheets' elements, and only when they
+    /// may have changed: walking the document for them once more cost each
+    /// changed frame 0.8 ms on 10 000 elements (M7.7).
+    pub fn linked_sheets(&self) -> &[String] {
+        &self.links
     }
 
     /// The computed style of an element, or `None` for non-elements and
@@ -766,24 +779,9 @@ fn author_styles(doc: &Document, linked: &LinkedSheets) -> Vec<Source> {
     sheets
 }
 
-/// The URL of every linked style sheet of `doc`, in tree order: what the
-/// host is asked for (p1-contract §6). A URL linked twice is here twice.
-pub fn linked_sheet_urls(doc: &Document) -> Vec<String> {
-    let mut urls: Vec<String> = Vec::new();
-    let mut stack = vec![doc.root()];
-    while let Some(id) = stack.pop() {
-        let mut children: Vec<_> = doc.children(id).collect();
-        children.reverse();
-        stack.extend(children);
-        if let Some(href) = doc
-            .node(id)
-            .and_then(|node| node.as_element())
-            .and_then(stylesheet_href)
-        {
-            urls.push(href.to_owned());
-        }
-    }
-    urls
+/// The URLs `sources` link, in tree order ([`Styles::linked_sheets`]).
+fn links<'a>(hrefs: impl Iterator<Item = Option<&'a String>>) -> StdArc<[String]> {
+    hrefs.flatten().cloned().collect()
 }
 
 /// Whether `element` is a `<style>` element, whose text is a sheet.

@@ -278,6 +278,7 @@ every frame checked against a full recompute in the tests:
 | One text changes among 10,000 elements (B1) | 18.6 ms median a frame; 454 ms at p95 before M5 |
 | A text field's caret blinks on a 5000-element page (B17) | 3.8 ms median, 4.7 ms p95: no styling, no layout, only the changed tiles repainted |
 | Repaint after a change | only the 32 px tiles that changed: about 2 ms of raster for one changed text |
+| DevTools open (`cargo run --release -p erk-devtools --example devtools_bench`) | On Elements it adds nothing measurable to a scrolled frame of the 10,000-card page (B22); on 10,000 elements it opens in 21 ms and its tree scrolls in 14 ms a frame, both at p95 (B23). The Performance panel, which draws every frame's bar, adds 15–25 ms at p95 while it shows. Closed, it takes no memory that can be measured; open, 10–12 MB of private memory on the CPU and 83–87 MB on the GPU, where its window has a device of its own (`tests/hosts/memory.ps1`, 2026-12-31) |
 | Memory | See [At a glance](#at-a-glance). Live heap of the 10,000-card page (B16, `cargo run --release -p erk --example memory`): 57 MB, about 1.9 KB an element (437 MB before M5.13), held under a budget in CI |
 | Release binary, default profile (Windows) | 16.2 MB (measured at M3; the Linux binary is held under a 42.2 MB budget in CI) |
 
@@ -310,7 +311,7 @@ and may only rise unless a written reason says otherwise.
 | M4 | Mutable DOM and events, gradients, 2D transforms; TodoMVC | Done |
 | M5 | Incremental rendering, forms, IME, accessibility | Done: a key typed into a field on 10,000 elements takes 7 ms at p95 (the target is a 60 Hz frame); focus and form values, text fields with selection, the clipboard and IME, the top layer (`<details>`, `<dialog>`, popovers), checkboxes, radio buttons, buttons and `select`, an accessibility tree, transitions and the memory diet (M5.13) |
 | M6 | Bindings: Python, Go, JavaScript/TypeScript (Node.js, Bun) | Done: Python (cffi), Go (cgo), Node.js and Bun (one Node-API addon), all over the C ABI; wheels and npm packages tested from clean installs; each language's memory and B21 in [Host languages](#host-languages) |
-| M7 | Developer tools, written with Erk | Planned |
+| M7 | Developer tools, written with Erk | Done: DevTools on F12 in every host language (Elements, Styles, Computed, Layout, Events, Performance, Console, Resources, Accessibility), with CSS hot reload; tried in all of them with a real mouse and keyboard (`tests/hosts/devtools.ps1`) |
 | M8 | Packaging, ABI 1.0 | Planned |
 | M9–M12 | Compositor, host GPU surfaces, SVG and media, components | Planned |
 

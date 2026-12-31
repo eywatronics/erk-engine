@@ -67,6 +67,7 @@ export function mount(app: App): void {
 if (import.meta.main) {
   using app = new App({ width: 360, height: 160, title: "Merhaba Erk" });
   mount(app);
+  app.enableDevTools(); // F12
   await app.run();
 }
 ```

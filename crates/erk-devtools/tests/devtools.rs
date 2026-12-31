@@ -274,6 +274,29 @@ fn every_tab_fits_in_the_default_window() {
     );
 }
 
+/// A turn in which nothing changed paints nothing in DevTools' window,
+/// whichever panel is on screen: an open DevTools does no work on its
+/// own, and adds none to the page's frames (B22).
+#[test]
+fn a_turn_without_a_change_paints_nothing_in_devtools() {
+    let mut fixture = Fixture::open("<p id=a>Hello</p>");
+    fixture.select("#a");
+    let painted = |fixture: &Fixture| fixture.tool().last_frame_timings().unwrap().frame;
+    let tabs = fixture.tool().query_all(None, ".tab").unwrap();
+    for tab in tabs {
+        let title = fixture.tool().text(tab).unwrap();
+        fixture.click_tool(tab);
+        // What a panel reads off its first frame shows in the next.
+        fixture.tick();
+        fixture.tick();
+        let before = painted(&fixture);
+        for _ in 0..3 {
+            fixture.tick();
+        }
+        assert_eq!(painted(&fixture), before, "{title}");
+    }
+}
+
 /// A tab's click shows its panel and only it (M7.3).
 #[test]
 fn a_tab_clicked_shows_its_panel() {

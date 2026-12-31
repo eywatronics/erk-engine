@@ -39,6 +39,9 @@ func main() {
 	if err := mount(app); err != nil {
 		log.Fatal(err)
 	}
+	if err := app.EnableDevTools(); err != nil { // F12
+		log.Fatal(err)
+	}
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}

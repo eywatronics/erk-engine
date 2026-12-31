@@ -36,6 +36,7 @@ bash .github/scripts/stage-go-binding.sh "$library" "$dest/go"
   cd "$dest/go/go"
   export CGO_ENABLED=1 CC="$cc" CGO_CFLAGS="-I$dest/go/erk" CGO_LDFLAGS="-L$dest/go/erk"
   mkdir -p ../bin
+  go build -o ../bin/hello.exe ./examples/hello
   for program in b21 window bare; do
     go build -o "../bin/$program.exe" "./bench/$program"
   done

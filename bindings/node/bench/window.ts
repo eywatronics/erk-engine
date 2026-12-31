@@ -30,5 +30,6 @@ if (mode === "--bare") {
     gl: mode === "--gl",
   });
   mount(app);
+  app.enableDevTools(); // F12, as the example
   await app.run();
 }
