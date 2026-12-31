@@ -37,6 +37,7 @@ def main() -> None:
         width=360, height=160, title="Merhaba Erk", cpu=mode == "--cpu", gl=mode == "--gl"
     ) as app:
         mount(app)
+        app.enable_devtools()  # F12, as the example
         app.run()
 
 

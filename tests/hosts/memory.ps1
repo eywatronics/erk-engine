@@ -20,6 +20,11 @@ with a heap of their own: Go, V8 and JavaScriptCore commit their heaps
 differently once Erk is loaded (M6.6's notes). C is the floor: Erk with
 nothing else in the process.
 
+Each case is measured with DevTools closed, as above, and open (M7.7): half
+a second after the window is shown the script sends it F12, and the three
+seconds count from DevTools' own window. The key is posted to the window,
+not typed: the measurement needs neither the focus nor the mouse.
+
 Every round runs every case once, in an order that changes from round to
 round; the report gives each figure's median over the rounds. Not a bar:
 information (M6 plan, M6.6).
@@ -51,6 +56,33 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+
+public static class ErkF12 {
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string cls, string title);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+  [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
+
+  // The window of `process` titled `title`, or zero.
+  public static IntPtr Find(string title, int process) {
+    IntPtr at = IntPtr.Zero;
+    while ((at = FindWindowExW(IntPtr.Zero, at, null, title)) != IntPtr.Zero) {
+      uint owner;
+      GetWindowThreadProcessId(at, out owner);
+      if (owner == (uint)process) return at;
+    }
+    return IntPtr.Zero;
+  }
+
+  // F12 down and up (scan code 0x58), as the keyboard's messages come.
+  public static bool Press(IntPtr window) {
+    return PostMessageW(window, 0x0100, new IntPtr(0x7B), new IntPtr(0x00580001))
+        && PostMessageW(window, 0x0101, new IntPtr(0x7B), new IntPtr(unchecked((int)0xC0580001)));
+  }
+}
+"@
 $Hosts = (Resolve-Path $Hosts).Path
 $title = "Merhaba Erk"
 
@@ -81,9 +113,24 @@ function Get-Tree([int]$root) {
         Where-Object { $_.ProcessName -ne "conhost" }
 }
 
+# Open DevTools in the window of one of the processes `ids`, and wait for
+# its window.
+function Open-DevTools([int[]]$ids) {
+    $process = $ids | Where-Object { [ErkF12]::Find($title, $_) -ne [IntPtr]::Zero } | Select-Object -First 1
+    if (-not $process) { throw "no process of $ids has the window" }
+    Start-Sleep -Milliseconds 500
+    if (-not [ErkF12]::Press([ErkF12]::Find($title, $process))) { throw "F12 was not sent" }
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    while ([ErkF12]::Find("DevTools — $title", $process) -eq [IntPtr]::Zero) {
+        if ($clock.Elapsed.TotalSeconds -gt 10) { throw "F12 opened no DevTools in 10 s" }
+        Start-Sleep -Milliseconds 10
+    }
+}
+
 # Start `exe`; once its window is shown (or, with no window, after `wait`
-# seconds) wait $After seconds and read the tree's memory.
-function Measure-Case([string]$exe, [string[]]$arguments, [string]$dir, [double]$wait) {
+# seconds), and DevTools' with `open`, wait $After seconds and read the
+# tree's memory.
+function Measure-Case([string]$exe, [string[]]$arguments, [string]$dir, [double]$wait, [bool]$open) {
     $log = [System.IO.Path]::GetTempFileName()
     $start = @{ FilePath = $exe; WorkingDirectory = $dir; PassThru = $true
         RedirectStandardOutput = $log; RedirectStandardError = "$log.err" }
@@ -106,6 +153,7 @@ function Measure-Case([string]$exe, [string[]]$arguments, [string]$dir, [double]
                 Start-Sleep -Milliseconds 10
             }
             $shown = $clock.Elapsed.TotalSeconds
+            if ($open) { Open-DevTools @(Get-Tree $started.Id | ForEach-Object { $_.Id }) }
         } else {
             Start-Sleep -Milliseconds ([int]($wait * 1000))
             $shown = $wait
@@ -140,11 +188,11 @@ if ($From) {
         # always pay for a cold file cache.
         $order = @(0..($cases.Count - 1) | ForEach-Object { $cases[($_ + $round) % $cases.Count] })
         foreach ($case in $order) {
-            $modes = if ($round % 2) { @("cpu", "gpu") } else { @("gpu", "cpu") }
+            $modes = if ($round % 2) { @("cpu", "gpu", "cpu open", "gpu open") } else { @("gpu open", "cpu open", "gpu", "cpu") }
             $shownCpu = $null
             foreach ($mode in $modes) {
                 Write-Host "round $($round + 1), $($case.host), $mode..."
-                $m = Measure-Case $case.exe $case[$mode] $case.dir -1
+                $m = Measure-Case $case.exe $case[$mode.Split(" ")[0]] $case.dir -1 $mode.EndsWith("open")
                 if ($mode -eq "cpu") { $shownCpu = $m.shown }
                 $rows += [pscustomobject]@{ round = $round; host = $case.host; mode = $mode; shown = $m.shown
                     processes = $m.processes; private = $m.private; working = $m.working; peak = $m.peak }
@@ -152,7 +200,7 @@ if ($From) {
             if ($case.bare -or $case.bareExe) {
                 Write-Host "round $($round + 1), $($case.host), alone..."
                 $exe = if ($case.bareExe) { $case.bareExe } else { $case.exe }
-                $m = Measure-Case $exe @($case.bare) $case.dir $shownCpu
+                $m = Measure-Case $exe @($case.bare) $case.dir $shownCpu $false
                 $rows += [pscustomobject]@{ round = $round; host = $case.host; mode = "alone"; shown = $m.shown
                     processes = $m.processes; private = $m.private; working = $m.working; peak = $m.peak }
             }
@@ -183,6 +231,17 @@ foreach ($case in $cases) {
     } else { "-" }
     $processes = (@($rows | Where-Object { $_.host -eq $h } | Select-Object -ExpandProperty processes -Unique) | Sort-Object) -join ", "
     "| $h | $(& $cell gpu) | $(& $cell cpu) | $alone | $added | $processes |"
+}
+""
+"DevTools open, and what it adds to the same window with it closed (private / working set)."
+""
+"| Host | GPU, open | It adds | CPU, open | It adds |"
+"|---|---|---|---|---|"
+foreach ($case in $cases) {
+    $h = $case.host
+    $open = { param($mode) "$(& $mb (& $median $h "$mode open" private)) / $(& $mb (& $median $h "$mode open" working)) / $(& $mb (& $median $h "$mode open" peak))" }
+    $adds = { param($mode) "$(& $mb ((& $median $h "$mode open" private) - (& $median $h $mode private))) / $(& $mb ((& $median $h "$mode open" working) - (& $median $h $mode working)))" }
+    "| $h | $(& $open gpu) | $(& $adds gpu) | $(& $open cpu) | $(& $adds cpu) |"
 }
 ""
 "Window shown after (median, s): " + (($cases | ForEach-Object { "$($_.host) {0:N2}" -f (& $median $_.host cpu shown) }) -join ", ")
